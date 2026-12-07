@@ -34,7 +34,13 @@
         <t-button variant="outline" @click="query = ''">{{ t('common.clear') }}</t-button>
       </div>
       <div v-else class="automation-grid">
-        <article v-for="item in filtered" :key="item.id" class="automation-card" :class="{ 'is-paused': !item.enabled }">
+        <article
+          v-for="item in filtered"
+          :key="item.id"
+          :data-automation-id="item.id"
+          class="automation-card"
+          :class="{ 'is-paused': !item.enabled, 'is-highlighted': highlightedId === item.id }"
+        >
           <button type="button" class="automation-card__open" :aria-label="item.name" @click="openDetail(item)" />
           <div class="automation-card__header">
             <div class="automation-card__badge" aria-hidden="true"><t-icon name="time" size="14px" /></div>
@@ -103,7 +109,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
@@ -142,6 +148,7 @@ const editing = ref<Automation | null>(null)
 const detailVisible = ref(false)
 const detail = ref<Automation | null>(null)
 const focusRunId = ref('')
+const highlightedId = ref('')
 let loadVersion = 0
 let poll: ReturnType<typeof setTimeout> | undefined
 let disposed = false
@@ -215,11 +222,16 @@ function openDetail(item: Automation, runId = '') {
   detailVisible.value = true
 }
 
-// Notifications link to /platform/automations/:id?run=…; the detail opens
-// over the list and the URL drops back to the list.
+// Notifications link to /platform/automations/:id?run=… and embedded panel items
+// link to /platform/automations?highlight=<id>; open detail / highlight card and clean URL.
 async function openFromRoute() {
-  const id = typeof route.params.automationId === 'string' ? route.params.automationId : ''
+  const paramId = typeof route.params.automationId === 'string' ? route.params.automationId.trim() : ''
+  const queryHighlight = typeof route.query.highlight === 'string' ? route.query.highlight.trim() : ''
+  const id = paramId || queryHighlight
   if (!id) return
+  if (queryHighlight) {
+    highlightedId.value = queryHighlight
+  }
   const runId = typeof route.query.run === 'string' ? route.query.run : ''
   let item = automations.value.find((a) => a.id === id)
   if (!item) {
@@ -229,15 +241,27 @@ async function openFromRoute() {
       MessagePlugin.warning(t('automation.messages.notFound'))
     }
   }
-  if (item) openDetail(item, runId)
+  if (item) {
+    openDetail(item, runId)
+    void nextTick(() => {
+      if (typeof document !== 'undefined') {
+        const el = document.querySelector(`[data-automation-id="${id.replace(/"/g, '\\"')}"]`)
+        el?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+      }
+    })
+  }
   const rest = { ...route.query }
   delete rest.run
+  delete rest.highlight
   void router.replace({ name: 'automationList', query: rest })
 }
 
-watch(() => route.params.automationId, () => {
-  if (!loading.value) void openFromRoute()
-})
+watch(
+  () => [route.params.automationId, route.query.highlight] as const,
+  () => {
+    if (!loading.value) void openFromRoute()
+  },
+)
 
 watch(detailVisible, (open) => {
   if (!open) focusRunId.value = ''
@@ -607,6 +631,11 @@ onMounted(async () => {
   height: 5px;
   border-radius: 50%;
   background: currentColor;
+}
+
+.automation-card.is-highlighted {
+  border-color: var(--td-brand-color);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--td-brand-color) 28%, transparent);
 }
 
 .automation-card button:focus-visible,

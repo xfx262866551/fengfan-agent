@@ -144,6 +144,7 @@
 // 文案暂中文直写（与 Departments.vue 同策略）。
 import { computed, onMounted, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
+import { useAuthStore } from '@/stores/auth'
 import {
   createBorrowRequest,
   listCompanyMembers,
@@ -164,6 +165,7 @@ const props = defineProps<{
   personalKbs?: Array<{ id: string; name: string }>
 }>()
 
+const authStore = useAuthStore()
 const entries = ref<DepartmentKB[]>([])
 const grants = ref<KBGrant[]>([])
 const grantedByMe = ref<KBGrant[]>([])
@@ -171,7 +173,21 @@ const grantedByMe = ref<KBGrant[]>([])
 const myBorrowRequests = ref<BorrowRequest[]>([])
 const selectedKbIds = ref<string[]>([])
 const expanded = ref(true)
-const ownDepartmentIds = ref<Set<number>>(new Set())
+const ownDepartmentIds = computed<Set<number>>(() => {
+  const ids = new Set<number>()
+  for (const m of authStore.memberships || []) {
+    if (m && m.is_company_root !== true && Number(m.tenant_id) > 0) {
+      ids.add(Number(m.tenant_id))
+    }
+  }
+  const deptSet = new Set(entries.value.map((e) => Number(e.department_id)))
+  for (const candidate of [Number(authStore.tenant?.id || 0), Number(authStore.effectiveTenantId || 0)]) {
+    if (candidate > 0 && deptSet.has(candidate) && !authStore.isCompanyAdmin) {
+      ids.add(candidate)
+    }
+  }
+  return ids
+})
 
 const borrowVisible = ref(false)
 const submittingBorrow = ref(false)
@@ -209,7 +225,8 @@ const hasContent = computed(
     entries.value.length > 0 ||
     grants.value.length > 0 ||
     grantedByMe.value.length > 0 ||
-    myBorrowRequests.value.length > 0,
+    myBorrowRequests.value.length > 0 ||
+    Boolean(props.personalKbs?.length),
 )
 
 function toggleExpanded() {

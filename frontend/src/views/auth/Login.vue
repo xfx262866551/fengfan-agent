@@ -974,12 +974,16 @@ onMounted(async () => {
       } else {
         inviteLookupError.value = resp.message || t('inviteRegister.invalidBody')
         loadOIDCConfig()
+        loadDingTalkConfig()
+        loadIMSSOConfigs()
         loadAuthConfig()
         return
       }
     } catch {
       inviteLookupError.value = t('inviteRegister.invalidBody')
       loadOIDCConfig()
+      loadDingTalkConfig()
+      loadIMSSOConfigs()
       loadAuthConfig()
       return
     } finally {
@@ -996,6 +1000,8 @@ onMounted(async () => {
     await loadAuthConfig()
     isRegisterMode.value = registrationEnabled.value
     loadOIDCConfig()
+    loadDingTalkConfig()
+    loadIMSSOConfigs()
     return
   }
 

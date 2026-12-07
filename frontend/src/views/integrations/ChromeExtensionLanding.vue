@@ -54,7 +54,7 @@
                 <div class="landing-step-title">{{ $t(`integrations.chrome.steps.${step}.title`) }}</div>
                 <p class="landing-step-desc">{{ $t(`integrations.chrome.steps.${step}.desc`) }}</p>
                 <t-button
-                  v-if="step === 'api'"
+                  v-if="step === 'api' && canOpenApiSettings"
                   size="small"
                   variant="outline"
                   class="landing-step-action"
@@ -89,17 +89,23 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { copyWithToast } from '@/utils/clipboard'
 import { useRouter } from 'vue-router'
-import { CHROME_EXTENSION_URL } from '@/config/integrations'
+import { CHROME_EXTENSION_URL, INTEGRATION_TAB_MIN_ROLE } from '@/config/integrations'
 import { useApiBaseUrlDisplay } from '@/composables/useApiBaseUrlDisplay'
+import { useAuthStore } from '@/stores/auth'
 import { useUIStore } from '@/stores/ui'
 import IntegrationLandingLayout from './IntegrationLandingLayout.vue'
 import IntegrationExternalCta from './IntegrationExternalCta.vue'
 
 const router = useRouter()
+const authStore = useAuthStore()
 const uiStore = useUIStore()
 const { apiBaseUrlDisplay } = useApiBaseUrlDisplay()
+const canOpenApiSettings = computed(
+  () => authStore.canAccessAllTenants || authStore.hasRole(INTEGRATION_TAB_MIN_ROLE.api ?? 'owner'),
+)
 
 const capabilityKeys = ['qa', 'clip', 'notes', 'shortcuts'] as const
 const scenarioKeys = ['research', 'learning', 'tech', 'work'] as const

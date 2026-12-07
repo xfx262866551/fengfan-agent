@@ -159,7 +159,8 @@
                   <t-button
                     size="small"
                     theme="primary"
-                    :disabled="docDraftText === canvas.content.data"
+                    :loading="savingDocRevision"
+                    :disabled="docDraftText === canvas.content.data || savingDocRevision"
                     @click="saveDocRevisionAsNewVersion"
                   >
                     {{ t('officeCollaboration.drawer.knock.canvasSaveVersionBtn') }}
@@ -229,7 +230,13 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import { useChatCanvasStore, type CanvasPayloadKind } from '@/stores/chatCanvas'
 import { useAuthStore } from '@/stores/auth'
 import { getMarketingConfig } from '@/api/marketing'
-import { createDocumentWorkflow, exportDocumentWorkflow, submitDocumentWorkflow, type DocumentType } from '@/api/document-workflow'
+import {
+  createDocumentWorkflow,
+  exportDocumentWorkflow,
+  saveDocumentDraft,
+  submitDocumentWorkflow,
+  type DocumentType,
+} from '@/api/document-workflow'
 import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides'
 import { shouldShowWorkflowGate } from '@/utils/canvasGate'
 import { buildCanvasImageTarget, createCanvasImageLoader, isDirectDisplayImageUrl, resolveCanvasImageUrl } from '@/utils/protectedImageLoader'
@@ -331,26 +338,31 @@ async function handleSubmitForReview() {
 // ---- 任务81/A70：画布「继续改」按 image2image 能力门控 ----
 // null = 还没查到能力声明（此时按禁用处理，不给错误承诺）。
 const image2imageReady = ref<boolean | null>(null)
-let capabilitiesFetched = false
+let capabilitiesFetchedForTenant = 0
 
 async function fetchImageCapabilities() {
-  if (capabilitiesFetched) return
-  const tenantId = authStore.currentTenantId
+  const tenantId = Number(authStore.effectiveTenantId || authStore.currentTenantId || 0)
   if (!tenantId) return
-  capabilitiesFetched = true
+  if (capabilitiesFetchedForTenant === tenantId) return
   try {
     const resp = await getMarketingConfig(tenantId)
     const caps: string[] = resp.data?.capabilities || []
     image2imageReady.value = caps.includes('image2image')
+    capabilitiesFetchedForTenant = tenantId
   } catch {
-    // 配置接口失败按「能力未知 → 禁用 + 提示」处理，不阻塞画布本身。
+    // 配置接口失败按「能力未知 → 禁用 + 提示」处理，且重置租户缓存以便后续重试。
+    capabilitiesFetchedForTenant = 0
     image2imageReady.value = false
   }
 }
 
 watch(
-  () => [canvas.visible, canvas.content?.kind] as const,
-  ([visible, kind]) => {
+  () => [canvas.visible, canvas.content?.kind, authStore.effectiveTenantId] as const,
+  ([visible, kind, activeTid], prev) => {
+    if (prev && activeTid !== prev[2]) {
+      capabilitiesFetchedForTenant = 0
+      image2imageReady.value = null
+    }
     if (visible && kind === 'image') void fetchImageCapabilities()
   },
   { immediate: true },
@@ -405,6 +417,7 @@ const title = computed(() => canvas.content?.title ?? '')
 
 // ---- 任务219/A125：公文/Markdown 产物在线修订与行级差异对比（复用 diffWikiLines） ----
 const isEditingDoc = ref(false)
+const savingDocRevision = ref(false)
 const showRevisionDiff = ref(false)
 const docDraftText = ref('')
 
@@ -467,27 +480,83 @@ function cancelDocEdit() {
   showRevisionDiff.value = false
 }
 
-function saveDocRevisionAsNewVersion() {
+async function saveDocRevisionAsNewVersion() {
   const cur = canvas.content
-  if (!cur || cur.kind !== 'text') return
-  if (docDraftText.value === cur.data) {
+  if (!cur || cur.kind !== 'text' || savingDocRevision.value) return
+  const revisedText = docDraftText.value
+  if (revisedText === cur.data) {
     isEditingDoc.value = false
     return
   }
-  // Security invariant: editing an approved/in_review workflow document resets it to unsubmitted draft
-  // so human approval gate cannot be bypassed via client-side edits.
+  const tenantId = Number(authStore.effectiveTenantId || authStore.currentTenantId || authStore.tenant?.id || 0)
   const hadWorkflow = Boolean(cur.workflowId || cur.workflowStatus || cur.docType)
-  canvas.openWith({
-    kind: 'text',
-    title: cur.title,
-    data: docDraftText.value,
-    docType: cur.docType,
-    workflowId: undefined,
-    workflowStatus: hadWorkflow ? 'draft' : undefined,
-  })
-  isEditingDoc.value = false
-  showRevisionDiff.value = false
-  MessagePlugin.success(t('officeCollaboration.drawer.knock.canvasSavedToast'))
+  const isFrozenOrLocked =
+    cur.workflowStatus === 'approved' ||
+    cur.workflowStatus === 'published' ||
+    cur.workflowStatus === 'in_review'
+
+  let nextWorkflowId: string | undefined = cur.workflowId
+  let nextWorkflowStatus: string | undefined = hadWorkflow ? 'draft' : undefined
+
+  savingDocRevision.value = true
+  try {
+    if (cur.workflowId && !isFrozenOrLocked && tenantId > 0) {
+      // P1-02：草稿/驳回态直接写入同一 workflowId 的新版本，避免后续提审产生孤儿工作流。
+      const saved = await saveDocumentDraft(tenantId, cur.workflowId, {
+        title: cur.title || canvasCopy.value.defaultDocTitle,
+        doc_type: normalizeDocType(cur.docType),
+        content: revisedText,
+        note: 'canvas revision',
+      })
+      nextWorkflowId = saved?.data?.workflow?.id || cur.workflowId
+      nextWorkflowStatus = saved?.data?.workflow?.status || 'draft'
+    } else if (cur.workflowId && isFrozenOrLocked) {
+      // 已审批/已下发/审核中锁定态：严禁篡改原已审记录，分叉为独立新草稿并落库。
+      nextWorkflowId = undefined
+      nextWorkflowStatus = 'draft'
+      if (tenantId > 0) {
+        const forked = await createDocumentWorkflow(tenantId, {
+          doc_type: normalizeDocType(cur.docType),
+          title: cur.title || canvasCopy.value.defaultDocTitle,
+          requirements: canvasCopy.value.defaultDocRequirements,
+          content: revisedText,
+          note: 'forked canvas revision',
+        })
+        if (forked?.data?.workflow?.id) {
+          nextWorkflowId = forked.data.workflow.id
+          nextWorkflowStatus = forked.data.workflow.status || 'draft'
+        }
+      }
+    } else if (!cur.workflowId && hadWorkflow && tenantId > 0) {
+      const created = await createDocumentWorkflow(tenantId, {
+        doc_type: normalizeDocType(cur.docType),
+        title: cur.title || canvasCopy.value.defaultDocTitle,
+        requirements: canvasCopy.value.defaultDocRequirements,
+        content: revisedText,
+        note: 'canvas revision',
+      })
+      if (created?.data?.workflow?.id) {
+        nextWorkflowId = created.data.workflow.id
+        nextWorkflowStatus = created.data.workflow.status || 'draft'
+      }
+    }
+
+    canvas.saveManualRevision({
+      kind: 'text',
+      title: cur.title,
+      data: revisedText,
+      docType: cur.docType,
+      workflowId: nextWorkflowId,
+      workflowStatus: nextWorkflowStatus,
+    })
+    isEditingDoc.value = false
+    showRevisionDiff.value = false
+    MessagePlugin.success(t('officeCollaboration.drawer.knock.canvasSavedToast'))
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || canvasCopy.value.submitFailed)
+  } finally {
+    savingDocRevision.value = false
+  }
 }
 
 /** 版本回看中 = 当前激活版本不是最新一个。 */
@@ -585,7 +654,7 @@ async function download() {
   // 已批准的工作流产物走后端导出接口：审批通过后的正式下发由后端记导出审计。
   if (isWorkflowContent.value && payload.workflowId) {
     try {
-      const tenantId = authStore.currentTenantId || 'default'
+      const tenantId = authStore.effectiveTenantId || authStore.currentTenantId || 'default'
       const exported = await exportDocumentWorkflow(tenantId, payload.workflowId)
       const version = exported.data
       const exportedBody = version?.content || JSON.stringify(version ?? {})

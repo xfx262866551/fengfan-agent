@@ -37,6 +37,14 @@ test('toolbox preserves role and deployment gates, including workspace switches'
   }
   assert.equal(canAccessToolboxSection('skills', access('admin')), true)
   assert.equal(canAccessToolboxSection('skills', access('owner', ['settings.sandbox'])), false)
+  assert.equal(
+    canAccessToolboxSection('skills', access('owner', ['settings.sandbox.remote', 'settings.sandbox.host'])),
+    false,
+  )
+  assert.equal(
+    canAccessToolboxSection('skills', access('owner', ['settings.sandbox.remote'])),
+    true,
+  )
   assert.equal(canAccessToolboxSection('mcp', access('owner', ['settings.mcp'])), false)
   assert.equal(canAccessToolboxSection('mcp', access(null)), false)
   assert.equal(canAccessToolboxSection('mcp', access(null, [], true)), true)

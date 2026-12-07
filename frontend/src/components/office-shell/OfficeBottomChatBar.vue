@@ -124,7 +124,7 @@
               type="button"
               class="office-chatbar__tpl-opt"
               :class="{ 'is-picked': selectedTarget?.id === cand.id }"
-              @click="selectedTarget = selectedTarget?.id === cand.id ? null : cand"
+              @click="toggleTemplateTarget(cand)"
             >
               @{{ cand.name }}
             </button>
@@ -289,29 +289,34 @@
           ></span>
         </button>
 
-        <span v-if="selectedTarget" class="office-chatbar__target is-picked">
-          <span class="office-chatbar__target-dot" :class="`is-${selectedTarget.kind}`"></span>
-          <span>@{{ selectedTarget.name }}</span>
-          <button
-            type="button"
-            class="office-chatbar__target-clear"
-            :aria-label="t('common.close')"
-            @click="selectedTarget = null"
+        <template v-if="displayedPickedMentions.length">
+          <span
+            v-for="m in displayedPickedMentions"
+            :key="`${m.kind}:${m.id}`"
+            class="office-chatbar__target is-picked"
           >
-            ×
-          </button>
-        </span>
+            <span class="office-chatbar__target-dot" :class="`is-${m.kind}`"></span>
+            <span>@{{ m.name }}</span>
+            <button
+              type="button"
+              class="office-chatbar__target-clear"
+              :aria-label="t('common.close')"
+              @click="removePickedMention(m)"
+            >
+              ×
+            </button>
+          </span>
+        </template>
         <button
-          v-else
           type="button"
           class="office-chatbar__tool-pill"
           :class="{ 'is-active': popupMode === 'mention' }"
-          title="@ 点名同事、AI 工位或知识库定向提问"
+          title="@ 点名同事、AI 工位、知识库或本地项目文件"
           @mousedown.prevent
           @click="toggleMentionPopup"
         >
           <span class="office-chatbar__tool-symbol">@</span>
-          <span class="office-chatbar__tool-text office-chatbar__hide-xs">点名</span>
+          <span v-if="!displayedPickedMentions.length" class="office-chatbar__tool-text office-chatbar__hide-xs">点名</span>
         </button>
 
         <LocalProjectTriggerButton class="office-chatbar__hide-xs" />
@@ -375,6 +380,10 @@ import {
   canSeeAISeat,
   canSeeColleague,
   filterMentionsByQuery,
+  hasMentionTokenInText,
+  matchTrailingMentionQuery,
+  replaceTrailingMentionQuery,
+  resolveActiveLocalFileMentions,
   selectAllowedMentions,
   visibleBusinessActions,
   type BusinessAction,
@@ -410,8 +419,47 @@ const popupMode = ref<'none' | 'drawer' | 'mention' | 'slash' | 'template'>('non
 const popupFilter = ref('')
 const activeIndex = ref(0)
 const selectedTarget = ref<MentionCandidate | null>(null)
+const targetFromDraft = ref(false)
+const selectedLocalFiles = ref<MentionCandidate[]>([])
 const kbCandidates = ref<MentionCandidate[]>([])
 let kbLoadedForTenant = 0
+
+const displayedPickedMentions = computed<MentionCandidate[]>(() => {
+  const list: MentionCandidate[] = []
+  if (selectedTarget.value) list.push(selectedTarget.value)
+  for (const lf of selectedLocalFiles.value) {
+    list.push(lf)
+  }
+  return list
+})
+
+function toggleTemplateTarget(cand: MentionCandidate) {
+  if (selectedTarget.value?.id === cand.id) {
+    selectedTarget.value = null
+    targetFromDraft.value = false
+  } else {
+    selectedTarget.value = cand
+    targetFromDraft.value = false
+  }
+}
+
+function escapeRegExpInline(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function removePickedMention(item: MentionCandidate) {
+  if (item.kind === 'local_file') {
+    selectedLocalFiles.value = selectedLocalFiles.value.filter((f) => f.id !== item.id)
+  } else if (selectedTarget.value?.id === item.id) {
+    selectedTarget.value = null
+    targetFromDraft.value = false
+  }
+  if (item.name && draft.value) {
+    const tokenRe = new RegExp(`(^|\\s)@${escapeRegExpInline(item.name)}(?=\\s|$)`, 'g')
+    draft.value = draft.value.replace(tokenRe, '$1').replace(/^\s+/, '')
+    void nextTick(() => resizeTextarea())
+  }
+}
 
 const activeTemplateKey = ref<SmartTemplateKey>('docs.submit')
 const templateTopic = ref('')
@@ -748,14 +796,27 @@ function toggleSlashPopup() {
   textareaRef.value?.focus()
 }
 
+function syncPickedMentionsWithDraft(val: string) {
+  if (selectedLocalFiles.value.length > 0) {
+    selectedLocalFiles.value = selectedLocalFiles.value.filter(
+      (f) => hasMentionTokenInText(val, f.name) || hasMentionTokenInText(val, f.id),
+    )
+  }
+  if (selectedTarget.value && targetFromDraft.value && !hasMentionTokenInText(val, selectedTarget.value.name)) {
+    selectedTarget.value = null
+    targetFromDraft.value = false
+  }
+}
+
 function onInput() {
   resizeTextarea()
   const val = draft.value
-  const atMatch = val.match(/(?:^|\s)@([^\s@/]*)$/)
-  if (atMatch) {
+  syncPickedMentionsWithDraft(val)
+  const atQuery = matchTrailingMentionQuery(val)
+  if (atQuery !== null) {
     void ensureKnowledgeBasesLoaded()
     popupMode.value = 'mention'
-    popupFilter.value = atMatch[1] ?? ''
+    popupFilter.value = atQuery
     activeIndex.value = 0
     return
   }
@@ -772,11 +833,14 @@ function onInput() {
 }
 
 function applyMention(item: MentionCandidate) {
-  selectedTarget.value = item
-  if (/(?:^|\s)@([^\s@/]*)$/.test(draft.value)) {
-    draft.value = draft.value.replace(/(^|\s)@([^\s@/]*)$/, `$1@${item.name} `)
-  } else if (!draft.value.includes(`@${item.name}`)) {
-    draft.value = `${draft.value ? `${draft.value.trimEnd()} ` : ''}@${item.name} `
+  draft.value = replaceTrailingMentionQuery(draft.value, item.name)
+  if (item.kind === 'local_file') {
+    if (!selectedLocalFiles.value.some((f) => f.id === item.id)) {
+      selectedLocalFiles.value = [...selectedLocalFiles.value, item]
+    }
+  } else {
+    selectedTarget.value = item
+    targetFromDraft.value = true
   }
   closePopup()
   void nextTick(() => {
@@ -895,16 +959,34 @@ async function submitPrompt(rawQuery: string) {
   if (!text || submitting.value) return
   submitting.value = true
   try {
-    const target = selectedTarget.value
+    const rawTarget = selectedTarget.value
+    // 若非文件类对象最初来自输入框 `@` 选取，则仅在消息文本仍包含该 `@对象` 时生效；模板选取的对象照常前置。
+    const target =
+      rawTarget && (!targetFromDraft.value || hasMentionTokenInText(text, rawTarget.name))
+        ? rawTarget
+        : null
     const prefix =
-      target && !text.includes(`@${target.name}`)
+      target && !hasMentionTokenInText(text, target.name)
         ? `@${target.name} `
         : ''
     let localContextBlock = ''
-    if (target?.kind === 'local_file' && target.id && localProjectStore.hasProject) {
-      const snippet = await localProjectStore.readBoundedMentionSnippet(target.id)
-      if (snippet) {
-        localContextBlock = `\n\n[本地项目「${localProjectStore.projectName}」文件片段：${target.id}]\n\`\`\`\n${snippet}\n\`\`\``
+    if (localProjectStore.hasProject) {
+      const activeFiles = resolveActiveLocalFileMentions(
+        text,
+        selectedLocalFiles.value,
+        allMentions.value,
+      )
+      const blocks: string[] = []
+      for (const fileItem of activeFiles) {
+        const snippet = await localProjectStore.readBoundedMentionSnippet(fileItem.id)
+        if (snippet) {
+          blocks.push(
+            `[本地项目「${localProjectStore.projectName}」文件片段：${fileItem.id}]\n\`\`\`\n${snippet}\n\`\`\``,
+          )
+        }
+      }
+      if (blocks.length > 0) {
+        localContextBlock = `\n\n${blocks.join('\n\n')}`
       }
     }
     const knowledgeBaseIds = target?.kind === 'knowledgeBase' && target.id ? [target.id] : undefined
@@ -921,6 +1003,8 @@ async function submitPrompt(rawQuery: string) {
     assistant.open({ query: `${prefix}${text}${localContextBlock}`, knowledgeBaseIds, focus })
     draft.value = ''
     selectedTarget.value = null
+    targetFromDraft.value = false
+    selectedLocalFiles.value = []
     closePopup()
     void nextTick(() => resizeTextarea())
   } finally {

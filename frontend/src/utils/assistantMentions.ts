@@ -301,3 +301,59 @@ export function isActionVisible(action: BusinessAction, identity: ActionIdentity
 export function visibleBusinessActions(identity: ActionIdentity): BusinessAction[] {
   return BUSINESS_ACTIONS.filter((action) => isActionVisible(action, identity))
 }
+
+/**
+ * 任务223/P1-10：匹配输入末尾正在键入的 `@` 提及词，允许子目录路径字符 `/`、`.`、`-`、`_`，
+ * 使得键入 `@src/components/` 时不会提前关闭候选弹窗。
+ */
+export const TRAILING_MENTION_REGEX = /(?:^|\s)@([^\s@]*)$/
+
+export function matchTrailingMentionQuery(draft: string): string | null {
+  const m = String(draft ?? '').match(TRAILING_MENTION_REGEX)
+  return m ? (m[1] ?? '') : null
+}
+
+export function replaceTrailingMentionQuery(draft: string, mentionName: string): string {
+  const src = String(draft ?? '')
+  if (TRAILING_MENTION_REGEX.test(src)) {
+    return src.replace(/(^|\s)@([^\s@]*)$/, `$1@${mentionName} `)
+  }
+  if (!hasMentionTokenInText(src, mentionName)) {
+    return `${src ? `${src.trimEnd()} ` : ''}@${mentionName} `
+  }
+  return src
+}
+
+function escapeRegExp(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** 判断消息正文中是否仍完整保留 `@<name>` 词元（退格删掉后返回 false）。 */
+export function hasMentionTokenInText(text: string, mentionName: string): boolean {
+  const name = String(mentionName || '').trim()
+  if (!name || !text) return false
+  const re = new RegExp(`(?:^|\\s)@${escapeRegExp(name)}(?=\\s|$)`)
+  return re.test(text)
+}
+
+/**
+ * 发送前按消息正文实时对账仍存在的 `@path` 本地文件提及：
+ *  - 支持同条消息选择多个 `@path` 文件（不再被最后一个覆盖）；
+ *  - 用户在输入框退格删除 `@foo.ts` 后，该文件立即从注入列表中剔除。
+ */
+export function resolveActiveLocalFileMentions(
+  text: string,
+  pickedMentions: MentionCandidate[],
+  catalogMentions: MentionCandidate[] = [],
+): MentionCandidate[] {
+  if (!text) return []
+  const byId = new Map<string, MentionCandidate>()
+  for (const item of [...pickedMentions, ...catalogMentions]) {
+    if (!item || item.kind !== 'local_file' || !item.allowed || !item.id) continue
+    if (byId.has(item.id)) continue
+    if (hasMentionTokenInText(text, item.name) || hasMentionTokenInText(text, item.id)) {
+      byId.set(item.id, item)
+    }
+  }
+  return Array.from(byId.values())
+}

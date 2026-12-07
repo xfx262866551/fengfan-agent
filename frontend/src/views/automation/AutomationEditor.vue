@@ -504,7 +504,7 @@ function toggleThreshold(on: boolean) {
 }
 
 async function loadDataSources() {
-  const tenantId = authStore.currentTenantId
+  const tenantId = authStore.effectiveTenantId || authStore.currentTenantId
   if (!tenantId) return
   dataSourcesLoading.value = true
   try {

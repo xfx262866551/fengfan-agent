@@ -343,7 +343,8 @@ async function loadOptions(perms: BudgetManagePermissions | null) {
       listDepartments(),
     ])
     downgradePools.value = poolsResp?.data ?? []
-    departments.value = deptResp?.data?.departments ?? deptResp?.data ?? []
+    departments.value =
+      deptResp?.data?.departments ?? deptResp?.departments ?? (Array.isArray(deptResp) ? deptResp : [])
   } catch {
     downgradePools.value = []
   }
@@ -351,7 +352,8 @@ async function loadOptions(perms: BudgetManagePermissions | null) {
   try {
     if (perms.can_manage_company) {
       const mResp = await listCompanyMembers()
-      const list: CompanyMember[] = mResp?.data?.members ?? mResp?.data ?? []
+      const list: CompanyMember[] =
+        mResp?.data?.members ?? mResp?.members ?? (Array.isArray(mResp) ? mResp : [])
       memberOptions.value = list.map((m) => ({
         user_id: m.user_id,
         label: [m.username || m.email || m.user_id, m.department_name].filter(Boolean).join(' · '),
@@ -359,7 +361,8 @@ async function loadOptions(perms: BudgetManagePermissions | null) {
     } else if (perms.managed_department_ids?.length) {
       const targetDept = perms.managed_department_ids[0]
       const mResp = await listMembers(targetDept, { page: 1, page_size: 100 })
-      const list = mResp?.data?.members ?? []
+      const list: Array<{ user_id: string; username?: string; email?: string }> =
+        mResp?.data?.members ?? (mResp as { members?: Array<{ user_id: string; username?: string; email?: string }> })?.members ?? []
       memberOptions.value = list.map((m) => ({
         user_id: m.user_id,
         label: m.username || m.email || m.user_id,

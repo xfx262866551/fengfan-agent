@@ -700,8 +700,8 @@
         </div>
       </template>
 
-      <!-- 任务219/A125：单节点独立沙箱调试与重放面板 -->
-      <div v-if="!readOnly" class="wf-debug-card">
+      <!-- 任务219/A125 + 任务223/P2-10：单节点独立沙箱调试与重放面板（已发布工作流非管理员不可试运行） -->
+      <div v-if="canDebugRunNode" class="wf-debug-card">
         <div class="wf-row-head">
           <label class="wf-label">{{ t('officeCollaboration.drawer.knock.wfDebugTitle') }}</label>
           <t-button
@@ -758,6 +758,8 @@ const props = defineProps<{
   graph: WorkflowGraph
   workflowId?: string
   beforeDebugRun?: () => Promise<string | null>
+  isPublished?: boolean
+  canAdminWorkflow?: boolean
   knowledgeBases: Array<{ id: string; name: string }>
   agents: Array<{ id: string; name: string }>
   models?: Array<{ id: string; name: string }>
@@ -773,6 +775,10 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n()
 const copy = computed(() => getWorkflowStudioCopy(locale.value))
+
+const canDebugRunNode = computed(
+  () => !props.readOnly && !(props.isPublished && props.canAdminWorkflow === false),
+)
 
 const spec = computed(() => getNodeSpec(props.node?.type || 'trigger'))
 const nodeSpecCopy = computed(() => {
@@ -947,7 +953,7 @@ watch(
 )
 
 async function handleDebugRunNode() {
-  if (!props.node || debugRunning.value) return
+  if (!props.node || debugRunning.value || !canDebugRunNode.value) return
   let parsedInputs: Record<string, any> = {}
   const raw = debugMockJson.value.trim()
   if (raw) {
@@ -966,8 +972,12 @@ async function handleDebugRunNode() {
   debugRunning.value = true
   try {
     let wfId = props.workflowId || ''
-    if (!wfId && props.beforeDebugRun) {
-      wfId = (await props.beforeDebugRun()) || ''
+    if (props.beforeDebugRun) {
+      const savedId = await props.beforeDebugRun()
+      if (!savedId) {
+        return
+      }
+      wfId = savedId
     }
     if (!wfId) {
       MessagePlugin.warning(copy.value.toasts.saveFirst)

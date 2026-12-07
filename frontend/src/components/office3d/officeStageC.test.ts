@@ -19,8 +19,8 @@ test('Stage C (A125): CanvasPanel online revision diff & approval gate reset gua
   assert.match(canvasVue, /diffWikiLines/, 'CanvasPanel must reuse diffWikiLines for inline revision diff')
   assert.match(
     canvasVue,
-    /workflowId:\s*undefined[\s\S]*workflowStatus:\s*hadWorkflow\s*\?\s*'draft'\s*:\s*undefined/,
-    'Saving an inline edit on a workflow document must reset workflowStatus to draft so human review cannot be bypassed',
+    /let nextWorkflowStatus:\s*string\s*\|\s*undefined\s*=\s*hadWorkflow\s*\?\s*'draft'\s*:\s*undefined[\s\S]*saveDocumentDraft\(tenantId,\s*cur\.workflowId[\s\S]*isFrozenOrLocked[\s\S]*nextWorkflowId\s*=\s*undefined/,
+    'Saving an inline edit on a workflow document must persist draft revisions on editable workflows and fork frozen approved/published/in_review workflows to draft so human review cannot be bypassed',
   )
 })
 

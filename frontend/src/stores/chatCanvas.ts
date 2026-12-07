@@ -84,6 +84,49 @@ export const CANVAS_PANEL_DEFAULT_WIDTH = 460
 
 const VISIBLE_KEY = 'chat_canvas_visible'
 const WIDTH_KEY = 'chat_canvas_width'
+const REVISIONS_KEY_PREFIX = 'weknora_canvas_revisions:'
+const REVISIONS_INDEX_KEY = 'weknora_canvas_revisions_idx'
+const MAX_REVISION_SESSIONS = 20
+
+type PersistedCanvasRevision = {
+  kind: CanvasPayloadKind
+  title: string
+  data: string
+  createdAt: number
+  workflowId?: string
+  workflowStatus?: string
+  docType?: string
+}
+
+function readPersistedRevisions(sessionId: string): PersistedCanvasRevision[] {
+  if (!sessionId || typeof localStorage === 'undefined') return []
+  try {
+    const raw = localStorage.getItem(`${REVISIONS_KEY_PREFIX}${sessionId}`)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function writePersistedRevisions(sessionId: string, items: PersistedCanvasRevision[]) {
+  if (!sessionId || typeof localStorage === 'undefined') return
+  try {
+    const trimmed = items.slice(-CANVAS_MAX_VERSIONS)
+    localStorage.setItem(`${REVISIONS_KEY_PREFIX}${sessionId}`, JSON.stringify(trimmed))
+    const idxRaw = localStorage.getItem(REVISIONS_INDEX_KEY)
+    const idx: string[] = idxRaw ? JSON.parse(idxRaw) : []
+    const nextIdx = [...idx.filter((id) => id !== sessionId), sessionId]
+    while (nextIdx.length > MAX_REVISION_SESSIONS) {
+      const evicted = nextIdx.shift()
+      if (evicted) localStorage.removeItem(`${REVISIONS_KEY_PREFIX}${evicted}`)
+    }
+    localStorage.setItem(REVISIONS_INDEX_KEY, JSON.stringify(nextIdx))
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function clampWidth(width: number): number {
   if (typeof window === 'undefined') return CANVAS_PANEL_DEFAULT_WIDTH
@@ -272,19 +315,24 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
     payloads: Array<Omit<CanvasPayload, 'createdAt'> & { createdAt?: number }>,
   ) {
     resetForSession(sessionId)
-    if (!Array.isArray(payloads) || payloads.length === 0) {
+    const persistedRevisions = readPersistedRevisions(sessionId)
+    const mergedPayloads: Array<Omit<CanvasPayload, 'createdAt'> & { createdAt?: number }> = [
+      ...(Array.isArray(payloads) ? payloads : []),
+      ...persistedRevisions,
+    ]
+    if (mergedPayloads.length === 0) {
       visible.value = false
       return
     }
     const baseNow = Date.now()
-    for (let i = 0; i < payloads.length; i++) {
-      let item = payloads[i]
+    for (let i = 0; i < mergedPayloads.length; i++) {
+      let item = mergedPayloads[i]
       if (item.kind === 'text' && item.data.includes('<kb')) {
         item = { ...item, data: stripKbTags(item.data) }
       }
       const ts = typeof item.createdAt === 'number' && item.createdAt > 0
         ? item.createdAt
-        : baseNow - (payloads.length - i) * 1000
+        : baseNow - (mergedPayloads.length - i) * 1000
       versionSeq += 1
       versions.value.push({
         id: `v${versionSeq}`,
@@ -373,6 +421,28 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
     }
   }
 
+  /**
+   * 任务223/P1-02：保存画布在线修订的新版本，并写入会话级本地持久化，
+   * 确保未走消息流的在线修订在页面刷新或切回会话后不丢失。
+   */
+  function saveManualRevision(payload: Omit<CanvasPayload, 'createdAt'>) {
+    openWith(payload)
+    const sid = activeSessionId.value
+    if (sid && payload.kind === 'text') {
+      const existing = readPersistedRevisions(sid)
+      existing.push({
+        kind: payload.kind,
+        title: payload.title,
+        data: payload.data,
+        createdAt: Date.now(),
+        workflowId: payload.workflowId,
+        workflowStatus: payload.workflowStatus,
+        docType: payload.docType,
+      })
+      writePersistedRevisions(sid, existing)
+    }
+  }
+
   /** 任务122/A69：同步当前画布文本产物的工作流 ID 与审批状态。 */
   function updateWorkflowMeta(workflowId: string, workflowStatus: string) {
     if (content.value) {
@@ -388,6 +458,18 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
     if (target) {
       target.workflowId = workflowId
       target.workflowStatus = workflowStatus
+    }
+    const sid = activeSessionId.value
+    if (sid) {
+      const existing = readPersistedRevisions(sid)
+      if (existing.length > 0) {
+        const last = existing[existing.length - 1]
+        if (last && (!last.workflowId || last.workflowId === workflowId)) {
+          last.workflowId = workflowId
+          last.workflowStatus = workflowStatus
+          writePersistedRevisions(sid, existing)
+        }
+      }
     }
   }
 
@@ -418,6 +500,7 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
     resetForSession,
     restoreSessionVersions,
     hydrateWorkflowContent,
+    saveManualRevision,
     updateWorkflowMeta,
     requestEdit,
   }

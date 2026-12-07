@@ -852,7 +852,7 @@ const canManageAliases = computed(() => {
 
 // 词表作用域租户：库级词条落在库自己的租户上。列表/启停请求必须带上
 // scope_tenant_id，服务端据此定位行；kb_id 才是权限判定依据。
-const kbScopeTenantId = ref(Number(authStore.currentTenantId || 0))
+const kbScopeTenantId = ref(Number(authStore.effectiveTenantId || authStore.currentTenantId || 0))
 const kbScopeTenant = computed(() => kbScopeTenantId.value)
 
 const isKbOwner = computed(() => {
@@ -862,7 +862,8 @@ const isKbOwner = computed(() => {
 
 const canViewActivity = computed(() => {
   if (editorMode.value !== 'edit' || !activeKbId.value) return false
-  if (Number(kbTenantId.value || 0) !== Number(authStore.currentTenantId || 0)) return false
+  const activeTid = Number(authStore.effectiveTenantId || authStore.currentTenantId || 0)
+  if (Number(kbTenantId.value || 0) !== activeTid) return false
   return isKbOwner.value || authStore.hasRole('admin')
 })
 // 用户是否在分块设置中手动改过任何值。一旦为 true，就不再根据索引策略自动调整默认分块参数。
@@ -997,7 +998,7 @@ const formData = ref<any>(null)
 const currentTenantIsDepartment = ref(false)
 const hierarchyOptions = computed<Array<{ value: string; label: string }>>(() => {
   const role = authStore.currentTenantRole || ''
-  const isManager = role === 'owner' || role === 'admin'
+  const isManager = role === 'owner' || role === 'admin' || authStore.isCompanyAdmin
   if (!currentTenantIsDepartment.value) {
     return isManager
       ? [
@@ -1015,7 +1016,7 @@ const hierarchyOptions = computed<Array<{ value: string; label: string }>>(() =>
 })
 const hierarchyHint = computed(() => {
   const role = authStore.currentTenantRole || ''
-  const isManager = role === 'owner' || role === 'admin'
+  const isManager = role === 'owner' || role === 'admin' || authStore.isCompanyAdmin
   if (!isManager) return '普通成员只能创建个人知识库；部门库/公司库由管理者创建。'
   return currentTenantIsDepartment.value
     ? '部门库对本部门可见；被停用部门的库会被冻结。'
@@ -1027,12 +1028,28 @@ async function loadHierarchyIdentity() {
   try {
     const resp = await listDepartments()
     const departments = resp?.data?.departments || resp?.departments || []
-    const tenantId = authStore.currentTenantId
+    const tenantId = authStore.effectiveTenantId ?? authStore.currentTenantId
     currentTenantIsDepartment.value = departments.some((d: any) => Number(d.id) === Number(tenantId))
   } catch {
     currentTenantIsDepartment.value = false
   }
+  if (editorMode.value === 'create' && formData.value) {
+    const validValues = new Set(hierarchyOptions.value.map((opt) => opt.value))
+    if (!validValues.has(formData.value.hierarchy)) {
+      formData.value.hierarchy = 'personal'
+    }
+  }
 }
+
+watch(
+  () => authStore.effectiveTenantId,
+  (nextTid) => {
+    if (editorMode.value === 'create') {
+      kbScopeTenantId.value = Number(nextTid || authStore.currentTenantId || 0)
+      void loadHierarchyIdentity()
+    }
+  },
+)
 
 // 图片向量只在向量模型能处理图片时生效；模型列表里查不到（未加载、跨租户共享）时
 // 不报警，后端会按实际模型判断。

@@ -6915,6 +6915,9 @@ export default {
     openProject: '选择项目',
     clearProject: '取消绑定',
     pickFailed: '无法打开所选路径',
+    quickTemplates: '快捷模板',
+    fillToRefine: '填入微调',
+    sendImmediately: '立即发起',
     messages: {
       createFailed: '创建会话失败',
       createError: '创建会话失败，请稍后重试'
@@ -8634,6 +8637,7 @@ export default {
     versionInfo: '版本信息',
     taskQueue: '任务队列',
     tenantInfo: '空间信息',
+    departments: '部门管理',
     workspaceSettings: '空间设置',
     system: '系统设置',
     storage: {
@@ -10743,6 +10747,7 @@ export default {
         externalDataSources: '请列出数据中台当前已接入的外部只读业务数据库及可用表概况',
         knowledgeQuality: '请执行零命中冷门文档与盲区巡检，列出近期需要优化的知识条目',
         health: '请获取平台健康体检概览，检查各核心服务与依赖项是否正常',
+        audit: '请查看最近的平台审计日志概况，汇总关键管理与安全事件',
         organizations: '请列出公司当前的全部部门名称、人员编制与组织状态',
         settings: '请查看当前工作区基本信息与模型列表，并告诉我可以在系统设置中管理哪些配置',
       },

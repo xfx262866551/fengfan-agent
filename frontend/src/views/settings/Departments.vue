@@ -88,8 +88,8 @@
           </t-tag>
         </template>
         <template #actions="{ row }">
-          <t-space size="8px">
-            <t-button v-if="isCompanyAdmin" variant="text" size="small" @click="openSpaceEditor(row)">
+          <t-space v-if="isCompanyAdmin" size="8px">
+            <t-button variant="text" size="small" @click="openSpaceEditor(row)">
               {{ t('officeCollaboration.config.space.edit') }}
             </t-button>
             <t-button variant="text" size="small" @click="openManagers(row)">管理者</t-button>
@@ -111,8 +111,8 @@
       <div v-else class="org-empty">还没有部门。点击「新建部门」创建第一个部门。</div>
     </section>
 
-    <!-- 待审批区：加入申请 -->
-    <section class="org-card">
+    <!-- 待审批区：加入申请（仅公司管理员可见与可操作） -->
+    <section v-if="isCompanyAdmin" class="org-card">
       <header class="org-card-header">
         <span class="org-card-title">加入申请 · 待审批</span>
         <span class="org-card-count">{{ pendingJoinRequests.length }}</span>
@@ -174,6 +174,33 @@
         </template>
       </t-table>
       <div v-else class="org-empty">暂无待审批的借调申请。</div>
+    </section>
+
+    <!-- 借到本部门授权：二次分配给本部门成员（PRD 8-37/8-41：先批准借到部门、再由本部门管理者分配成员） -->
+    <section v-if="canManageMembers" class="org-card">
+      <header class="org-card-header">
+        <span class="org-card-title">借入本部门的知识库 · 分配成员</span>
+        <span class="org-card-count">{{ assignableDepartmentGrants.length }}</span>
+      </header>
+      <p class="section-desc">「借到本部门」获批后，由本部门管理者在此将阅读权限分配给全部或指定部门成员（被分配成员不可再转授）。</p>
+      <t-table
+        v-if="assignableDepartmentGrants.length"
+        size="small"
+        row-key="grant_id"
+        :data="assignableDepartmentGrants"
+        :columns="departmentGrantColumns"
+        :bordered="false"
+      >
+        <template #kb="{ row }">{{ row.kb_name || kbName(row.kb_id) }}</template>
+        <template #dept="{ row }">{{ row.grantee_tenant_id ? departmentName(row.grantee_tenant_id) : (tenantId ? departmentName(tenantId) : '-') }}</template>
+        <template #expires="{ row }">{{ formatGrantExpiry(row.expires_at) }}</template>
+        <template #actions="{ row }">
+          <t-button theme="primary" variant="text" size="small" @click="openAssignGrant(row)">
+            分配成员
+          </t-button>
+        </template>
+      </t-table>
+      <div v-else class="org-empty">暂无待分配的本部门借入知识库授权。</div>
     </section>
 
     <!-- 岗位与工位：仅公司管理员或本部门管理员可见；普通员工不展示团队监控。 -->
@@ -365,6 +392,39 @@
       <t-alert v-if="spaceError" theme="error" :message="spaceError" />
     </t-dialog>
 
+    <!-- 借到本部门授权：二次分配成员弹窗（P2-13） -->
+    <t-dialog
+      v-model:visible="assignGrantVisible"
+      header="分配借入知识库给本部门成员"
+      :confirm-btn="{ content: '确认分配', loading: assigningGrant }"
+      width="520px"
+      @confirm="submitAssignGrant"
+    >
+      <t-form label-width="88px">
+        <t-form-item label="知识库">
+          <span>{{ assignGrantTarget ? (assignGrantTarget.kb_name || kbName(assignGrantTarget.kb_id)) : '-' }}</span>
+        </t-form-item>
+        <t-form-item label="分配成员">
+          <div style="width: 100%; display: flex; flex-direction: column; gap: 8px">
+            <t-select
+              v-model="assignSelectedUserIds"
+              multiple
+              filterable
+              clearable
+              :loading="assignMembersLoading"
+              :options="assignMemberOptions"
+              placeholder="搜索并选择本部门成员（可多选）"
+            />
+            <div v-if="assignMemberOptions.length > 0">
+              <t-button size="small" variant="text" theme="primary" @click="selectAllAssignMembers">
+                全选本部门成员（{{ assignMemberOptions.length }} 人）
+              </t-button>
+            </div>
+          </div>
+        </t-form-item>
+      </t-form>
+    </t-dialog>
+
     <OfficeConfigDrawer
       v-model:visible="configVisible"
       :tenant-id="tenantId"
@@ -404,11 +464,14 @@ import {
 } from '@/api/imDirectorySync'
 import { validateDepartmentSpace, validateMemberProfile } from '@/components/office3d/officeConfigForm'
 import {
+  assignDepartmentGrant,
   createDepartment,
   listCompanyMembers,
   listDepartmentKBs,
   listDepartmentManagers,
   listDepartments,
+  listGrantedByMe,
+  listMyBorrowRequests,
   listPendingBorrowRequests,
   listPendingJoinRequests,
   reviewBorrowRequest,
@@ -421,6 +484,7 @@ import {
   type Department,
   type DepartmentJoinRequest,
   type DepartmentManager,
+  type KBGrant,
 } from '@/api/organization/departments'
 
 import { updateOfficeDepartment } from '@/api/officeConfig'
@@ -553,12 +617,89 @@ const borrowRejectRow = ref<BorrowRequest | null>(null)
 const borrowRejectComment = ref('')
 const rejectingBorrow = ref(false)
 
-const departmentColumns = [
+interface AssignableDepartmentGrant {
+  grant_id: string
+  kb_id: string
+  kb_name?: string
+  grantee_tenant_id?: number
+  expires_at?: string | null
+}
+
+const myBorrowRequests = ref<BorrowRequest[]>([])
+const grantedByMeList = ref<KBGrant[]>([])
+const assignGrantVisible = ref(false)
+const assignGrantTarget = ref<AssignableDepartmentGrant | null>(null)
+const assignSelectedUserIds = ref<string[]>([])
+const assignDeptMembers = ref<CompanyMember[]>([])
+const assignMembersLoading = ref(false)
+const assigningGrant = ref(false)
+
+const managedDeptIds = computed(() => {
+  const ids = new Set<number>()
+  for (const m of authStore.memberships || []) {
+    if (!m.is_company_root && (m.role === 'owner' || m.role === 'admin') && m.tenant_id) {
+      ids.add(Number(m.tenant_id))
+    }
+  }
+  if (isDepartmentAdmin.value && tenantId.value > 0) ids.add(tenantId.value)
+  return ids
+})
+
+const assignableDepartmentGrants = computed<AssignableDepartmentGrant[]>(() => {
+  const seen = new Map<string, AssignableDepartmentGrant>()
+  for (const g of grantedByMeList.value) {
+    if (g.grant_kind !== 'borrow' || !g.grantee_tenant_id || g.status !== 'active') continue
+    if (!isCompanyAdmin.value && !managedDeptIds.value.has(Number(g.grantee_tenant_id))) continue
+    seen.set(g.id, {
+      grant_id: g.id,
+      kb_id: g.kb_id,
+      kb_name: g.kb_name,
+      grantee_tenant_id: Number(g.grantee_tenant_id),
+      expires_at: g.expires_at,
+    })
+  }
+  for (const r of myBorrowRequests.value) {
+    if (r.status !== 'approved' || r.target !== 'department' || !r.grant_id) continue
+    if (seen.has(r.grant_id)) continue
+    seen.set(r.grant_id, {
+      grant_id: r.grant_id,
+      kb_id: r.kb_id,
+      kb_name: r.kb_name,
+      grantee_tenant_id: tenantId.value > 0 ? tenantId.value : undefined,
+      expires_at: r.grant_expires_at,
+    })
+  }
+  return Array.from(seen.values())
+})
+
+const assignMemberOptions = computed(() =>
+  assignDeptMembers.value.map((m) => {
+    const name = m.username || m.email || m.user_id
+    const email = m.username && m.email ? `（${m.email}）` : ''
+    return { value: m.user_id, label: `${name}${email}` }
+  }),
+)
+
+const departmentGrantColumns = [
+  { colKey: 'kb', title: '知识库', ellipsis: true },
+  { colKey: 'dept', title: '借入部门', width: 140 },
+  { colKey: 'expires', title: '有效期', width: 120 },
+  { colKey: 'actions', title: '操作', width: 120 },
+]
+
+function formatGrantExpiry(expiresAt?: string | null) {
+  if (!expiresAt) return '永久有效'
+  const diff = new Date(expiresAt).getTime() - Date.now()
+  if (diff <= 0) return '已到期'
+  return `剩 ${Math.ceil(diff / 86400000)} 天`
+}
+
+const departmentColumns = computed(() => [
   { colKey: 'name', title: '名称', ellipsis: true },
   { colKey: 'member_count', title: '成员数', width: 96 },
   { colKey: 'status', title: '状态', width: 110 },
-  { colKey: 'actions', title: '操作', width: 300 },
-]
+  ...(isCompanyAdmin.value ? [{ colKey: 'actions', title: '操作', width: 300 }] : []),
+])
 
 const joinRequestColumns = [
   { colKey: 'applicant', title: '申请人', ellipsis: true },
@@ -618,16 +759,20 @@ const kbName = (id: string) => departmentKBMap.value[id] || id
 async function refreshAll() {
   loading.value = true
   try {
-    const [deptResp, joinResp, borrowResp, kbResp] = await Promise.all([
+    const [deptResp, joinResp, borrowResp, kbResp, myBorrowResp, grantedResp] = await Promise.all([
       listDepartments(),
-      listPendingJoinRequests(),
-      listPendingBorrowRequests(),
+      isCompanyAdmin.value ? listPendingJoinRequests().catch(() => null) : Promise.resolve(null),
+      listPendingBorrowRequests().catch(() => null),
       // 目录接口同时用于把 kb_id 映射成名称（仅元数据）。
       listDepartmentKBs().catch(() => null),
+      canManageMembers.value ? listMyBorrowRequests().catch(() => null) : Promise.resolve(null),
+      canManageMembers.value ? listGrantedByMe().catch(() => null) : Promise.resolve(null),
     ])
     departments.value = deptResp?.data?.departments || deptResp?.departments || []
     pendingJoinRequests.value = joinResp?.data?.requests || joinResp?.requests || []
     pendingBorrowRequests.value = borrowResp?.data?.requests || borrowResp?.requests || []
+    myBorrowRequests.value = myBorrowResp?.data?.requests || myBorrowResp?.requests || []
+    grantedByMeList.value = grantedResp?.data?.grants || grantedResp?.grants || []
     const entries = kbResp?.data?.entries || kbResp?.entries || []
     const map: Record<string, string> = {}
     for (const entry of entries) map[entry.kb_id] = `${entry.kb_name}（${entry.department_name}）`
@@ -903,6 +1048,57 @@ function openLifecycle(mode: 'offboard' | 'transfer', row: CompanyMember) {
     department_name: row.department_name,
   }
   lifecycleVisible.value = true
+}
+
+async function openAssignGrant(row: AssignableDepartmentGrant) {
+  assignGrantTarget.value = row
+  assignSelectedUserIds.value = []
+  assignGrantVisible.value = true
+  const targetDeptId = row.grantee_tenant_id || tenantId.value
+  const fromLoaded = targetDeptId
+    ? companyMembers.value.filter((m) => Number(m.department_id) === Number(targetDeptId))
+    : companyMembers.value
+  if (fromLoaded.length > 0) {
+    assignDeptMembers.value = fromLoaded
+    return
+  }
+  if (targetDeptId > 0) {
+    assignMembersLoading.value = true
+    try {
+      const members = await fetchAllTenantMembers(targetDeptId)
+      const deptName = departmentName(targetDeptId)
+      assignDeptMembers.value = departmentMembersToCompanyMembers(members, targetDeptId, deptName)
+    } catch {
+      assignDeptMembers.value = []
+    } finally {
+      assignMembersLoading.value = false
+    }
+  } else {
+    assignDeptMembers.value = companyMembers.value
+  }
+}
+
+function selectAllAssignMembers() {
+  assignSelectedUserIds.value = assignMemberOptions.value.map((opt) => opt.value)
+}
+
+async function submitAssignGrant() {
+  if (!assignGrantTarget.value) return
+  if (!assignSelectedUserIds.value.length) {
+    MessagePlugin.warning('请至少选择一名本部门成员')
+    return
+  }
+  assigningGrant.value = true
+  try {
+    await assignDepartmentGrant(assignGrantTarget.value.grant_id, assignSelectedUserIds.value)
+    MessagePlugin.success('已将借入知识库分配给所选成员')
+    assignGrantVisible.value = false
+    await refreshAll()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || '分配成员失败')
+  } finally {
+    assigningGrant.value = false
+  }
 }
 
 function handleLifecycleCompleted() {

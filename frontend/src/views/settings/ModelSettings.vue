@@ -185,6 +185,9 @@
           </button>
         </div>
       </t-loading>
+
+      <!-- 任务148/A74 + 任务223/P1-06：容灾模型池纳入统一滚动区，避免挤压模型卡片列表高度至 0px。 -->
+      <ModelPoolSettings v-if="authStore.isCompanyAdmin" :models="allModels" />
     </div>
 
     <t-dialog
@@ -347,9 +350,6 @@
     <ModelEditorDialog v-model:visible="showDialog" :model-type="currentModelType" :model-data="editingModel"
       :draft="modelDraft" :save-model="handleModelSave" />
     <ModelDebugDrawer v-model:visible="showDebugDrawer" :models="allModels" />
-
-    <!-- 任务148/A74：容灾模型池。仅公司管理员可见（与模型配置同档）。 -->
-    <ModelPoolSettings v-if="authStore.isCompanyAdmin" :models="allModels" />
 
   </div>
 </template>

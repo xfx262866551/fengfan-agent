@@ -32,8 +32,8 @@ function identity(options: {
   }
 }
 
-test('目录恰好 14 张卡，且不含办公室自身的重复卡', () => {
-  assert.equal(consoleFeatureCards.length, 14)
+test('目录恰好 15 张卡，且不含办公室自身的重复卡', () => {
+  assert.equal(consoleFeatureCards.length, 15)
   for (const forbidden of forbiddenConsoleCardPaths) {
     assert.equal(
       consoleFeatureCards.some((card) => card.path === forbidden),
@@ -42,7 +42,11 @@ test('目录恰好 14 张卡，且不含办公室自身的重复卡', () => {
     )
   }
   // key 必须唯一（单测与埋点都依赖它）。
-  assert.equal(new Set(consoleFeatureCards.map((card) => card.key)).size, 14)
+  assert.equal(new Set(consoleFeatureCards.map((card) => card.key)).size, 15)
+  const orgCard = consoleFeatureCards.find((card) => card.key === 'organizations')
+  assert.ok(orgCard)
+  assert.equal(orgCard.path, 'settings?section=departments')
+  assert.equal(orgCard.labelKey, 'settings.departments')
 })
 
 test('四类高频业务走内嵌面板；产物与其余重型页走全屏', () => {
@@ -85,18 +89,19 @@ test('角色门：员工看不到公司管理员专属卡，管理员能看到�
     consoleFeatureCards.filter((card) => card.isAllowed(who)).map((card) => card.key)
 
   const viewerAllowed = allowedKeys(viewer)
-  for (const key of ['external-data-sources', 'knowledge-quality', 'health', 'organizations', 'toolbox', 'automations']) {
+  for (const key of ['external-data-sources', 'knowledge-quality', 'health', 'audit', 'organizations', 'automations']) {
     assert.equal(viewerAllowed.includes(key), false, `员工不应看到 ${key}`)
   }
-  // 员工必须能看到的高频卡（含本人会话产物库）。
-  for (const key of ['knowledge-bases', 'document-workflows', 'my-collaboration', 'agents', 'workflows', 'artifacts', 'settings']) {
+  // 员工必须能看到的高频卡（含本人会话产物库与本地浏览器连接所在的工具箱）。
+  for (const key of ['knowledge-bases', 'document-workflows', 'my-collaboration', 'agents', 'workflows', 'artifacts', 'toolbox', 'settings']) {
     assert.equal(viewerAllowed.includes(key), true, `员工应看到 ${key}`)
   }
 
-  // 部门管理员能看到运营统计，但看不到公司级组织/健康/数据中台。
+  // 部门管理员能看到运营统计，但看不到公司级组织/健康/审计/数据中台。
   const deptAllowed = allowedKeys(deptAdmin)
   assert.equal(deptAllowed.includes('operations'), true)
   assert.equal(deptAllowed.includes('organizations'), false)
+  assert.equal(deptAllowed.includes('audit'), false)
   assert.equal(deptAllowed.includes('health'), false)
 
   assert.deepEqual(allowedKeys(companyAdmin).sort(), consoleFeatureCards.map((card) => card.key).sort())

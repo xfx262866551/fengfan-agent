@@ -49,7 +49,7 @@
           <p class="portal-settings__status-row">
             <span class="portal-settings__label">{{ $t('portalSettings.fieldLink') }}</span>
             <a :href="portalHref" target="_blank" rel="noopener noreferrer" class="portal-settings__link">
-              {{ portalHref }}
+              {{ portalFullUrl || portalHref }}
             </a>
           </p>
           <p class="portal-settings__status-row">
@@ -87,11 +87,30 @@
       </div>
     </t-loading>
 
-    <!-- 明文令牌只在签发/轮换后出现一次：必须让用户看到并保存。 -->
+    <!-- 明文令牌只在签发/轮换后出现一次：必须让用户看到并一键复制保存。 -->
     <t-dialog v-model:visible="tokenDialogVisible" :header="$t('portalSettings.tokenDialogTitle')"
       :confirm-btn="$t('portalSettings.tokenCopied')" attach="body" @confirm="tokenDialogVisible = false">
       <p class="portal-settings__token-hint">{{ $t('portalSettings.tokenDialogHint') }}</p>
-      <t-input :value="issuedToken" readonly class="portal-settings__token-value" />
+      <div class="portal-settings__token-block">
+        <span class="portal-settings__label">{{ $t('portalSettings.fieldToken') }}</span>
+        <div class="portal-settings__copy-row">
+          <t-input :value="issuedToken" readonly class="portal-settings__token-value" />
+          <t-button variant="outline" size="small" @click="copyIssuedToken">
+            <template #icon><t-icon name="file-copy" /></template>
+            {{ $t('common.copy') }}
+          </t-button>
+        </div>
+      </div>
+      <div v-if="issuedTokenShareUrl" class="portal-settings__token-block">
+        <span class="portal-settings__label">{{ $t('portalSettings.fieldLink') }}</span>
+        <div class="portal-settings__copy-row">
+          <t-input :value="issuedTokenShareUrl" readonly class="portal-settings__token-value" />
+          <t-button theme="primary" variant="outline" size="small" @click="copyIssuedShareUrl">
+            <template #icon><t-icon name="file-copy" /></template>
+            {{ $t('common.copy') }}
+          </t-button>
+        </div>
+      </div>
     </t-dialog>
   </div>
 </template>
@@ -100,6 +119,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
+import { copyWithToast } from '@/utils/clipboard'
 import {
   deletePortal,
   getPortal,
@@ -151,6 +171,25 @@ const editable = computed(() => props.canWrite && canPublish.value)
 const portalHref = computed(() =>
   portal.value ? `/portal/${encodeURIComponent(portal.value.slug)}` : '',
 )
+const portalFullUrl = computed(() => {
+  if (!portalHref.value) return ''
+  const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : ''
+  return `${origin}${portalHref.value}`
+})
+const issuedTokenShareUrl = computed(() => {
+  if (!portalFullUrl.value || !issuedToken.value) return ''
+  return `${portalFullUrl.value}?token=${encodeURIComponent(issuedToken.value)}`
+})
+
+function copyIssuedToken() {
+  if (!issuedToken.value) return
+  void copyWithToast(issuedToken.value, t('common.copied'))
+}
+
+function copyIssuedShareUrl() {
+  if (!issuedTokenShareUrl.value) return
+  void copyWithToast(issuedTokenShareUrl.value, t('common.copied'))
+}
 
 async function load() {
   if (!props.kbId) return
@@ -354,7 +393,21 @@ watch(() => props.kbId, () => {
     font-size: var(--app-text-sm);
   }
 
+  &__token-block {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+
+  &__copy-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
   &__token-value {
+    flex: 1;
     font-family: var(--td-font-family-code);
   }
 }

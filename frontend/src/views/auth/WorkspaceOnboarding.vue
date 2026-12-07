@@ -269,9 +269,14 @@ async function onTenantCreated(tenant: TenantInfo) {
 }
 
 async function handleLogout() {
-  await logoutApi()
-  authStore.logout()
-  await router.replace('/login')
+  try {
+    await logoutApi()
+  } catch {
+    // Ignore expired token 401 or network failures so local session is always cleared.
+  } finally {
+    authStore.logout()
+    await router.replace('/login')
+  }
 }
 </script>
 

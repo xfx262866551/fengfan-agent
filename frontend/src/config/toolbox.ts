@@ -49,6 +49,14 @@ export function canAccessToolboxSection(
   },
 ): boolean {
   if (!access.currentTenantRole && !access.canAccessAllTenants) return false
-  return (access.canAccessAllTenants || access.hasRole(SETTINGS_SECTION_MIN_ROLE[section] ?? 'viewer'))
-    && access.isSupported(SETTINGS_SECTION_CAPABILITY[section])
+  const roleAllowed =
+    access.canAccessAllTenants || access.hasRole(SETTINGS_SECTION_MIN_ROLE[section] ?? 'viewer')
+  if (!roleAllowed) return false
+  if (section === 'skills') {
+    return (
+      access.isSupported('settings.sandbox') &&
+      (access.isSupported('settings.sandbox.remote') || access.isSupported('settings.sandbox.host'))
+    )
+  }
+  return access.isSupported(SETTINGS_SECTION_CAPABILITY[section])
 }

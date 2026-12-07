@@ -287,7 +287,7 @@ import {
   SETTINGS_SECTION_MIN_ROLE,
   SYSTEM_ADMIN_SETTINGS_SECTIONS,
 } from '@/config/settingsAccess'
-import { SETTINGS_SECTION_CAPABILITY, skillSettingsSupported } from '@/config/deploymentCapabilities'
+import { SETTINGS_SECTION_CAPABILITY } from '@/config/deploymentCapabilities'
 import { isHiddenSettingsSection } from '@/config/hiddenUpstream'
 import { isToolboxSection, toolboxLocation } from '@/config/toolbox'
 import { hostSkillsOnly } from '@/utils/skillTarget'
@@ -383,7 +383,11 @@ const isSectionSupported = (key: string): boolean => {
     )
   }
   if (key === 'skills' || key === 'envvars') {
-    return skillSettingsSupported(deploymentCapabilities.capabilities)
+    return (
+      deploymentCapabilities.isSupported('settings.sandbox') &&
+      (deploymentCapabilities.isSupported('settings.sandbox.remote') ||
+        deploymentCapabilities.isSupported('settings.sandbox.host'))
+    )
   }
   return deploymentCapabilities.isSupported(SETTINGS_SECTION_CAPABILITY[key])
 }
@@ -408,6 +412,9 @@ const canSeeSection = (key: string): boolean => {
     return authStore.hasRole(min)
   }
   if (SYSTEM_ADMIN_SECTIONS.has(key)) {
+    if (key === 'system-audit-log') {
+      return authStore.isSystemAdmin || authStore.isCompanyAdmin
+    }
     return authStore.isSystemAdmin
   }
   // 模型/默认模型是公司级配置（PRD 7.2-52/A64）：部门管理员与员工看不到。
@@ -467,7 +474,7 @@ const navItems = computed(() => {
     { key: 'tenant', icon: 'user-circle', label: t('settings.tenantInfo') },
     { key: 'members', icon: 'usergroup', label: t('tenantMember.title') },
     // 阶段 1d（任务66/A49③）：部门管理。入口仅 admin/owner 可见（后端权威）。
-    { key: 'departments', icon: 'usergroup-add', label: '部门管理' },
+    { key: 'departments', icon: 'usergroup-add', label: t('settings.departments') },
     { key: 'scenario-cards', icon: 'view-module', label: t('scenarioCardSettings.navTitle') },
     ...integrationItems,
   ]
@@ -623,13 +630,17 @@ watch(() => uiStore.settingsInitialSection, (section) => {
   if (section && visible.value) {
     const normalizedSection = normalizeSettingsSection(section)
     if (redirectToToolbox(normalizedSection, uiStore.settingsInitialSubSection)) return
-    if (isSectionUnavailable(normalizedSection)) {
-      // 任务96：隐藏页静默回退；部署能力缺失才提示。
-      if (!isHiddenSettingsSection(normalizedSection)) {
+    const notInNav =
+      navItems.value.length > 0 && !navItems.value.some((item) => item.key === normalizedSection)
+    if (isSectionUnavailable(normalizedSection) || notInNav) {
+      // 任务96：隐藏页或未知/无权限 section 静默回退；部署能力缺失才提示。
+      if (isSectionUnavailable(normalizedSection) && !isHiddenSettingsSection(normalizedSection)) {
         MessagePlugin.warning(t('settings.capabilityUnavailable'))
       }
-      currentSection.value = navItems.value[0]?.key || 'general'
+      const fallback = navItems.value[0]?.key || 'general'
+      currentSection.value = fallback
       currentSubSection.value = ''
+      syncSettingsRoute(fallback)
       return
     }
     currentSection.value = normalizedSection
@@ -658,16 +669,24 @@ watch(
   () => [visible.value, route.path, route.query.section, deploymentCapabilities.loaded] as const,
   ([isVisible, path, section]) => {
     if (!isVisible || path !== '/platform/settings') return
-    if (typeof section !== 'string') {
-      syncSettingsRoute(currentSection.value || 'general')
+    if (typeof section !== 'string' || !section.trim()) {
+      const fallback =
+        navItems.value.length > 0 && !navItems.value.some((item) => item.key === currentSection.value)
+          ? navItems.value[0]?.key || 'general'
+          : currentSection.value || navItems.value[0]?.key || 'general'
+      currentSection.value = fallback
+      syncSettingsRoute(fallback)
       return
     }
     const normalizedSection = normalizeSettingsSectionFromQuery(
       section,
       typeof route.query.tab === 'string' ? route.query.tab : undefined,
     )
-    if (isSectionUnavailable(normalizedSection)) {
-      if (!isHiddenSettingsSection(normalizedSection)) {
+    if (redirectToToolbox(normalizedSection)) return
+    const notInNav =
+      navItems.value.length > 0 && !navItems.value.some((item) => item.key === normalizedSection)
+    if (isSectionUnavailable(normalizedSection) || notInNav) {
+      if (isSectionUnavailable(normalizedSection) && !isHiddenSettingsSection(normalizedSection)) {
         MessagePlugin.warning(t('settings.capabilityUnavailable'))
       }
       const fallback = navItems.value[0]?.key || 'general'
@@ -685,14 +704,19 @@ watch(
 
 // 切换空间后角色可能变化，原本可见的 admin-only 面板可能消失。
 // 如果 currentSection 落到了不再显示的 key 上，就回退到第一个可见项。
-watch(navItems, (items) => {
-  if (!items.some((item) => item.key === currentSection.value)) {
-    const fallback = items[0]?.key || 'general'
-    currentSection.value = fallback
-    currentSubSection.value = ''
-    syncSettingsRoute(fallback)
-  }
-})
+watch(
+  navItems,
+  (items) => {
+    if (items.length === 0) return
+    if (!items.some((item) => item.key === currentSection.value)) {
+      const fallback = items[0]?.key || 'general'
+      currentSection.value = fallback
+      currentSubSection.value = ''
+      syncSettingsRoute(fallback)
+    }
+  },
+  { immediate: true },
+)
 
 // Esc / 遮罩点击关闭（与其他设置类弹窗共用同一壳层交互）
 const modalShell = useModalShell({
@@ -706,12 +730,16 @@ const handleSettingsNav = (e: CustomEvent) => {
   if (section) {
     const normalizedSection = normalizeSettingsSection(section)
     if (redirectToToolbox(normalizedSection, subsection)) return
-    if (isSectionUnavailable(normalizedSection)) {
-      if (!isHiddenSettingsSection(normalizedSection)) {
+    const notInNav =
+      navItems.value.length > 0 && !navItems.value.some((item) => item.key === normalizedSection)
+    if (isSectionUnavailable(normalizedSection) || notInNav) {
+      if (isSectionUnavailable(normalizedSection) && !isHiddenSettingsSection(normalizedSection)) {
         MessagePlugin.warning(t('settings.capabilityUnavailable'))
       }
-      currentSection.value = navItems.value[0]?.key || 'general'
+      const fallback = navItems.value[0]?.key || 'general'
+      currentSection.value = fallback
       currentSubSection.value = ''
+      syncSettingsRoute(fallback)
       return
     }
     currentSection.value = normalizedSection

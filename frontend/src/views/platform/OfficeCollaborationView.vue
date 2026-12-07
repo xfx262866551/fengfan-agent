@@ -2,6 +2,7 @@
   <div
     class="office-view"
     :class="[`phase-${effectiveTimePhase}`, { 'is-night': isNightMode }]"
+    :style="officeViewClearanceStyle"
   >
     <!-- ==================== 1. 顶部毛玻璃统计与控制栏（三列对称网格，搜索框严格居中） ==================== -->
     <header class="office-topbar glass-panel">
@@ -671,7 +672,7 @@
           </div>
         </div>
 
-        <div v-if="simSnapshot.departments.length === 0 && !loading" class="office-empty-guide glass-panel">
+        <div v-if="simSnapshot.departments.length === 0 && !loading && !isUnassigned" class="office-empty-guide glass-panel">
           <div class="office-empty-guide__badge" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8">
               <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3Z" />
@@ -1257,7 +1258,7 @@
     </footer>
 
     <!-- 可唤醒悬浮统一 AI 助手对话舱 -->
-    <div v-if="chatDockOpen || isUnassigned" class="office-floating-chat">
+    <div v-if="chatDockOpen || isUnassigned" ref="floatingChatRef" class="office-floating-chat">
       <OfficeBottomChatBar />
     </div>
 
@@ -2489,13 +2490,6 @@ async function handleDismissKnock(item: OfficeKnockItem) {
   knockInbox.value = knockInbox.value.filter((k) => k.id !== item.id)
 }
 
-watch(
-  () => [tenantId.value, store.snapshot?.generated_at] as const,
-  ([tid]) => {
-    if (tid) void refreshKnockInbox()
-  },
-  { immediate: true },
-)
 const viewMode = ref<'3d' | '2d' | 'list'>('3d')
 const degraded = ref(false)
 const campusViewState = ref<CampusViewMode>('overview')
@@ -2541,6 +2535,59 @@ const canOverview = computed(() => authStore.isCompanyAdmin && showCampusNav.val
 
 const isUnassigned = computed(() => store.scope === 'unassigned' || !tenantId.value)
 const peerMode = computed(() => store.scope === 'department_peer')
+
+watch(
+  () => [tenantId.value, store.snapshot?.generated_at] as const,
+  ([tid]) => {
+    if (tid) void refreshKnockInbox()
+  },
+  { immediate: true },
+)
+
+// ---- P2-09：监听悬浮助手对话舱高度，动态抬升选中角色快捷条避免多行输入遮挡 ----
+const floatingChatRef = ref<HTMLElement | null>(null)
+const floatingChatHeight = ref(0)
+let floatingChatObserver: ResizeObserver | null = null
+
+function disconnectFloatingChatObserver() {
+  if (floatingChatObserver) {
+    floatingChatObserver.disconnect()
+    floatingChatObserver = null
+  }
+}
+
+watch(
+  floatingChatRef,
+  (el) => {
+    disconnectFloatingChatObserver()
+    if (!el) {
+      floatingChatHeight.value = 0
+      return
+    }
+    const updateHeight = (h?: number) => {
+      const measured = h ?? el.getBoundingClientRect().height
+      floatingChatHeight.value = Math.max(0, Math.ceil(measured))
+    }
+    updateHeight()
+    if (typeof ResizeObserver !== 'undefined') {
+      floatingChatObserver = new ResizeObserver((entries) => {
+        const entry = entries[0]
+        const boxHeight = entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect?.height
+        updateHeight(boxHeight)
+      })
+      floatingChatObserver.observe(el)
+    }
+  },
+  { flush: 'post' },
+)
+
+const officeViewClearanceStyle = computed<Record<string, string> | undefined>(() => {
+  if (floatingChatHeight.value <= 0) return undefined
+  const minClearance = isMobileViewport.value ? 78 : 88
+  const gapOffset = isMobileViewport.value ? 22 : 32
+  const clearance = Math.max(minClearance, floatingChatHeight.value + gapOffset)
+  return { '--office-chat-bar-clearance': `${clearance}px` }
+})
 
 const simMappedZones = computed(() =>
   simSnapshot.value.departments.map((d, idx) => ({
@@ -3258,6 +3305,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   isComponentUnmounted = true
+  disconnectFloatingChatObserver()
   unsubscribeSim()
   if (typeof document !== 'undefined') {
     delete document.documentElement.dataset.officeTheme
@@ -4505,12 +4553,12 @@ export default { name: 'OfficeCollaborationView' }
 }
 
 .office-char-pop.is-above-chat {
-  bottom: 88px;
+  bottom: var(--office-chat-bar-clearance, 88px);
 }
 
 @media (max-width: 767px) {
   .office-char-pop.is-above-chat {
-    bottom: 78px;
+    bottom: var(--office-chat-bar-clearance, 78px);
   }
 }
 

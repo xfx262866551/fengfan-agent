@@ -99,7 +99,7 @@
             size="small"
             :theme="isPublished ? 'default' : 'success'"
             :loading="publishing"
-            :disabled="!currentWorkflowId || !canAdminWorkflow"
+            :disabled="(!currentWorkflowId && !isDirty) || !canAdminWorkflow"
             @click="handleTogglePublish"
           >
             <template #icon><t-icon :name="isPublished ? 'pause-circle' : 'upload'" /></template>
@@ -210,6 +210,8 @@
           :graph="currentGraph"
           :workflow-id="currentWorkflowId"
           :before-debug-run="ensureSavedBeforeRun"
+          :is-published="isPublished"
+          :can-admin-workflow="canAdminWorkflow"
           :knowledge-bases="knowledgeBases"
           :agents="agents"
           :models="chatModels"
@@ -936,11 +938,19 @@ async function ensureSavedBeforeRun(): Promise<string | null> {
 }
 
 async function handleTogglePublish() {
-  if (!currentWorkflowId.value) return
+  if (!currentWorkflowId.value && !isDirty.value) return
   publishing.value = true
   try {
+    let wfId = currentWorkflowId.value
+    if (isDirty.value || !wfId) {
+      const savedId = await handleSave()
+      if (!savedId) {
+        return
+      }
+      wfId = savedId
+    }
     const target = !isPublished.value
-    const res = await publishWorkflow(currentWorkflowId.value, target, false)
+    const res = await publishWorkflow(wfId, target, false)
     isPublished.value = res.workflow.is_published
     if (res.webhook_secret) {
       revealedSecret.value = res.webhook_secret

@@ -6,7 +6,7 @@
           <h2>{{ t('documentWorkflows.title') }}</h2>
           <p class="docwf-desc">{{ t('documentWorkflows.description') }}</p>
         </div>
-        <t-button theme="primary" @click="openCreate">
+        <t-button v-if="canWrite" theme="primary" @click="openCreate">
           <template #icon><t-icon name="add" /></template>
           {{ t('documentWorkflows.create') }}
         </t-button>
@@ -56,6 +56,7 @@
         :loading="loading"
         :hover="true"
         table-layout="auto"
+        :row-class-name="(ctx: any) => (ctx.row?.id === highlightedId ? 'docwf-row--highlighted' : '')"
         @row-click="(ctx: any) => openDetail(ctx.row.id, ctx.row.tenant_id)"
       >
         <template #status="{ row }">
@@ -201,8 +202,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@/stores/auth'
@@ -224,6 +225,7 @@ import {
 import { listDepartments } from '@/api/organization/departments'
 
 const { t } = useI18n()
+const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 
@@ -231,7 +233,9 @@ const DOC_TYPES: DocumentType[] = ['general', 'gongwen', 'weekly', 'report', 'co
 
 const rows = ref<DocumentWorkflow[]>([])
 const loading = ref(false)
-const tenantId = computed<number>(() => Number(authStore.currentTenantId) || 0)
+const highlightedId = ref('')
+const tenantId = computed<number>(() => Number(authStore.effectiveTenantId || authStore.currentTenantId) || 0)
+const canWrite = computed(() => authStore.hasRole('contributor') || authStore.isCompanyAdmin)
 
 // 任务127/A67：总公司管理员的「审批部门视角」。
 // 总公司管理员在根租户下只有公司库/个人库的业务，下属部门（租户）的待审公文
@@ -316,10 +320,34 @@ async function load() {
   }
 }
 
-onMounted(() => {
+async function consumeRouteHighlight() {
+  const id = typeof route.query.highlight === 'string' ? route.query.highlight.trim() : ''
+  if (!id) return
+  highlightedId.value = id
+  const matched = rows.value.find((r) => r.id === id)
+  await openDetail(id, matched?.tenant_id)
+  void nextTick(() => {
+    if (typeof document !== 'undefined') {
+      document.querySelector('.docwf-row--highlighted')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+    }
+  })
+  const rest = { ...route.query }
+  delete rest.highlight
+  void router.replace({ path: route.path, query: rest })
+}
+
+onMounted(async () => {
   void loadDepartments()
-  void load()
+  await load()
+  await consumeRouteHighlight()
 })
+
+watch(
+  () => route.query.highlight,
+  () => {
+    if (!loading.value) void consumeRouteHighlight()
+  },
+)
 
 // 切换审批视角后重新拉列表。
 watch(activeTenantId, () => {
@@ -338,6 +366,7 @@ const form = reactive({
 })
 
 function openCreate() {
+  if (!canWrite.value) return
   form.title = ''
   form.doc_type = 'general'
   form.requirements = ''
@@ -346,6 +375,7 @@ function openCreate() {
 }
 
 async function create() {
+  if (!canWrite.value) return
   if (!form.title.trim()) {
     MessagePlugin.warning(t('documentWorkflows.nameRequired'))
     return
@@ -400,11 +430,12 @@ const isAdmin = computed(
 )
 const currentUserId = computed(() => authStore.user?.id || '')
 const canEdit = computed(() => {
+  if (!canWrite.value) return false
   const status = detail.value?.workflow.status
   return !!status && ['draft', 'rejected', 'approved', 'published'].includes(status) && !!latest.value
 })
-const canSave = computed(() => editing.value)
-const canSubmit = computed(() => detail.value?.workflow.status === 'draft' && !!latest.value)
+const canSave = computed(() => canWrite.value && editing.value)
+const canSubmit = computed(() => canWrite.value && detail.value?.workflow.status === 'draft' && !!latest.value)
 const canGenerate = computed(() => canEdit.value)
 // 职责分离：作者不能审批自己的稿子，前端也不该把按钮摆出来（后端仍会 403）。
 const canReview = computed(
@@ -414,7 +445,7 @@ const canReview = computed(
     !!latest.value &&
     latest.value.author_user_id !== currentUserId.value,
 )
-const canPublish = computed(() => detail.value?.workflow.status === 'approved')
+const canPublish = computed(() => canWrite.value && detail.value?.workflow.status === 'approved')
 const canExport = computed(
   () => detail.value?.workflow.status === 'approved' || detail.value?.workflow.status === 'published',
 )
@@ -714,5 +745,9 @@ async function copyExport() {
   margin: 6px 0 0;
   font-size: var(--app-text-sm);
   color: var(--td-text-color-secondary);
+}
+
+:deep(.docwf-row--highlighted td) {
+  background: color-mix(in srgb, var(--td-brand-color) 10%, transparent) !important;
 }
 </style>

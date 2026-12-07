@@ -397,7 +397,10 @@ async function handleStartRun() {
     let wfId = props.workflowId
     if (props.beforeRun) {
       const savedId = await props.beforeRun()
-      if (savedId) wfId = savedId
+      if (!savedId) {
+        return
+      }
+      wfId = savedId
     }
     if (!wfId) {
       MessagePlugin.warning(copy.value.toasts.saveFirst)

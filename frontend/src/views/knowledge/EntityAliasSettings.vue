@@ -125,7 +125,9 @@ const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return rows.value
   return rows.value.filter(
-    (row) => row.alias_name.includes(q) || row.canonical_name.includes(q),
+    (row) =>
+      (row.alias_name || '').toLowerCase().includes(q) ||
+      (row.canonical_name || '').toLowerCase().includes(q),
   )
 })
 

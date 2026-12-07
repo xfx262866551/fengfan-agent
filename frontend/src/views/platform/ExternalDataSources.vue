@@ -385,7 +385,8 @@ import {
   runPlayground,
   seedDemoERPDataCenter,
   seedDemoOADataCenter,
-  type PlaygroundResult
+  type PlaygroundResult,
+  type SeedDemoResult,
 } from '@/api/datacenter'
 
 const { t } = useI18n()
@@ -459,7 +460,7 @@ async function handleSeedDemo() {
   seeding.value = true
   try {
     const resp = await seedDemoOADataCenter(tenantId.value)
-    const data = (resp as unknown as { data: typeof resp }).data ?? resp
+    const data = resp.data ?? (resp as unknown as SeedDemoResult)
     MessagePlugin.success(
       t('datacenter.seedSuccess', {
         name: data.datasource.name,
@@ -481,7 +482,7 @@ async function handleSeedErpDemo() {
   seedingErp.value = true
   try {
     const resp = await seedDemoERPDataCenter(tenantId.value)
-    const data = (resp as unknown as { data: typeof resp }).data ?? resp
+    const data = resp.data ?? (resp as unknown as SeedDemoResult)
     MessagePlugin.success(
       t('datacenter.seedSuccess', {
         name: data.datasource.name,
@@ -794,6 +795,7 @@ async function setTableEnabled(row: ExternalDBTable, enabled: boolean) {
   row.enabled = enabled
   try {
     await setExternalDBTableEnabled(tenantId.value, whitelistID.value, row.table_name, enabled)
+    await refreshStats()
   } catch (err: any) {
     row.enabled = prev
     MessagePlugin.error(err?.message || t('externalDataSources.saveFailed'))
@@ -808,6 +810,7 @@ async function setColumnBusinessName(col: ExternalDBColumn, value: string) {
       sensitive: col.sensitive
     })
     col.business_name = value
+    await refreshStats()
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('externalDataSources.saveFailed'))
   }
@@ -821,6 +824,7 @@ async function setColumnSensitive(col: ExternalDBColumn, value: boolean) {
       business_name: col.business_name,
       sensitive: value
     })
+    await refreshStats()
   } catch (err: any) {
     col.sensitive = prev
     MessagePlugin.error(err?.message || t('externalDataSources.saveFailed'))

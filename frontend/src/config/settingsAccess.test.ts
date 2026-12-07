@@ -75,6 +75,7 @@ test('business settings are not dragged into the company-admin gate', () => {
 test('prompt-templates is viewer-accessible and scenario-cards is admin-gated', () => {
   assert.equal(SETTINGS_SECTION_MIN_ROLE['prompt-templates'], 'viewer')
   assert.equal(SETTINGS_SECTION_MIN_ROLE['scenario-cards'], 'admin')
+  assert.equal(SETTINGS_SECTION_MIN_ROLE.credentialvault, 'viewer')
   assert.equal(COMPANY_ADMIN_SETTINGS_SECTIONS.has('prompt-templates'), false)
   assert.equal(COMPANY_ADMIN_SETTINGS_SECTIONS.has('scenario-cards'), false)
 })

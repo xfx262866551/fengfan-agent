@@ -71,7 +71,7 @@
 
     <SettingDrawer v-model:visible="showCreateDialog" class="im-channel-drawer" :title="drawerTitle"
       :description="drawerStepDescription" storage-key="setting-drawer:im-channel" width="560px"
-      :confirm-loading="saving" :confirm-text="drawerConfirmText" :hide-footer="!authStore.hasRole('admin')"
+      :confirm-loading="saving" :confirm-text="drawerConfirmText" :confirm-disabled="!canEdit" :hide-footer="!canEdit"
       @confirm="handleDrawerConfirm" @cancel="resetForm">
       <template #headerIcon>
         <img v-if="platformLogo(formData.platform)" :src="platformLogo(formData.platform)"
@@ -97,6 +97,8 @@
       </div>
 
       <!-- Step 1: Basic -->
+      <t-form :disabled="!canEdit" class="im-drawer-form-guard">
+      <fieldset :disabled="!canEdit" style="border: 0; margin: 0; padding: 0; min-width: 0">
       <div v-if="wizardStep === 0" class="im-step-body">
         <section class="setting-drawer__section im-drawer__section">
           <h4 class="setting-drawer__section-title">{{ $t('agentEditor.im.sectionChannel') }}</h4>
@@ -104,14 +106,14 @@
           <div class="form-item">
             <label class="form-label required">{{ $t('integrations.boundAgent') }}</label>
             <div class="agent-field-row">
-              <t-select v-model="formData.target_agent_id" :options="agentOptions" filterable
+              <t-select v-model="formData.target_agent_id" :options="agentOptions" :disabled="!canEdit" filterable
                 :placeholder="$t('integrations.selectAgentPlaceholder')" />
             </div>
           </div>
 
           <div class="form-item">
             <label class="form-label required">{{ $t('agentEditor.im.platform') }}</label>
-            <t-select v-model="formData.platform" :disabled="!!editingChannel" class="im-platform-select"
+            <t-select v-model="formData.platform" :disabled="!canEdit || !!editingChannel" class="im-platform-select"
               @change="onPlatformChange">
               <template v-if="platformLogo(formData.platform)" #prefixIcon>
                 <img :src="platformLogo(formData.platform)" :alt="platformLabel(formData.platform)"
@@ -128,7 +130,7 @@
 
           <div class="form-item">
             <label class="form-label">{{ $t('agentEditor.im.channelName') }}</label>
-            <t-input v-model="formData.name" :placeholder="$t('agentEditor.im.channelNamePlaceholder')"
+            <t-input v-model="formData.name" :disabled="!canEdit" :placeholder="$t('agentEditor.im.channelNamePlaceholder')"
               @focus="channelNameTouched = true" />
             <p v-if="!editingChannel" class="form-desc">{{ $t('agentEditor.im.channelNameDefaultHint') }}</p>
           </div>
@@ -582,6 +584,8 @@
           </div>
         </section>
       </div>
+      </fieldset>
+      </t-form>
     </SettingDrawer>
   </div>
 </template>
@@ -634,6 +638,7 @@ const platformLogo = (platform: string): string => (platform ? PLATFORM_LOGO[pla
 
 const { t } = useI18n();
 const authStore = useAuthStore();
+const canEdit = computed(() => authStore.hasRole('admin'));
 
 const filterAgentId = defineModel<string>('filterAgentId', { default: '' });
 

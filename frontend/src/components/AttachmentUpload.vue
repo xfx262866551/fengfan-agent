@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n';
 import { MAX_FILE_SIZE_MB } from '@/utils';
 import ArtifactFileIcon from '@/views/chat/components/ArtifactFileIcon.vue';
 import { useEditorResourcesStore } from '@/stores/editorResources';
+import { useAuthStore } from '@/stores/auth';
 import {
   deleteTemporaryAttachment,
   getTemporaryAttachment,
@@ -14,6 +15,7 @@ import {
 
 const { t } = useI18n();
 const editorResources = useEditorResourcesStore();
+const authStore = useAuthStore();
 
 export interface AttachmentFile {
   file: File;
@@ -62,7 +64,13 @@ const supportedTypes = ref([
   '.mp3', '.wav', '.m4a', '.flac', '.ogg', '.aac',
 ]);
 
-onMounted(async () => {
+const hasAssignedTenant = computed(
+  () => Number(authStore.effectiveTenantId || authStore.currentTenantId || 0) > 0,
+);
+
+let parserEnginesSynced = false;
+async function syncParserEngineTypes() {
+  if (parserEnginesSynced || !hasAssignedTenant.value) return;
   try {
     await editorResources.ensureParserEngines();
     const discovered = editorResources.parserEngines
@@ -71,9 +79,18 @@ onMounted(async () => {
       .filter(type => type && type.toLowerCase() !== 'url')
       .map(type => `.${type.replace(/^\./, '').toLowerCase()}`);
     supportedTypes.value = [...new Set([...supportedTypes.value, ...discovered])];
+    parserEnginesSynced = true;
   } catch {
     // The static baseline remains available when engine discovery is offline.
   }
+}
+
+onMounted(() => {
+  void syncParserEngineTypes();
+});
+
+watch(hasAssignedTenant, (ready) => {
+  if (ready) void syncParserEngineTypes();
 });
 
 const maxFiles = computed(() => props.maxFiles || 5);

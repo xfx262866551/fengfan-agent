@@ -42,6 +42,8 @@ export const SETTINGS_SECTION_MIN_ROLE: Record<string, SettingsRoleKey> = {
   // Every member fills in their own environment variables; the workspace-wide
   // values stay on the Admin+ skills page.
   envvars: 'viewer',
+  // Personal browser credential vault is isolated per-user (Viewer+); remote sandbox capability gates deployment support.
+  credentialvault: 'viewer',
   // 任务154/A80：提示词模板（account 组，全员可管个人模板、浏览公司/部门模板）；
   // 首页场景卡（workspace 组，公司管理员/部门管理员按当前空间维护）。
   'prompt-templates': 'viewer',

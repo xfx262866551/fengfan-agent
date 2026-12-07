@@ -63,7 +63,7 @@
                 <div class="smart-tpl-bar">
                     <div class="smart-tpl-bar__pills">
                         <LocalProjectTriggerButton />
-                        <span class="smart-tpl-bar__badge">快捷模板</span>
+                        <span class="smart-tpl-bar__badge">{{ $t('createChat.quickTemplates') }}</span>
                         <button
                             v-for="tpl in chatTemplates"
                             :key="tpl.key"
@@ -100,10 +100,10 @@
                                 @keydown.enter.prevent="sendComposedTemplate"
                             />
                             <button type="button" class="smart-tpl-bar__btn" @click="prefillComposedTemplate">
-                                填入微调
+                                {{ $t('createChat.fillToRefine') }}
                             </button>
                             <button type="button" class="smart-tpl-bar__btn is-primary" @click="sendComposedTemplate">
-                                立即发起
+                                {{ $t('createChat.sendImmediately') }}
                             </button>
                         </div>
                     </div>

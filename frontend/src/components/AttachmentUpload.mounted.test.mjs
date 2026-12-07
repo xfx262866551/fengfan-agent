@@ -15,8 +15,10 @@ const compiled = ts.transpileModule(compileScript(descriptor, { id: 'attachment-
 const flush = async () => { await new Promise(resolve => setImmediate(resolve)); await nextTick() }
 function deferred() { let resolve, reject; const promise = new Promise((r, j) => { resolve = r; reject = j }); return { promise, resolve, reject } }
 
-async function fixture() {
+async function fixture(tenantId = 1) {
   const props = reactive({ sessionId: 'A' })
+  const authState = reactive({ effectiveTenantId: tenantId, currentTenantId: tenantId ? String(tenantId) : '' })
+  let parserEngineCalls = 0
   const uploads = [], polls = [], deletes = [], changes = [], timers = new Map()
   let timerId = 0, instance
   const exports = {}
@@ -28,7 +30,8 @@ async function fixture() {
       if (name === 'vue-i18n') return { useI18n: () => ({ t: key => key }) }
       if (name === 'tdesign-vue-next') return { MessagePlugin: { warning() {} } }
       if (name === '@/utils') return { MAX_FILE_SIZE_MB: 20 }
-      if (name === '@/stores/editorResources') return { useEditorResourcesStore: () => ({ parserEngines: [], ensureParserEngines: async () => {} }) }
+      if (name === '@/stores/auth') return { useAuthStore: () => authState }
+      if (name === '@/stores/editorResources') return { useEditorResourcesStore: () => ({ parserEngines: [], ensureParserEngines: async () => { parserEngineCalls++ } }) }
       if (name === '@/api/chat/temporary-attachments') return {
         uploadTemporaryAttachment: (id, file, agent, tenant, parser, progress) => { const req = { ...deferred(), id, file, progress }; uploads.push(req); return req.promise },
         getTemporaryAttachment: (id, document) => { const req = { ...deferred(), id, document }; polls.push(req); return req.promise },
@@ -42,7 +45,7 @@ async function fixture() {
   const renderer = createRenderer({ createElement: () => ({}), createText: () => ({}), createComment: () => ({}), insert() {}, remove() {}, setElementText() {}, setText() {}, patchProp() {}, parentNode: () => null, nextSibling: () => null })
   const app = renderer.createApp({ setup: () => () => h(exports.default, { ...props, ref: value => { if (value) instance = value }, 'onUpdate:files': files => changes.push([...files]) }) })
   app.mount({}); await flush()
-  return { props, uploads, polls, deletes, changes, timers, get instance() { return instance }, dispose: () => app.unmount() }
+  return { props, authState, get parserEngineCalls() { return parserEngineCalls }, uploads, polls, deletes, changes, timers, get instance() { return instance }, dispose: () => app.unmount() }
 }
 
 test('mounted upload in A is cleaned up from A after composer changes to B', async t => {
@@ -99,4 +102,12 @@ test('two pending uploads are independently discarded after one is removed and t
   f.uploads[0].resolve({ data: { id: 'first', status: 'ready' } }); await flush()
   assert.deepEqual(f.deletes, [['A', 'second'], ['A', 'first']])
   assert.equal(f.instance.attachments.length, 0)
+})
+
+test('unassigned user (tenant_id == 0) skips parser-engines fetch until assigned to a tenant', async t => {
+  const f = await fixture(0); t.after(f.dispose)
+  assert.equal(f.parserEngineCalls, 0)
+  f.authState.effectiveTenantId = 42
+  await flush()
+  assert.equal(f.parserEngineCalls, 1)
 })
