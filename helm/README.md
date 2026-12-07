@@ -277,6 +277,7 @@ pre-existing Service name does not automatically transfer its ownership to Helm.
 | `global.storageClass` | Storage class for PVCs | `""` |
 | `global.imagePullSecrets` | Image pull secrets | `[]` |
 | `global.maxFileSizeMB` | Maximum upload size in MB (frontend, app, docreader) | `50` |
+| `global.maxSkillBundleSizeMB` | Maximum skill zip / bundle upload size in MB (frontend, app) | `256` |
 | `global.podSecurityContext` | Pod security context | See values.yaml |
 | `global.containerSecurityContext` | Container security context | See values.yaml |
 
@@ -297,7 +298,7 @@ pre-existing Service name does not automatically transfer its ownership to Helm.
 | `app.strategy.type` | App update strategy: `RollingUpdate` or `Recreate`; empty selects `Recreate` for persistent non-RWX data-files storage and `RollingUpdate` otherwise | `""` |
 | `app.strategy.rollingUpdate.maxSurge` | Extra Pods during rolling updates (integer or percentage); ignored with `Recreate` | `1` |
 | `app.strategy.rollingUpdate.maxUnavailable` | Unavailable Pods during rolling updates (integer or percentage); ignored with `Recreate` | `0` |
-| `app.image.repository` | Image repository | `wechatopenai/weknora-app` |
+| `app.image.repository` | Image repository | `fengfan-app` |
 | `app.image.tag` | Image tag | `""` (uses appVersion) |
 | `app.resources` | Resource limits | See values.yaml |
 | `app.env` | Environment variables | See values.yaml |
@@ -320,7 +321,7 @@ pre-existing Service name does not automatically transfer its ownership to Helm.
 |-----------|-------------|---------|
 | `frontend.enabled` | Enable frontend | `true` |
 | `frontend.replicaCount` | Number of replicas | `1` |
-| `frontend.image.repository` | Image repository | `wechatopenai/weknora-ui` |
+| `frontend.image.repository` | Image repository | `fengfan-ui` |
 | `frontend.image.tag` | Image tag | `""` (uses appVersion) |
 
 ### DocReader
@@ -329,7 +330,7 @@ pre-existing Service name does not automatically transfer its ownership to Helm.
 |-----------|-------------|---------|
 | `docreader.enabled` | Enable DocReader | `true` |
 | `docreader.replicaCount` | Number of replicas | `1` |
-| `docreader.image.repository` | Image repository | `wechatopenai/weknora-docreader` |
+| `docreader.image.repository` | Image repository | `fengfan-docreader` |
 | `docreader.image.tag` | Image tag | `""` (uses appVersion) |
 
 ### PostgreSQL (ParadeDB)
@@ -338,7 +339,7 @@ pre-existing Service name does not automatically transfer its ownership to Helm.
 |-----------|-------------|---------|
 | `postgresql.enabled` | Enable PostgreSQL | `true` |
 | `postgresql.image.repository` | Image repository | `paradedb/paradedb` |
-| `postgresql.image.tag` | Image tag | `v0.18.9-pg17` |
+| `postgresql.image.tag` | Image tag | `v0.25.11-pg17` |
 | `postgresql.persistence.enabled` | Enable persistence | `true` |
 | `postgresql.persistence.size` | PVC size | `10Gi` |
 
@@ -376,13 +377,11 @@ pre-existing Service name does not automatically transfer its ownership to Helm.
 
 ### Optional Components
 
-These map to docker-compose profiles:
-
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `minio.enabled` | Enable MinIO storage | `false` |
 | `neo4j.enabled` | Enable Neo4j (GraphRAG) | `false` |
-| `qdrant.enabled` | Enable Qdrant vector DB | `false` |
+
+> External object storage (MinIO/S3/COS/TOS/OBS/OSS) and external vector stores (Qdrant/Milvus/OpenSearch/Elasticsearch) are configured via `app.env` (`STORAGE_TYPE`, `RETRIEVE_DRIVER`) and `app.extraEnv` / `secrets.existingSecret`.
 
 ## Security Best Practices
 

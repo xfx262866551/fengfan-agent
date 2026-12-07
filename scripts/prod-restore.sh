@@ -1,23 +1,24 @@
 #!/usr/bin/env bash
 # =============================================================================
-# scripts/prod-restore.sh — 风帆企业智能助手平台 · 生产灾备恢复与演练核验脚本（任务216 / A122）
+# scripts/prod-restore.sh — 风帆企业智能助手平台 · 生产灾备恢复与演练核验脚本（任务216/226 / A122/A132）
 # =============================================================================
 # 功能：
 #   1. 与 scripts/prod-backup.sh 严格配对，安全解析 .env（零 source 注入风险）；
 #   2. 支持 --check-only 只读演练校验（核验 pg_dump 自定义格式目录清单与 tar.gz 完整性，不改动目标库）；
 #   3. 真实恢复强制要求 --confirm-restore 显式确认，防止运维误敲覆盖生产库；
 #   4. 兼容本地容器 fengfan-postgres（docker exec -i pg_restore）与云托管 RDS（直连 pg_restore）；
-#   5. 恢复完成后自动查询 schema_migrations 版本、tenants 与 users 行数输出验收摘要。
+#   5. 支持将 --files-tar 恢复至宿主机目录（--files-dest）或 Docker 命名卷（--files-volume / 自动探测 data-files 卷）；
+#   6. 恢复完成后自动查询 schema_migrations 版本、tenants 与 users 行数输出验收摘要，异常时安全 JSON 转义推送钉钉告警。
 #
 # 用法示例：
 #   # 仅校验备份归档完整性（推荐纳入每周自动灾备巡检）：
 #   bash scripts/prod-restore.sh --dump /var/backups/fengfan/postgres/fengfan_WeKnora_20261207.dump --check-only
 #
-#   # 在隔离演练环境执行全量恢复（数据库 + 本地上传文件归档）：
+#   # 在隔离演练环境执行全量恢复（数据库 + Docker 命名卷或本地上传文件目录）：
 #   bash scripts/prod-restore.sh \
 #     --dump /var/backups/fengfan/postgres/fengfan_WeKnora_20261207.dump \
-#     --files-tar /var/backups/fengfan/files/fengfan_files_20261207.tar.gz \
-#     --files-dest /var/lib/fengfan/files \
+#     --files-tar /var/backups/fengfan/files/fengfan_vol_weknora_data-files_20261207.tar.gz \
+#     --files-volume weknora_data-files \
 #     --confirm-restore
 # =============================================================================
 
@@ -58,6 +59,7 @@ load_env_safely() {
 DUMP_FILE=""
 FILES_TAR=""
 FILES_DEST=""
+FILES_VOLUME=""
 CHECK_ONLY="false"
 CONFIRM_RESTORE="false"
 
@@ -78,6 +80,11 @@ while [[ $# -gt 0 ]]; do
       FILES_DEST="$2"
       shift 2
       ;;
+    --files-volume)
+      [[ $# -ge 2 && -n "${2:-}" ]] || { echo "ERROR: --files-volume requires a Docker volume name" >&2; exit 2; }
+      FILES_VOLUME="$2"
+      shift 2
+      ;;
     --check-only)
       CHECK_ONLY="true"
       shift
@@ -87,7 +94,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h|--help)
-      sed -n '2,23p' "${BASH_SOURCE[0]}"
+      sed -n '2,24p' "${BASH_SOURCE[0]}"
       exit 0
       ;;
     *)
@@ -117,16 +124,93 @@ if [[ -f "${REPO_ROOT}/.env" ]]; then
 fi
 
 PG_CONTAINER="${PG_CONTAINER:-fengfan-postgres}"
+APP_CONTAINER="${APP_CONTAINER:-fengfan-app}"
 DB_HOST="${DB_HOST:-postgres}"
 DB_PORT="${DB_PORT:-5432}"
 DB_USER="${DB_USER:-postgres}"
 DB_NAME="${DB_NAME:-WeKnora}"
 DB_SSLMODE="${DB_SSLMODE:-disable}"
+DINGTALK_WEBHOOK_URL="${DINGTALK_WEBHOOK_URL:-}"
+HOST_LABEL="$(hostname 2>/dev/null || echo 'fengfan-host')"
+
+build_dingtalk_markdown_json() {
+  local title="$1"
+  local body="$2"
+  local py_bin=""
+  if command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1; then
+    py_bin="python3"
+  elif command -v python >/dev/null 2>&1 && python -c "import sys" >/dev/null 2>&1; then
+    py_bin="python"
+  fi
+  if [[ -n "${py_bin}" ]]; then
+    printf '%s\0%s' "${title}" "${body}" | "${py_bin}" -c \
+      'import json, sys; raw = sys.stdin.buffer.read().decode("utf-8", errors="replace"); t, b = (raw.split("\0", 1) + [""])[:2]; sys.stdout.buffer.write(json.dumps({"msgtype": "markdown", "markdown": {"title": t, "text": b}}, ensure_ascii=False).encode("utf-8"))'
+    return
+  fi
+  json_esc() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\r'/}"
+    s="${s//$'\t'/\\t}"
+    s="${s//$'\n'/\\n}"
+    printf '%s' "${s}"
+  }
+  printf '{"msgtype":"markdown","markdown":{"title":"%s","text":"%s"}}\n' "$(json_esc "${title}")" "$(json_esc "${body}")"
+}
+
+send_dingtalk_msg() {
+  local title="$1"
+  local text="$2"
+  if [[ -z "${DINGTALK_WEBHOOK_URL}" ]]; then
+    return 0
+  fi
+  local full_text
+  printf -v full_text '### %s\n- **主机**: %s\n- **时间**: %s\n%s' \
+    "${title}" "${HOST_LABEL}" "$(date '+%Y-%m-%d %H:%M:%S')" "${text}"
+  build_dingtalk_markdown_json "${title}" "${full_text}" | \
+    curl -fsSL -X POST "${DINGTALK_WEBHOOK_URL}" \
+      -H 'Content-Type: application/json; charset=utf-8' \
+      --data-binary @- \
+      >/dev/null 2>&1 || true
+}
 
 use_local_pg_container() {
   command -v docker >/dev/null 2>&1 && \
     [[ "${DB_HOST}" == "postgres" || "${DB_HOST}" == "127.0.0.1" || "${DB_HOST}" == "localhost" ]] && \
     docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "${PG_CONTAINER}"
+}
+
+resolve_restore_docker_volume() {
+  if [[ -n "${FILES_VOLUME}" ]]; then
+    printf '%s\n' "${FILES_VOLUME}"
+    return 0
+  fi
+  if [[ -n "${FILES_DOCKER_VOLUME:-}" ]]; then
+    printf '%s\n' "${FILES_DOCKER_VOLUME%%[, ]*}"
+    return 0
+  fi
+  # Infer volume name from fengfan_vol_<volume>_YYYYMMDD_HHMMSS.tar.gz filename if applicable
+  local base
+  base="$(basename "${FILES_TAR}")"
+  if [[ "${base}" =~ ^fengfan_vol_(.+)_[0-9]{8}(_[0-9]{6})?\.tar\.gz$ ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  if command -v docker >/dev/null 2>&1; then
+    local mounted
+    mounted="$(docker inspect --format '{{range .Mounts}}{{if and (eq .Type "volume") (eq .Destination "/data/files")}}{{.Name}}{{end}}{{end}}' "${APP_CONTAINER}" 2>/dev/null || true)"
+    if [[ -n "${mounted}" ]]; then
+      printf '%s\n' "${mounted}"
+      return 0
+    fi
+    mounted="$(docker volume ls --format '{{.Name}}' 2>/dev/null | grep -E '(^|[-_])data-files$' | grep -v '_dev$' | head -n 1 || true)"
+    if [[ -n "${mounted}" ]]; then
+      printf '%s\n' "${mounted}"
+      return 0
+    fi
+  fi
+  return 0
 }
 
 verify_dump_header() {
@@ -183,30 +267,50 @@ if [[ "${CONFIRM_RESTORE}" != "true" ]]; then
   exit 2
 fi
 
+if [[ -n "${FILES_TAR}" && -z "${FILES_DEST}" ]]; then
+  RESOLVED_RESTORE_VOL="$(resolve_restore_docker_volume)"
+  if [[ -z "${RESOLVED_RESTORE_VOL}" ]]; then
+    echo "ERROR: --files-dest <target-dir> or --files-volume <docker-volume> is required when restoring --files-tar" >&2
+    exit 2
+  fi
+fi
+
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] Restoring PostgreSQL dump into database '${DB_NAME}'..."
-if use_local_pg_container; then
-  docker exec -i -e PGPASSWORD="${DB_PASSWORD:-}" "${PG_CONTAINER}" \
-    pg_restore -U "${DB_USER}" -d "${DB_NAME}" --clean --if-exists --no-owner --no-privileges --exit-on-error < "${DUMP_FILE}"
-  SUMMARY="$(docker exec -e PGPASSWORD="${DB_PASSWORD:-}" "${PG_CONTAINER}" \
-    psql -U "${DB_USER}" -d "${DB_NAME}" -Atc \
-    "SELECT (SELECT COALESCE(MAX(version),0) FROM schema_migrations) || '|' || (SELECT COUNT(*) FROM tenants) || '|' || (SELECT COUNT(*) FROM users);")"
-else
-  PGPASSWORD="${DB_PASSWORD:-}" PGSSLMODE="${DB_SSLMODE}" \
-    pg_restore -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" \
-    --clean --if-exists --no-owner --no-privileges --exit-on-error "${DUMP_FILE}"
-  SUMMARY="$(PGPASSWORD="${DB_PASSWORD:-}" PGSSLMODE="${DB_SSLMODE}" \
-    psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" -Atc \
-    "SELECT (SELECT COALESCE(MAX(version),0) FROM schema_migrations) || '|' || (SELECT COUNT(*) FROM tenants) || '|' || (SELECT COUNT(*) FROM users);")"
+if ! {
+  if use_local_pg_container; then
+    docker exec -i -e PGPASSWORD="${DB_PASSWORD:-}" "${PG_CONTAINER}" \
+      pg_restore -U "${DB_USER}" -d "${DB_NAME}" --clean --if-exists --no-owner --no-privileges --exit-on-error < "${DUMP_FILE}"
+    SUMMARY="$(docker exec -e PGPASSWORD="${DB_PASSWORD:-}" "${PG_CONTAINER}" \
+      psql -U "${DB_USER}" -d "${DB_NAME}" -Atc \
+      "SELECT (SELECT COALESCE(MAX(version),0) FROM schema_migrations) || '|' || (SELECT COALESCE(COUNT(*),0) FROM tenants) || '|' || (SELECT COALESCE(COUNT(*),0) FROM users);")"
+  else
+    PGPASSWORD="${DB_PASSWORD:-}" PGSSLMODE="${DB_SSLMODE}" \
+      pg_restore -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" \
+      --clean --if-exists --no-owner --no-privileges --exit-on-error "${DUMP_FILE}"
+    SUMMARY="$(PGPASSWORD="${DB_PASSWORD:-}" PGSSLMODE="${DB_SSLMODE}" \
+      psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" -Atc \
+      "SELECT (SELECT COALESCE(MAX(version),0) FROM schema_migrations) || '|' || (SELECT COALESCE(COUNT(*),0) FROM tenants) || '|' || (SELECT COALESCE(COUNT(*),0) FROM users);")"
+  fi
+}; then
+  send_dingtalk_msg "【风帆告警】数据库灾备恢复失败" "- **数据库**: ${DB_NAME}"$'\n'"- **归档**: \`${DUMP_FILE}\`"
+  exit 1
 fi
 
 if [[ -n "${FILES_TAR}" ]]; then
-  if [[ -z "${FILES_DEST}" ]]; then
-    echo "ERROR: --files-dest <target-dir> is required when restoring --files-tar" >&2
-    exit 2
+  if [[ -n "${FILES_DEST}" ]]; then
+    mkdir -p "${FILES_DEST}"
+    tar --no-same-owner --no-same-permissions -xzf "${FILES_TAR}" -C "${FILES_DEST}"
+    echo "[OK] Restored file attachments into directory ${FILES_DEST}"
+  else
+    if ! command -v docker >/dev/null 2>&1; then
+      echo "ERROR: docker CLI not found to restore volume '${RESOLVED_RESTORE_VOL}'" >&2
+      exit 1
+    fi
+    docker volume inspect "${RESOLVED_RESTORE_VOL}" >/dev/null 2>&1 || docker volume create "${RESOLVED_RESTORE_VOL}" >/dev/null
+    docker run --rm -i -v "${RESOLVED_RESTORE_VOL}:/dst" busybox:1.36 \
+      tar --no-same-owner --no-same-permissions -xzf - -C /dst < "${FILES_TAR}"
+    echo "[OK] Restored file attachments into Docker volume ${RESOLVED_RESTORE_VOL}"
   fi
-  mkdir -p "${FILES_DEST}"
-  tar --no-same-owner --no-same-permissions -xzf "${FILES_TAR}" -C "${FILES_DEST}"
-  echo "[OK] Restored file attachments into ${FILES_DEST}"
 fi
 
 IFS='|' read -r MIG_VER TENANT_CNT USER_CNT <<< "${SUMMARY}"

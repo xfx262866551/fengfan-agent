@@ -63,18 +63,28 @@ spec:
           env:
             # Application settings
             - name: GIN_MODE
-              value: {{ .Values.app.env.GIN_MODE | quote }}
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "GIN_MODE" "default" "release") }}
+            - name: LOG_LEVEL
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "LOG_LEVEL" "default" "info") }}
             - name: TZ
-              value: {{ .Values.app.env.TZ | quote }}
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "TZ" "default" "Asia/Shanghai") }}
             - name: MAX_FILE_SIZE_MB
-              value: {{ .Values.global.maxFileSizeMB | quote }}
+              value: {{ .Values.global.maxFileSizeMB | default 50 | quote }}
+            - name: MAX_SKILL_BUNDLE_SIZE_MB
+              value: {{ .Values.global.maxSkillBundleSizeMB | default 256 | quote }}
+            - name: AUTO_MIGRATE
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "AUTO_MIGRATE" "default" "true") }}
+            - name: AUTO_MIGRATE_STRICT
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "AUTO_MIGRATE_STRICT" "default" "true") }}
             # Database configuration
             - name: DB_DRIVER
-              value: "postgres"
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "DB_DRIVER" "default" "postgres") }}
             - name: DB_HOST
               value: {{ include "weknora.serviceName" (dict "component" "postgresql" "context" .) | quote }}
             - name: DB_PORT
               value: "5432"
+            - name: DB_SSLMODE
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "DB_SSLMODE" "default" "disable") }}
             - name: DB_USER
               valueFrom:
                 secretKeyRef:
@@ -109,8 +119,8 @@ spec:
             - name: REDIS_PREFIX
               value: "stream:"
             - name: STREAM_MANAGER_TYPE
-              value: {{ .Values.app.env.STREAM_MANAGER_TYPE | quote }}
-            # Security
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "STREAM_MANAGER_TYPE" "default" "redis") }}
+            # Security & Auth Baseline
             - name: JWT_SECRET
               valueFrom:
                 secretKeyRef:
@@ -121,26 +131,75 @@ spec:
                 secretKeyRef:
                   name: {{ include "weknora.secretName" . }}
                   key: SYSTEM_AES_KEY
+            - name: DISABLE_REGISTRATION
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "DISABLE_REGISTRATION" "default" "true") }}
+            - name: WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED" "default" "true") }}
+            - name: WEKNORA_AUTH_DEFAULT_TENANT_MODE
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "WEKNORA_AUTH_DEFAULT_TENANT_MODE" "default" "create_personal") }}
+            - name: WEKNORA_TENANT_ENABLE_RBAC
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "WEKNORA_TENANT_ENABLE_RBAC" "default" "true") }}
+            - name: WEKNORA_TENANT_ENABLE_CROSS_TENANT_ACCESS
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "WEKNORA_TENANT_ENABLE_CROSS_TENANT_ACCESS" "default" "false") }}
+            - name: WEKNORA_TENANT_SELF_SERVICE_CREATION_ENABLED
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "WEKNORA_TENANT_SELF_SERVICE_CREATION_ENABLED" "default" "false") }}
+            - name: WEKNORA_AUDIT_RETENTION_DAYS
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "WEKNORA_AUDIT_RETENTION_DAYS" "default" "180") }}
+            - name: ENABLE_DEMO_SEED
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENABLE_DEMO_SEED" "default" "false") }}
+            # Enterprise Organization, Zero-Trust IM & Guardrails Baseline
+            - name: ENTERPRISE_ORG_STRUCTURE
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_ORG_STRUCTURE" "default" "true") }}
+            - name: ENTERPRISE_ORG_STRUCTURE_ENABLED
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_ORG_STRUCTURE_ENABLED" "default" "true") }}
+            - name: ENTERPRISE_TIER_WRITE_GATE
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_TIER_WRITE_GATE" "default" "true") }}
+            - name: ENTERPRISE_AGENT_SCOPE_BY_PERMISSION
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_AGENT_SCOPE_BY_PERMISSION" "default" "true") }}
+            - name: ENTERPRISE_IM_ZERO_TRUST
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_IM_ZERO_TRUST" "default" "true") }}
+            - name: ENTERPRISE_GRAPH_HYBRID_RETRIEVAL
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_GRAPH_HYBRID_RETRIEVAL" "default" "true") }}
+            - name: ENTERPRISE_AGENT_INPUT_FILTER
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_AGENT_INPUT_FILTER" "default" "true") }}
+            - name: ENTERPRISE_AGENT_INPUT_FILTER_MODE
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_AGENT_INPUT_FILTER_MODE" "default" "block") }}
+            - name: ENTERPRISE_AGENT_OUTPUT_GUARD
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_AGENT_OUTPUT_GUARD" "default" "true") }}
+            - name: ENTERPRISE_AGENT_OUTPUT_GUARD_MODE
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_AGENT_OUTPUT_GUARD_MODE" "default" "mask") }}
+            - name: ENTERPRISE_AGENT_TOOL_WHITELIST
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_AGENT_TOOL_WHITELIST" "default" "true") }}
+            - name: ENTERPRISE_AGENT_TOOL_WHITELIST_MODE
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_AGENT_TOOL_WHITELIST_MODE" "default" "enforce") }}
+            - name: ENTERPRISE_AGENT_CONFIRM_RISKY
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_AGENT_CONFIRM_RISKY" "default" "true") }}
+            - name: ENTERPRISE_EVAL_CONSOLE
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_EVAL_CONSOLE" "default" "true") }}
+            - name: ENTERPRISE_EVAL_RELEASE_GATE
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_EVAL_RELEASE_GATE" "default" "false") }}
+            - name: ENTERPRISE_EVAL_RELEASE_GATE_MODE
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_EVAL_RELEASE_GATE_MODE" "default" "enforce") }}
             # Retrieval & Storage
             - name: RETRIEVE_DRIVER
-              value: {{ .Values.app.env.RETRIEVE_DRIVER | quote }}
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "RETRIEVE_DRIVER" "default" "postgres") }}
             - name: STORAGE_TYPE
-              value: {{ .Values.app.env.STORAGE_TYPE | quote }}
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "STORAGE_TYPE" "default" "local") }}
             - name: LOCAL_STORAGE_BASE_DIR
-              value: {{ .Values.app.env.LOCAL_STORAGE_BASE_DIR | quote }}
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "LOCAL_STORAGE_BASE_DIR" "default" "/data/files") }}
             # Document reader
             - name: DOCREADER_ADDR
               value: {{ printf "%s:50051" (include "weknora.serviceName" (dict "component" "docreader" "context" .)) | quote }}
             # Processing
             - name: AUTO_RECOVER_DIRTY
-              value: {{ .Values.app.env.AUTO_RECOVER_DIRTY | quote }}
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "AUTO_RECOVER_DIRTY" "default" "true") }}
             - name: CONCURRENCY_POOL_SIZE
-              value: {{ .Values.app.env.CONCURRENCY_POOL_SIZE | quote }}
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "CONCURRENCY_POOL_SIZE" "default" "5") }}
             # Docker sandbox is off unless the deployer opts in. A workspace
             # admin who can save a Docker config can create containers on
             # whatever Engine API this process can reach (often host root).
             - name: WEKNORA_SANDBOX_DOCKER_ENABLED
-              value: {{ .Values.app.env.WEKNORA_SANDBOX_DOCKER_ENABLED | default "false" | quote }}
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "WEKNORA_SANDBOX_DOCKER_ENABLED" "default" "false") }}
             {{- if .Values.neo4j.enabled }}
             # Neo4j configuration (for GraphRAG)
             # NEO4J_ENABLE 是知识图谱的唯一开关（Go 代码认它，不认 ENABLE_GRAPH_RAG）。

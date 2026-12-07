@@ -102,7 +102,7 @@ anydoc-lib:
 
 # Build the application with the in-process anydoc parser engine linked in.
 build-anydoc: anydoc-lib
-	go build -tags anydoc -o $(BINARY_NAME) $(MAIN_PATH)
+	CGO_ENABLED=1 go build -tags "anydoc,sqlite_fts5" -o $(BINARY_NAME) $(MAIN_PATH)
 
 # Run the application
 run: build
@@ -144,6 +144,10 @@ docker-build-app:
 		--build-arg COMMIT_ID_ARG="$$COMMIT_ID" \
 		--build-arg BUILD_TIME_ARG="$$BUILD_TIME" \
 		--build-arg WITH_ANYDOC=$${WITH_ANYDOC:-1} \
+		--build-arg APK_MIRROR_ARG="$${APK_MIRROR_ARG:-$${APT_MIRROR:-$${DEBIAN_MIRROR:-}}}" \
+		--build-arg GOPROXY_ARG="$${GOPROXY_ARG:-$${GOPROXY:-}}" \
+		--build-arg PIP_INDEX_URL="$${PIP_INDEX_URL:-$${PYPI_MIRROR:-}}" \
+		--build-arg NPM_REGISTRY="$${NPM_REGISTRY:-}" \
 		-f docker/Dockerfile.app -t $(DOCKER_IMAGE):$(DOCKER_TAG) .
 
 # Build docreader Docker image
@@ -152,6 +156,11 @@ docker-build-docreader:
 	docker build --platform $(PLATFORM) \
 		--build-arg VERSION_ARG="$$VERSION" \
 		--build-arg COMMIT_ID_ARG="$$COMMIT_ID" \
+		--build-arg APT_MIRROR="$${APT_MIRROR:-$${DEBIAN_MIRROR:-}}" \
+		--build-arg PIP_INDEX_URL="$${PIP_INDEX_URL:-$${PYPI_MIRROR:-}}" \
+		--build-arg UV_INDEX_URL="$${UV_INDEX_URL:-$${PYPI_MIRROR:-}}" \
+		--build-arg PROTOC_URL="$${PROTOC_URL:-}" \
+		--build-arg ONNX_PROVIDER="$${ONNX_PROVIDER:-cpu}" \
 		-f docker/Dockerfile.docreader -t wechatopenai/weknora-docreader:latest .
 
 # Build frontend Docker image (multi-stage: npm runs inside the builder stage)
@@ -290,13 +299,20 @@ deps:
 build-prod:
 	VERSION=$$(git describe --tags --abbrev=0 2>/dev/null || echo "$${VERSION:-$$(cat VERSION 2>/dev/null || echo unknown)}"); \
 	COMMIT_ID=$${COMMIT_ID:-unknown}; \
+	BUILD_TAGS="sqlite_fts5"; \
+	for tag in $$(printf '%s' "$(GO_BUILD_TAGS)" | tr ',' ' '); do \
+		case ",$$BUILD_TAGS," in \
+			*,"$$tag",*) ;; \
+			*) [ -n "$$tag" ] && BUILD_TAGS="$$BUILD_TAGS,$$tag" ;; \
+		esac; \
+	done; \
 	CGO_ENABLED=1 \
 	CGO_CFLAGS="-Wno-deprecated-declarations" \
 	CGO_LDFLAGS="$$(if [ "$$(uname)" = 'Darwin' ]; then echo '-Wl,-no_warn_duplicate_libraries'; fi)" \
 	BUILD_TIME=$${BUILD_TIME:-unknown}; \
 	GO_VERSION=$${GO_VERSION:-unknown}; \
 	LDFLAGS="-X 'github.com/Tencent/WeKnora/internal/handler.Version=$$VERSION' -X 'github.com/Tencent/WeKnora/internal/handler.Edition=standard' -X 'github.com/Tencent/WeKnora/internal/handler.CommitID=$$COMMIT_ID' -X 'github.com/Tencent/WeKnora/internal/handler.BuildTime=$$BUILD_TIME' -X 'github.com/Tencent/WeKnora/internal/handler.GoVersion=$$GO_VERSION' -X 'google.golang.org/protobuf/reflect/protoregistry.conflictPolicy=warn'"; \
-	go build -tags "$(GO_BUILD_TAGS)" -ldflags="-w -s $$LDFLAGS" -o $(BINARY_NAME) $(MAIN_PATH)
+	go build -tags "$$BUILD_TAGS" -ldflags="-w -s $$LDFLAGS" -o $(BINARY_NAME) $(MAIN_PATH)
 
 # Build Lite version (single binary, SQLite + in-memory queue)
 # 会先构建前端到 web/，再构建 Go 二进制；SKIP_FRONTEND=1 可跳过前端

@@ -39,9 +39,21 @@ services:
       context: .
       dockerfile: docker/Dockerfile.app
       args:
-        - APK_MIRROR_ARG=${APK_MIRROR_ARG:-}
+        - APK_MIRROR_ARG=${APK_MIRROR_ARG:-${DEBIAN_MIRROR:-${APT_MIRROR:-}}}
+        - GOPRIVATE_ARG=${GOPRIVATE_ARG:-}
         - GOPROXY_ARG=${GOPROXY_ARG:-}
+        - GOSUMDB_ARG=${GOSUMDB_ARG:-off}
+        - PIP_INDEX_URL=${PIP_INDEX_URL:-${PYPI_MIRROR:-}}
+        - NPM_REGISTRY=${NPM_REGISTRY:-}
+        - GOLANG_IMAGE=${GOLANG_IMAGE:-golang:1.26-bookworm}
+        - DEBIAN_IMAGE=${DEBIAN_IMAGE:-debian:12.12-slim}
         - WITH_ANYDOC=${WITH_ANYDOC:-1}
+        - WITH_BROWSERSKILL=${WITH_BROWSERSKILL:-1}
+        - WITH_DUCKDB_EXT=${WITH_DUCKDB_EXT:-1}
+        - DUCKDB_EXTENSION_REPO=${DUCKDB_EXTENSION_REPO:-}
+        - CARGO_REGISTRIES_CRATES_IO_INDEX=${CARGO_REGISTRIES_CRATES_IO_INDEX:-}
+        - RUSTUP_DIST_SERVER=${RUSTUP_DIST_SERVER:-}
+        - RUSTUP_UPDATE_ROOT=${RUSTUP_UPDATE_ROOT:-}
         # Build metadata shown on the system-info page. start_all.sh injects
         # these from git and the VERSION file; with a plain `docker compose
         # build` leave them unset (version falls back to the VERSION file,
@@ -148,18 +160,24 @@ services:
       - WEKNORA_INVITATION_TTL=${WEKNORA_INVITATION_TTL:-168h}
       # 审计日志保留天数（0 禁用清理，默认 90）
       - WEKNORA_AUDIT_RETENTION_DAYS=${WEKNORA_AUDIT_RETENTION_DAYS:-180}
-      # ── 风帆企业版出厂基线（任务117/137/A17/A43；均为安全默认值，见 .env.example）──
+      # ── 风帆企业版出厂基线（任务117/137/226/A17/A43/A132；均为安全默认值，见 .env.example）──
       - ENTERPRISE_ORG_STRUCTURE=${ENTERPRISE_ORG_STRUCTURE:-true}
       - ENTERPRISE_ORG_STRUCTURE_ENABLED=${ENTERPRISE_ORG_STRUCTURE_ENABLED:-true}
       - WEKNORA_TENANT_SELF_SERVICE_CREATION_ENABLED=${WEKNORA_TENANT_SELF_SERVICE_CREATION_ENABLED:-false}
       - ENTERPRISE_TIER_WRITE_GATE=${ENTERPRISE_TIER_WRITE_GATE:-true}
       - ENTERPRISE_AGENT_SCOPE_BY_PERMISSION=${ENTERPRISE_AGENT_SCOPE_BY_PERMISSION:-true}
       - ENTERPRISE_AGENT_INPUT_FILTER=${ENTERPRISE_AGENT_INPUT_FILTER:-true}
+      - ENTERPRISE_AGENT_INPUT_FILTER_MODE=${ENTERPRISE_AGENT_INPUT_FILTER_MODE:-block}
       - ENTERPRISE_AGENT_OUTPUT_GUARD=${ENTERPRISE_AGENT_OUTPUT_GUARD:-true}
+      - ENTERPRISE_AGENT_OUTPUT_GUARD_MODE=${ENTERPRISE_AGENT_OUTPUT_GUARD_MODE:-mask}
       - ENTERPRISE_AGENT_TOOL_WHITELIST=${ENTERPRISE_AGENT_TOOL_WHITELIST:-true}
+      - ENTERPRISE_AGENT_TOOL_WHITELIST_MODE=${ENTERPRISE_AGENT_TOOL_WHITELIST_MODE:-enforce}
       - ENTERPRISE_AGENT_CONFIRM_RISKY=${ENTERPRISE_AGENT_CONFIRM_RISKY:-true}
       - ENTERPRISE_IM_ZERO_TRUST=${ENTERPRISE_IM_ZERO_TRUST:-true}
-      - ENTERPRISE_EVAL_CONSOLE=${ENTERPRISE_EVAL_CONSOLE:-false}
+      - ENTERPRISE_GRAPH_HYBRID_RETRIEVAL=${ENTERPRISE_GRAPH_HYBRID_RETRIEVAL:-true}
+      - ENTERPRISE_EVAL_CONSOLE=${ENTERPRISE_EVAL_CONSOLE:-true}
+      - ENTERPRISE_EVAL_RELEASE_GATE=${ENTERPRISE_EVAL_RELEASE_GATE:-false}
+      - ENTERPRISE_EVAL_RELEASE_GATE_MODE=${ENTERPRISE_EVAL_RELEASE_GATE_MODE:-enforce}
       - EVAL_RAGAS_URL=${EVAL_RAGAS_URL:-http://eval-ragas:8022}
       - EVAL_RAGAS_API_KEY=${EVAL_RAGAS_API_KEY:-}
       - ENABLE_DEMO_SEED=${ENABLE_DEMO_SEED:-false}
@@ -461,6 +479,14 @@ services:
       context: .
       dockerfile: docker/Dockerfile.sandbox
       target: sandbox
+      args:
+        - APT_MIRROR=${APT_MIRROR:-${DEBIAN_MIRROR:-}}
+        - NPM_REGISTRY=${NPM_REGISTRY:-}
+        - PIP_INDEX_URL=${PIP_INDEX_URL:-${PYPI_MIRROR:-}}
+        - SANDBOX_NODE_IMAGE=${SANDBOX_NODE_IMAGE:-node:22-slim}
+        - SANDBOX_UV_IMAGE=${SANDBOX_UV_IMAGE:-ghcr.io/astral-sh/uv:0.12.4}
+        - SANDBOX_PYTHON_IMAGE=${SANDBOX_PYTHON_IMAGE:-python:3.12-slim}
+        - SANDBOX_CUBE_BASE_IMAGE=${SANDBOX_CUBE_BASE_IMAGE:-ghcr.io/tencentcloud/cubesandbox-base:2026.16}
     profiles:
       - full
     command: ["true"]
@@ -491,7 +517,13 @@ services:
       context: .
       dockerfile: docker/Dockerfile.docreader
       args:
-        - APT_MIRROR=${APT_MIRROR:-}
+        - PYTHON_IMAGE=${DOCREADER_PYTHON_IMAGE:-${PYTHON_IMAGE:-python:3.10.18-bookworm}}
+        - APT_MIRROR=${APT_MIRROR:-${DEBIAN_MIRROR:-}}
+        - PIP_INDEX_URL=${PIP_INDEX_URL:-${PYPI_MIRROR:-}}
+        - UV_INDEX_URL=${UV_INDEX_URL:-${PYPI_MIRROR:-}}
+        - PROTOC_URL=${PROTOC_URL:-}
+        - GRPC_HEALTH_PROBE_URL=${GRPC_HEALTH_PROBE_URL:-}
+        - ONNX_PROVIDER=${ONNX_PROVIDER:-cpu}
         - PLAYWRIGHT_DOWNLOAD_HOST=${PLAYWRIGHT_DOWNLOAD_HOST:-}
         - PLAYWRIGHT_WEBKIT_DOWNLOAD_HOST=${PLAYWRIGHT_WEBKIT_DOWNLOAD_HOST:-}
         - VERSION_ARG=${DOCREADER_VERSION:-unknown}
@@ -538,6 +570,13 @@ services:
       - DOCREADER_PREPROCESS_MAX_PIXELS=${DOCREADER_PREPROCESS_MAX_PIXELS:-16000000}
       - DOCREADER_PREPROCESS_MAX_EDGE=${DOCREADER_PREPROCESS_MAX_EDGE:-2000}
       - DOCREADER_PREPROCESS_PROBE_EDGE=${DOCREADER_PREPROCESS_PROBE_EDGE:-2000}
+      # Stage B/C/15: isolated scanned PDF RapidOCR worker pool, timeouts, OOXML zip-bomb cap, web concurrency & ONNX hardware provider
+      - DOCREADER_SCANNED_OCR_MAX_WORKERS=${DOCREADER_SCANNED_OCR_MAX_WORKERS:-2}
+      - DOCREADER_SCANNED_OCR_QUEUE_TIMEOUT_SECONDS=${DOCREADER_SCANNED_OCR_QUEUE_TIMEOUT_SECONDS:-}
+      - DOCREADER_SCANNED_OCR_INFER_TIMEOUT_SECONDS=${DOCREADER_SCANNED_OCR_INFER_TIMEOUT_SECONDS:-}
+      - DOCREADER_MAX_OOXML_UNCOMPRESSED_MB=${DOCREADER_MAX_OOXML_UNCOMPRESSED_MB:-256}
+      - DOCREADER_WEB_MAX_CONCURRENT_BROWSERS=${DOCREADER_WEB_MAX_CONCURRENT_BROWSERS:-}
+      - DOCREADER_ONNX_PROVIDER=${DOCREADER_ONNX_PROVIDER:-auto}
       # ========== 解析通用 ==========
       - DOCREADER_DOCX_MAX_PAGES=${DOCREADER_DOCX_MAX_PAGES:-0}
       - DOCREADER_MARKITDOWN_MAX_WORKERS=${DOCREADER_MARKITDOWN_MAX_WORKERS:-1}
@@ -599,6 +638,9 @@ services:
       # 扫描件判定：图片面积占比 >= 此值视为扫描页（默认留空走代码默认）
       - DOCREADER_PDF_SCAN_IMAGE_RATIO=${DOCREADER_PDF_SCAN_IMAGE_RATIO:-}
       - DOCREADER_PDF_SCAN_MIN_CHARS=${DOCREADER_PDF_SCAN_MIN_CHARS:-}
+      - DOCREADER_PDF_SCANNED_LOCAL_OCR=${DOCREADER_PDF_SCANNED_LOCAL_OCR:-true}
+      - DOCREADER_PDF_SCANNED_OCR_MIN_PT=${DOCREADER_PDF_SCANNED_OCR_MIN_PT:-300}
+      - DOCREADER_PDF_SOURCE_BOXES=${DOCREADER_PDF_SOURCE_BOXES:-true}
       # 嵌入图片抽取
       - DOCREADER_PDF_EXTRACT_EMBEDDED_IMAGES=${DOCREADER_PDF_EXTRACT_EMBEDDED_IMAGES:-}
       - DOCREADER_PDF_EMBED_MIN_PIXELS=${DOCREADER_PDF_EMBED_MIN_PIXELS:-}
@@ -628,6 +670,10 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.odl-hybrid
+      args:
+        - PYTHON_IMAGE=${DOCREADER_PYTHON_IMAGE:-${PYTHON_IMAGE:-python:3.10.18-bookworm}}
+        - APT_MIRROR=${APT_MIRROR:-${DEBIAN_MIRROR:-}}
+        - PIP_INDEX_URL=${PIP_INDEX_URL:-${PYPI_MIRROR:-}}
     image: weknora-odl-hybrid:local
     container_name: fengfan-odl-hybrid
     profiles:
@@ -1134,6 +1180,10 @@ services:
   mcp:
     build:
       context: ./mcp-server
+      args:
+        - BASE_IMAGE=${MCP_BASE_IMAGE:-python:3.11-slim}
+        - APT_MIRROR=${APT_MIRROR:-${DEBIAN_MIRROR:-}}
+        - PIP_INDEX_URL=${PIP_INDEX_URL:-${PYPI_MIRROR:-}}
     container_name: fengfan-mcp
     ports:
       - "${MCP_PORT:-8082}:8000"
@@ -1173,6 +1223,10 @@ services:
     build:
       context: ./examples/mcp-erp-server
       dockerfile: Dockerfile
+      args:
+        - BASE_IMAGE=${MCP_BASE_IMAGE:-python:3.11-slim}
+        - APT_MIRROR=${APT_MIRROR:-${DEBIAN_MIRROR:-}}
+        - PIP_INDEX_URL=${PIP_INDEX_URL:-${PYPI_MIRROR:-}}
     container_name: fengfan-mcp-erp
     ports:
       - "${ERP_MCP_BIND:-127.0.0.1}:${ERP_MCP_PORT:-8021}:8021"
@@ -1224,6 +1278,10 @@ services:
     build:
       context: ./examples/mcp-oa-server
       dockerfile: Dockerfile
+      args:
+        - BASE_IMAGE=${MCP_BASE_IMAGE:-python:3.11-slim}
+        - APT_MIRROR=${APT_MIRROR:-${DEBIAN_MIRROR:-}}
+        - PIP_INDEX_URL=${PIP_INDEX_URL:-${PYPI_MIRROR:-}}
     container_name: fengfan-mcp-oa
     ports:
       - "${OA_MCP_BIND:-127.0.0.1}:${OA_MCP_PORT:-8020}:8020"
@@ -1256,6 +1314,10 @@ services:
     build:
       context: ./services/eval-ragas
       dockerfile: Dockerfile
+      args:
+        - BASE_IMAGE=${EVAL_RAGAS_BASE_IMAGE:-python:3.12-slim}
+        - APT_MIRROR=${APT_MIRROR:-${DEBIAN_MIRROR:-}}
+        - PIP_INDEX_URL=${PIP_INDEX_URL:-${PYPI_MIRROR:-}}
     container_name: fengfan-eval-ragas
     ports:
       - "${EVAL_RAGAS_BIND:-127.0.0.1}:${EVAL_RAGAS_PORT:-8022}:8022"

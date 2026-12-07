@@ -5,19 +5,23 @@ ARG PYTHON_IMAGE=python:3.10.18-bookworm
 FROM ${PYTHON_IMAGE} AS builder
 
 ARG APT_MIRROR=""
+ARG DEBIAN_MIRROR=""
 ARG PIP_INDEX_URL=""
 ARG UV_INDEX_URL=""
+ARG PYPI_MIRROR=""
 ARG PROTOC_URL=""
 ARG ONNX_PROVIDER="cpu"
-RUN if [ -n "$APT_MIRROR" ]; then \
-        MIRROR_HOST="${APT_MIRROR#http://}"; MIRROR_HOST="${MIRROR_HOST#https://}"; \
+RUN MIRROR_RAW="${APT_MIRROR:-$DEBIAN_MIRROR}"; \
+    if [ -n "$MIRROR_RAW" ]; then \
+        MIRROR_HOST="${MIRROR_RAW#http://}"; MIRROR_HOST="${MIRROR_HOST#https://}"; MIRROR_HOST="${MIRROR_HOST%%/debian*}"; MIRROR_HOST="${MIRROR_HOST%/}"; \
         sed -i "s@deb.debian.org@${MIRROR_HOST}@g; s@security.debian.org@${MIRROR_HOST}@g" /etc/apt/sources.list.d/debian.sources; \
     fi
 
 WORKDIR /app
 
 # 安装构建依赖
-RUN if [ -z "$APT_MIRROR" ]; then sed -i "s@http://@https://@g" /etc/apt/sources.list.d/debian.sources; fi && \
+RUN MIRROR_RAW="${APT_MIRROR:-$DEBIAN_MIRROR}"; \
+    if [ -z "$MIRROR_RAW" ]; then sed -i "s@http://@https://@g" /etc/apt/sources.list.d/debian.sources; fi && \
     apt-get -o Acquire::Retries=3 -o Acquire::http::Pipeline-Depth=0 update && \
     apt-get -o Acquire::Retries=3 -o Acquire::http::Pipeline-Depth=0 install -y --fix-missing \
     gcc \
@@ -71,13 +75,17 @@ RUN if [ -z "$TARGETARCH" ]; then \
         rm -f "${PROTOC_PACKAGE}"; \
     fi
 
-# 复制依赖文件（支持离线 PIP_INDEX_URL / UV_INDEX_URL 互为回退与 cuda / cann ONNX Runtime 加速档位）
+# 复制依赖文件（支持离线 PIP_INDEX_URL / UV_INDEX_URL / PYPI_MIRROR 互为回退与 cuda / cann ONNX Runtime 加速档位）
 COPY docreader/pyproject.toml docreader/uv.lock ./
-RUN PYPI_MIRROR="${UV_INDEX_URL:-$PIP_INDEX_URL}" && \
+RUN RESOLVED_PYPI="${UV_INDEX_URL:-${PIP_INDEX_URL:-$PYPI_MIRROR}}" && \
     PIP_OPT="" && UV_IDX_OPT="" && \
-    if [ -n "$PYPI_MIRROR" ]; then PIP_OPT="-i $PYPI_MIRROR"; UV_IDX_OPT="--default-index $PYPI_MIRROR"; fi && \
+    if [ -n "$RESOLVED_PYPI" ]; then \
+        PIP_HOST="$(printf '%s' "$RESOLVED_PYPI" | sed -E 's@^https?://([^/:]+).*@\1@')"; \
+        PIP_OPT="-i $RESOLVED_PYPI --trusted-host $PIP_HOST"; \
+        UV_IDX_OPT="--default-index $RESOLVED_PYPI --allow-insecure-host $PIP_HOST"; \
+    fi && \
     pip install $PIP_OPT uv --break-system-packages && \
-    if [ -n "$PYPI_MIRROR" ]; then UV_INDEX_URL="$PYPI_MIRROR" python -m uv sync --locked --no-dev; \
+    if [ -n "$RESOLVED_PYPI" ]; then UV_INDEX_URL="$RESOLVED_PYPI" UV_INSECURE_HOST="$PIP_HOST" python -m uv sync --locked --no-dev; \
     else python -m uv sync --locked --no-dev; fi && \
     if [ "$ONNX_PROVIDER" = "cuda" ]; then \
         python -m uv pip uninstall --python /app/.venv/bin/python onnxruntime && \
@@ -110,15 +118,18 @@ ARG ONNX_PROVIDER="cpu"
 ENV DOCREADER_VERSION=${VERSION_ARG} DOCREADER_COMMIT_ID=${COMMIT_ID_ARG} DOCREADER_ONNX_PROVIDER=${ONNX_PROVIDER}
 
 ARG APT_MIRROR=""
-RUN if [ -n "$APT_MIRROR" ]; then \
-        MIRROR_HOST="${APT_MIRROR#http://}"; MIRROR_HOST="${MIRROR_HOST#https://}"; \
+ARG DEBIAN_MIRROR=""
+RUN MIRROR_RAW="${APT_MIRROR:-$DEBIAN_MIRROR}"; \
+    if [ -n "$MIRROR_RAW" ]; then \
+        MIRROR_HOST="${MIRROR_RAW#http://}"; MIRROR_HOST="${MIRROR_HOST#https://}"; MIRROR_HOST="${MIRROR_HOST%%/debian*}"; MIRROR_HOST="${MIRROR_HOST%/}"; \
         sed -i "s@deb.debian.org@${MIRROR_HOST}@g; s@security.debian.org@${MIRROR_HOST}@g" /etc/apt/sources.list.d/debian.sources; \
     fi
 
 WORKDIR /app
 
 # 安装运行时依赖（已移除 OCR/PaddleOCR 相关依赖）
-RUN if [ -z "$APT_MIRROR" ]; then sed -i "s@http://@https://@g" /etc/apt/sources.list.d/debian.sources; fi && \
+RUN MIRROR_RAW="${APT_MIRROR:-$DEBIAN_MIRROR}"; \
+    if [ -z "$MIRROR_RAW" ]; then sed -i "s@http://@https://@g" /etc/apt/sources.list.d/debian.sources; fi && \
     apt-get -o Acquire::Retries=3 -o Acquire::http::Pipeline-Depth=0 update && \
     apt-get -o Acquire::Retries=3 -o Acquire::http::Pipeline-Depth=0 install -y --fix-missing \
     libjpeg62-turbo \

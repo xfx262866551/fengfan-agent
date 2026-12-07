@@ -47,9 +47,35 @@ spec:
               protocol: TCP
           env:
             - name: STORAGE_TYPE
-              value: {{ .Values.docreader.env.STORAGE_TYPE | quote }}
+              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "STORAGE_TYPE" "default" "local") }}
             - name: MAX_FILE_SIZE_MB
-              value: {{ .Values.global.maxFileSizeMB | quote }}
+              value: {{ .Values.global.maxFileSizeMB | default 50 | quote }}
+            - name: DOCREADER_GRPC_MAX_FILE_SIZE_MB
+              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "DOCREADER_GRPC_MAX_FILE_SIZE_MB" "default" (.Values.global.maxFileSizeMB | default 50)) }}
+            - name: DOCREADER_IMAGE_OUTPUT_DIR
+              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "DOCREADER_IMAGE_OUTPUT_DIR" "default" "/tmp/docreader") }}
+            - name: DOCREADER_GRPC_MAX_WORKERS
+              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "DOCREADER_GRPC_MAX_WORKERS" "default" "4") }}
+            - name: DOCREADER_PREPROCESS_MAX_WORKERS
+              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "DOCREADER_PREPROCESS_MAX_WORKERS" "default" "1") }}
+            - name: DOCREADER_PREPROCESS_TIMEOUT_SECONDS
+              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "DOCREADER_PREPROCESS_TIMEOUT_SECONDS" "default" "30") }}
+            - name: DOCREADER_PREPROCESS_THREADS
+              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "DOCREADER_PREPROCESS_THREADS" "default" "2") }}
+            - name: DOCREADER_PREPROCESS_MEMORY_MB
+              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "DOCREADER_PREPROCESS_MEMORY_MB" "default" "2048") }}
+            - name: DOCREADER_SCANNED_OCR_MAX_WORKERS
+              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "DOCREADER_SCANNED_OCR_MAX_WORKERS" "default" "2") }}
+            - name: DOCREADER_MAX_OOXML_UNCOMPRESSED_MB
+              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "DOCREADER_MAX_OOXML_UNCOMPRESSED_MB" "default" "256") }}
+            - name: DOCREADER_ONNX_PROVIDER
+              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "DOCREADER_ONNX_PROVIDER" "default" "auto") }}
+            {{- with .Values.docreader.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            - name: docreader-tmp
+              mountPath: /tmp/docreader
           resources:
             {{- toYaml .Values.docreader.resources | nindent 12 }}
           # gRPC health check using grpc_health_probe
@@ -71,6 +97,9 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 3
+      volumes:
+        - name: docreader-tmp
+          emptyDir: {}
       {{- with .Values.docreader.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

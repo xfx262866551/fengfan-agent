@@ -28,18 +28,22 @@
 # nothing and rejects an empty --platform, hence the amd64 fallback in FROM:
 # under that builder an arm64 image needs --build-arg TARGETPLATFORM.
 ARG TARGETPLATFORM
+ARG SANDBOX_NODE_IMAGE=node:22-slim
+ARG SANDBOX_UV_IMAGE=ghcr.io/astral-sh/uv:0.12.4
+ARG SANDBOX_PYTHON_IMAGE=python:3.12-slim
+ARG SANDBOX_CUBE_BASE_IMAGE=ghcr.io/tencentcloud/cubesandbox-base:2026.16
 
 # Stage 1: Get Node.js binaries
-FROM --platform=${TARGETPLATFORM:-linux/amd64} node:22-slim AS node-base
+FROM --platform=${TARGETPLATFORM:-linux/amd64} ${SANDBOX_NODE_IMAGE} AS node-base
 
-FROM --platform=${TARGETPLATFORM:-linux/amd64} ghcr.io/astral-sh/uv:0.12.4 AS uv-base
+FROM --platform=${TARGETPLATFORM:-linux/amd64} ${SANDBOX_UV_IMAGE} AS uv-base
 
 # Stage 2: Runtime image
 #
 # 3.12 is the floor because skill sources commonly use PEP 701 nested quotes
 # in f-strings (f"x={d["k"]}"). Install-time ast.parse runs this interpreter;
 # 3.11 rejects that syntax and the whole skill install fails.
-FROM --platform=${TARGETPLATFORM:-linux/amd64} python:3.12-slim AS runtime
+FROM --platform=${TARGETPLATFORM:-linux/amd64} ${SANDBOX_PYTHON_IMAGE} AS runtime
 
 # Fail the build when the rootfs is not the platform being built. No default:
 # BuildKit sets TARGETARCH per platform; the legacy builder leaves it empty.
@@ -62,8 +66,29 @@ RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
 COPY --from=uv-base /uv /usr/local/bin/uv
 RUN ln -s /usr/local/bin/uv /usr/local/bin/uvx
 
+# Optional air-gapped / Xinchuang APT & npm mirrors
+ARG APT_MIRROR=""
+ARG DEBIAN_MIRROR=""
+ARG NPM_REGISTRY=""
+ARG PIP_INDEX_URL=""
+ARG PYPI_MIRROR=""
+
+RUN MIRROR_RAW="${APT_MIRROR:-$DEBIAN_MIRROR}"; \
+    if [ -n "$MIRROR_RAW" ]; then \
+        MIRROR_HOST="${MIRROR_RAW#http://}"; MIRROR_HOST="${MIRROR_HOST#https://}"; MIRROR_HOST="${MIRROR_HOST%%/debian*}"; MIRROR_HOST="${MIRROR_HOST%/}"; \
+        if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+            sed -i "s@deb.debian.org@${MIRROR_HOST}@g; s@security.debian.org@${MIRROR_HOST}@g" /etc/apt/sources.list.d/debian.sources; \
+        elif [ -f /etc/apt/sources.list ]; then \
+            sed -i "s@deb.debian.org@${MIRROR_HOST}@g; s@security.debian.org@${MIRROR_HOST}@g" /etc/apt/sources.list; \
+        fi; \
+    fi
+
 # Node package manager: pnpm
-RUN npm install -g pnpm
+RUN if [ -n "$NPM_REGISTRY" ]; then \
+        npm install -g --registry="$NPM_REGISTRY" pnpm; \
+    else \
+        npm install -g pnpm; \
+    fi
 
 # Install minimal CLI tools (bash/grep/sed/coreutils/findutils already in slim
 # image). `file` is not in slim; models reach for it after a script-type error.
@@ -162,7 +187,7 @@ USER root
 # Built for amd64 and arm64: cubesandbox-base ships both, and Cube runs on
 # x86_64 (PVM or bare-metal KVM) and on arm64 bare-metal KVM. PVM itself is
 # x86_64-only, so an arm64 Cube host needs native KVM.
-FROM --platform=${TARGETPLATFORM:-linux/amd64} ghcr.io/tencentcloud/cubesandbox-base:2026.16 AS cube-base
+FROM --platform=${TARGETPLATFORM:-linux/amd64} ${SANDBOX_CUBE_BASE_IMAGE} AS cube-base
 
 FROM runtime AS cube
 
@@ -244,13 +269,28 @@ RUN chmod 0755 /usr/local/bin/start-desktop.sh \
 # Chrome for Testing; chrome-wk pins the system browser instead.
 # The postinst rewrites the source list with its own arch-less line, so the
 # arch-pinned line is written again after the install.
-RUN install -d -m 0755 /etc/apt/keyrings \
-    && curl -fsSL https://dl.google.com/linux/linux_signing_key.pub -o /etc/apt/keyrings/google.asc \
-    && echo "deb [arch=amd64,arm64 signed-by=/etc/apt/keyrings/google.asc] https://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list \
-    && apt-get update && apt-get install -y --no-install-recommends google-chrome-stable \
-    && echo "deb [arch=amd64,arm64 signed-by=/etc/apt/keyrings/google.asc] https://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list \
+ARG CHROME_DEB_URL=""
+ARG CHROME_APT_MIRROR="https://dl.google.com/linux/chrome/deb/"
+ARG CHROME_GPG_KEY_URL="https://dl.google.com/linux/linux_signing_key.pub"
+ARG NPM_REGISTRY=""
+RUN if [ -n "$CHROME_DEB_URL" ]; then \
+        curl -fsSL "$CHROME_DEB_URL" -o /tmp/google-chrome-stable.deb \
+        && apt-get update \
+        && apt-get install -y --no-install-recommends /tmp/google-chrome-stable.deb \
+        && rm -f /tmp/google-chrome-stable.deb /etc/apt/sources.list.d/google-chrome.list; \
+    else \
+        install -d -m 0755 /etc/apt/keyrings \
+        && curl -fsSL "${CHROME_GPG_KEY_URL}" -o /etc/apt/keyrings/google.asc \
+        && echo "deb [arch=amd64,arm64 signed-by=/etc/apt/keyrings/google.asc] ${CHROME_APT_MIRROR} stable main" > /etc/apt/sources.list.d/google-chrome.list \
+        && apt-get update && apt-get install -y --no-install-recommends google-chrome-stable \
+        && echo "deb [arch=amd64,arm64 signed-by=/etc/apt/keyrings/google.asc] ${CHROME_APT_MIRROR} stable main" > /etc/apt/sources.list.d/google-chrome.list; \
+    fi \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/* \
-    && npm install -g --prefix /opt/agent-browser agent-browser@0.39.1 \
+    && if [ -n "$NPM_REGISTRY" ]; then \
+        npm install -g --registry="$NPM_REGISTRY" --prefix /opt/agent-browser agent-browser@0.39.1; \
+    else \
+        npm install -g --prefix /opt/agent-browser agent-browser@0.39.1; \
+    fi \
     && /opt/agent-browser/bin/agent-browser --version
 
 # Every browser in the image goes through the chrome-wk shim; this points it

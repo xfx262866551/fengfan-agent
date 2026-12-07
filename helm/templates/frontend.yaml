@@ -47,7 +47,9 @@ spec:
             - name: APP_PORT
               value: {{ .Values.frontend.appPort | default .Values.app.service.port | quote }}
             - name: MAX_FILE_SIZE_MB
-              value: {{ .Values.global.maxFileSizeMB | quote }}
+              value: {{ .Values.global.maxFileSizeMB | default 50 | quote }}
+            - name: MAX_SKILL_BUNDLE_SIZE_MB
+              value: {{ .Values.global.maxSkillBundleSizeMB | default 256 | quote }}
           ports:
             - containerPort: 80
               name: http

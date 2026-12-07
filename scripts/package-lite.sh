@@ -51,23 +51,24 @@ if [ ! -f web/index.html ]; then
 fi
 
 # ── Step 2: Build Go binary ──
-echo ">> Building WeKnora-lite binary..."
+echo ">> Building fengfan-lite binary..."
 export EDITION=lite
 eval "$(./scripts/get_version.sh env)"
-LDFLAGS="-w -s $(./scripts/get_version.sh ldflags)"
+LDFLAGS="-w -s $(./scripts/get_version.sh ldflags) -X 'google.golang.org/protobuf/reflect/protoregistry.conflictPolicy=warn'"
 export CGO_CFLAGS="-Wno-deprecated-declarations"
 if [ "$(uname)" = "Darwin" ]; then
     export CGO_LDFLAGS="-Wl,-no_warn_duplicate_libraries"
 fi
 CGO_ENABLED=1 go build -tags "sqlite_fts5" -ldflags="${LDFLAGS}" \
-    -o WeKnora-lite ./cmd/server
+    -o fengfan-lite ./cmd/server
 
 # ── Step 3: Assemble package ──
 echo ">> Assembling package..."
 rm -rf "${DIST_DIR}"
 mkdir -p "${DIST_DIR}/web"
 
-cp WeKnora-lite "${DIST_DIR}/"
+cp fengfan-lite "${DIST_DIR}/"
+ln -sf fengfan-lite "${DIST_DIR}/WeKnora-lite"
 bash ./scripts/copy-licenses.sh "${DIST_DIR}"
 if [ -d web ] && [ -f web/index.html ]; then
     cp -r web/* "${DIST_DIR}/web/"

@@ -210,3 +210,17 @@ securityContext:
 {{- toYaml . | nindent 2 }}
 {{- end }}
 {{- end }}
+
+{{/*
+Safely read a stringified environment variable from a values map while
+preserving explicit boolean false / "false" overrides.
+Usage: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "DISABLE_REGISTRATION" "default" "true") }}
+*/}}
+{{- define "weknora.envVal" -}}
+{{- $dict := .dict | default dict -}}
+{{- if hasKey $dict .key -}}
+{{- index $dict .key | toString | quote -}}
+{{- else -}}
+{{- .default | toString | quote -}}
+{{- end -}}
+{{- end }}

@@ -8,6 +8,8 @@ FROM --platform=$TARGETPLATFORM ${NODE_IMAGE} AS browserskill
 WORKDIR /build
 # Use the same optional Debian mirror as the Go builder and runtime stages.
 ARG APK_MIRROR_ARG=""
+ARG APT_MIRROR=""
+ARG DEBIAN_MIRROR=""
 ARG WITH_BROWSERSKILL=1
 ARG BROWSERSKILL_GIT_URL="https://github.com/Tencent/BrowserSkill.git"
 ARG NPM_REGISTRY=""
@@ -16,8 +18,9 @@ ARG RUSTUP_DIST_SERVER=""
 ARG RUSTUP_UPDATE_ROOT=""
 ARG RUSTUP_INIT_URL="https://sh.rustup.rs"
 RUN if [ "$WITH_BROWSERSKILL" = "1" ]; then \
-        if [ -n "$APK_MIRROR_ARG" ]; then \
-            MIRROR_HOST="${APK_MIRROR_ARG#http://}"; MIRROR_HOST="${MIRROR_HOST#https://}"; \
+        MIRROR_RAW="${APK_MIRROR_ARG:-${APT_MIRROR:-${DEBIAN_MIRROR:-}}}"; \
+        if [ -n "$MIRROR_RAW" ]; then \
+            MIRROR_HOST="${MIRROR_RAW#http://}"; MIRROR_HOST="${MIRROR_HOST#https://}"; MIRROR_HOST="${MIRROR_HOST%%/debian*}"; MIRROR_HOST="${MIRROR_HOST%/}"; \
             sed -i "s@deb.debian.org@${MIRROR_HOST}@g; s@security.debian.org@${MIRROR_HOST}@g" /etc/apt/sources.list.d/debian.sources; \
         fi && \
         apt-get update && \
@@ -48,7 +51,9 @@ WORKDIR /app
 ARG GOPRIVATE_ARG
 ARG GOPROXY_ARG
 ARG GOSUMDB_ARG=off
-ARG APK_MIRROR_ARG
+ARG APK_MIRROR_ARG=""
+ARG APT_MIRROR=""
+ARG DEBIAN_MIRROR=""
 
 # 设置Go环境变量
 ENV GOPRIVATE=${GOPRIVATE_ARG}
@@ -56,8 +61,9 @@ ENV GOPROXY=${GOPROXY_ARG}
 ENV GOSUMDB=${GOSUMDB_ARG}
 
 # Install dependencies
-RUN if [ -n "$APK_MIRROR_ARG" ]; then \
-        MIRROR_HOST="${APK_MIRROR_ARG#http://}"; MIRROR_HOST="${MIRROR_HOST#https://}"; \
+RUN MIRROR_RAW="${APK_MIRROR_ARG:-${APT_MIRROR:-${DEBIAN_MIRROR:-}}}"; \
+    if [ -n "$MIRROR_RAW" ]; then \
+        MIRROR_HOST="${MIRROR_RAW#http://}"; MIRROR_HOST="${MIRROR_HOST#https://}"; MIRROR_HOST="${MIRROR_HOST%%/debian*}"; MIRROR_HOST="${MIRROR_HOST%/}"; \
         sed -i "s@deb.debian.org@${MIRROR_HOST}@g; s@security.debian.org@${MIRROR_HOST}@g" /etc/apt/sources.list.d/debian.sources; \
     fi && \
     apt-get update && \
@@ -126,9 +132,9 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     export GO_VERSION="$(go version)"; \
     if [ "$WITH_ANYDOC" = "1" ]; then \
-        make build-prod GO_BUILD_TAGS=anydoc; \
+        make build-prod GO_BUILD_TAGS="anydoc,sqlite_fts5"; \
     else \
-        make build-prod; \
+        make build-prod GO_BUILD_TAGS="sqlite_fts5"; \
     fi
 RUN --mount=type=cache,target=/go/pkg/mod cp -r /go/pkg/mod/github.com/yanyiwu/ /app/yanyiwu/
 
@@ -137,8 +143,11 @@ FROM ${DEBIAN_IMAGE}
 
 WORKDIR /app
 
-ARG APK_MIRROR_ARG
+ARG APK_MIRROR_ARG=""
+ARG APT_MIRROR=""
+ARG DEBIAN_MIRROR=""
 ARG PIP_INDEX_URL=""
+ARG PYPI_MIRROR=""
 
 # Pairing derives the gateway URL from the user's page origin by default.
 ENV BROWSERSKILL_BINARY=/opt/weknora/browserskill/bsk \
@@ -149,8 +158,9 @@ COPY --from=browserskill /opt/weknora/browserskill /opt/weknora/browserskill
 RUN useradd -m -s /bin/bash appuser
 
 # Apply mirror BEFORE any apt-get update so strict air-gapped builds never hit public deb.debian.org
-RUN if [ -n "$APK_MIRROR_ARG" ]; then \
-        MIRROR_HOST="${APK_MIRROR_ARG#http://}"; MIRROR_HOST="${MIRROR_HOST#https://}"; \
+RUN MIRROR_RAW="${APK_MIRROR_ARG:-${APT_MIRROR:-${DEBIAN_MIRROR:-}}}"; \
+    if [ -n "$MIRROR_RAW" ]; then \
+        MIRROR_HOST="${MIRROR_RAW#http://}"; MIRROR_HOST="${MIRROR_HOST#https://}"; MIRROR_HOST="${MIRROR_HOST%%/debian*}"; MIRROR_HOST="${MIRROR_HOST%/}"; \
         sed -i "s@deb.debian.org@${MIRROR_HOST}@g; s@security.debian.org@${MIRROR_HOST}@g" /etc/apt/sources.list.d/debian.sources; \
     else \
         apt-get update && \
@@ -166,7 +176,12 @@ RUN if [ -n "$APK_MIRROR_ARG" ]; then \
         nodejs npm \
         gosu \
         ffmpeg qpdf && \
-    PIP_INDEX_OPT="" && if [ -n "$PIP_INDEX_URL" ]; then PIP_INDEX_OPT="-i $PIP_INDEX_URL"; fi && \
+    PIP_MIRROR_URL="${PIP_INDEX_URL:-$PYPI_MIRROR}" && \
+    PIP_INDEX_OPT="" && \
+    if [ -n "$PIP_MIRROR_URL" ]; then \
+        PIP_HOST="$(printf '%s' "$PIP_MIRROR_URL" | sed -E 's@^https?://([^/:]+).*@\1@')"; \
+        PIP_INDEX_OPT="-i $PIP_MIRROR_URL --trusted-host $PIP_HOST"; \
+    fi && \
     python3 -m pip install --break-system-packages $PIP_INDEX_OPT --upgrade pip setuptools wheel uv && \
     mkdir -p /home/appuser/.local/bin && \
     if [ -x /usr/local/bin/uvx ]; then \

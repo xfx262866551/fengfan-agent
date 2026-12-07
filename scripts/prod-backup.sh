@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # =============================================================================
-# scripts/prod-backup.sh — 风帆企业智能助手平台 · 生产数据库每日自动备份脚本（任务137/#14/A17）
+# scripts/prod-backup.sh — 风帆企业智能助手平台 · 生产数据库与文件卷每日自动备份脚本（任务137/226/#14/A17/A132）
 # =============================================================================
 # 功能：
-#   1. 自动加载项目 .env（若存在），兼容自建容器 PostgreSQL（docker exec）与云托管 RDS（直连 pg_dump）；
+#   1. 自动安全加载项目 .env（若存在），兼容自建容器 PostgreSQL（docker exec）与云托管 RDS（直连 pg_dump）；
 #   2. 执行 pg_dump 自定义压缩格式（-Fc -Z 6）备份，自动遵循 DB_SSLMODE（如 require/verify-full）；
 #   3. 校验备份文件存在且非空（> 0 字节），失败立即清理残缺文件并发送钉钉告警；
-#   4. 自动清理超过 RETENTION_DAYS（默认 14 天）的历史备份；
-#   5. 可选通过 DINGTALK_WEBHOOK_URL 推送备份结果通知。
+#   4. 默认自动探测并备份本地附件/对象存储 Docker 命名卷（data-files / minio_data）或宿主机目录；
+#   5. 自动清理超过 RETENTION_DAYS（默认 14 天）的历史备份；
+#   6. 通过安全 JSON 编码向 DINGTALK_WEBHOOK_URL 推送备份结果或告警通知（防引号/换行截断 JSON）。
 #
 # Crontab 挂载示例（每日凌晨 02:30 执行）：
 #   30 2 * * * cd /opt/fengfan && /bin/bash scripts/prod-backup.sh >> /var/log/fengfan-backup.log 2>&1
@@ -58,8 +59,11 @@ BACKUP_DIR="${BACKUP_DIR:-/var/backups/fengfan/postgres}"
 FILES_BACKUP_DIR="${FILES_BACKUP_DIR:-/var/backups/fengfan/files}"
 FILES_SOURCE_DIR="${FILES_SOURCE_DIR:-}"
 FILES_DOCKER_VOLUME="${FILES_DOCKER_VOLUME:-}"
+SKIP_FILES_BACKUP="${SKIP_FILES_BACKUP:-false}"
 RETENTION_DAYS="${RETENTION_DAYS:-14}"
 PG_CONTAINER="${PG_CONTAINER:-fengfan-postgres}"
+APP_CONTAINER="${APP_CONTAINER:-fengfan-app}"
+MINIO_CONTAINER="${MINIO_CONTAINER:-fengfan-minio}"
 DB_HOST="${DB_HOST:-postgres}"
 DB_PORT="${DB_PORT:-5432}"
 DB_USER="${DB_USER:-postgres}"
@@ -72,16 +76,80 @@ TIMESTAMP="$(date '+%Y%m%d_%H%M%S')"
 HOST_LABEL="$(hostname 2>/dev/null || echo 'fengfan-host')"
 BACKUP_FILE="${BACKUP_DIR}/fengfan_${DB_NAME}_${TIMESTAMP}.dump"
 
+build_dingtalk_markdown_json() {
+  local title="$1"
+  local body="$2"
+  local py_bin=""
+  if command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1; then
+    py_bin="python3"
+  elif command -v python >/dev/null 2>&1 && python -c "import sys" >/dev/null 2>&1; then
+    py_bin="python"
+  fi
+  if [[ -n "${py_bin}" ]]; then
+    printf '%s\0%s' "${title}" "${body}" | "${py_bin}" -c \
+      'import json, sys; raw = sys.stdin.buffer.read().decode("utf-8", errors="replace"); t, b = (raw.split("\0", 1) + [""])[:2]; sys.stdout.buffer.write(json.dumps({"msgtype": "markdown", "markdown": {"title": t, "text": b}}, ensure_ascii=False).encode("utf-8"))'
+    return
+  fi
+  json_esc() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\r'/}"
+    s="${s//$'\t'/\\t}"
+    s="${s//$'\n'/\\n}"
+    printf '%s' "${s}"
+  }
+  printf '{"msgtype":"markdown","markdown":{"title":"%s","text":"%s"}}\n' "$(json_esc "${title}")" "$(json_esc "${body}")"
+}
+
 send_dingtalk_msg() {
   local title="$1"
   local text="$2"
   if [[ -z "${DINGTALK_WEBHOOK_URL}" ]]; then
     return 0
   fi
-  curl -fsSL -X POST "${DINGTALK_WEBHOOK_URL}" \
-    -H 'Content-Type: application/json' \
-    -d "{\"msgtype\":\"markdown\",\"markdown\":{\"title\":\"${title}\",\"text\":\"### ${title}\n- **主机**: ${HOST_LABEL}\n- **时间**: $(date '+%Y-%m-%d %H:%M:%S')\n${text}\"}}" \
-    >/dev/null 2>&1 || true
+  local full_text
+  printf -v full_text '### %s\n- **主机**: %s\n- **时间**: %s\n%s' \
+    "${title}" "${HOST_LABEL}" "$(date '+%Y-%m-%d %H:%M:%S')" "${text}"
+  build_dingtalk_markdown_json "${title}" "${full_text}" | \
+    curl -fsSL -X POST "${DINGTALK_WEBHOOK_URL}" \
+      -H 'Content-Type: application/json; charset=utf-8' \
+      --data-binary @- \
+      >/dev/null 2>&1 || true
+}
+
+discover_default_docker_volumes() {
+  command -v docker >/dev/null 2>&1 || return 0
+  local found=() vol
+
+  append_unique_vol() {
+    local candidate="$1" existing
+    [[ -z "${candidate}" ]] && return 0
+    for existing in "${found[@]+"${found[@]}"}"; do
+      [[ "${existing}" == "${candidate}" ]] && return 0
+    done
+    found+=("${candidate}")
+  }
+
+  # 1. Inspect live container mounts (/data/files on fengfan-app, /data on fengfan-minio)
+  vol="$(docker inspect --format '{{range .Mounts}}{{if and (eq .Type "volume") (eq .Destination "/data/files")}}{{.Name}}{{end}}{{end}}' "${APP_CONTAINER}" 2>/dev/null || true)"
+  append_unique_vol "${vol}"
+  vol="$(docker inspect --format '{{range .Mounts}}{{if and (eq .Type "volume") (eq .Destination "/data")}}{{.Name}}{{end}}{{end}}' "${MINIO_CONTAINER}" 2>/dev/null || true)"
+  append_unique_vol "${vol}"
+
+  # 2. Scan named volumes for compose-created `data-files` and `minio_data` (excluding langfuse_minio_data and *_dev)
+  while IFS= read -r vol; do
+    [[ -z "${vol}" ]] && continue
+    [[ "${vol}" == *"langfuse_minio_data"* || "${vol}" == *"_dev" ]] && continue
+    if [[ "${vol}" == "data-files" || "${vol}" == *"_data-files" || "${vol}" == *"-data-files" || \
+          "${vol}" == "minio_data" || "${vol}" == *"_minio_data" || "${vol}" == *"-minio_data" ]]; then
+      append_unique_vol "${vol}"
+    fi
+  done < <(docker volume ls --format '{{.Name}}' 2>/dev/null || true)
+
+  if (( ${#found[@]} > 0 )); then
+    printf '%s\n' "${found[@]}"
+  fi
 }
 
 mkdir -p "${BACKUP_DIR}"
@@ -104,7 +172,7 @@ run_backup() {
 if ! run_backup; then
   rm -f "${BACKUP_FILE}"
   echo "[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: pg_dump execution failed!" >&2
-  send_dingtalk_msg "【风帆告警】数据库备份失败" "- **数据库**: ${DB_NAME} (${DB_HOST}:${DB_PORT})\n- **原因**: pg_dump 执行返回非零状态码"
+  send_dingtalk_msg "【风帆告警】数据库备份失败" "- **数据库**: ${DB_NAME} (${DB_HOST}:${DB_PORT})"$'\n'"- **原因**: pg_dump 执行返回非零状态码"
   exit 1
 fi
 
@@ -112,39 +180,68 @@ fi
 if [[ ! -s "${BACKUP_FILE}" ]]; then
   rm -f "${BACKUP_FILE}"
   echo "[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: backup file is empty!" >&2
-  send_dingtalk_msg "【风帆告警】数据库备份文件为空" "- **数据库**: ${DB_NAME}\n- **文件**: ${BACKUP_FILE}"
+  send_dingtalk_msg "【风帆告警】数据库备份文件为空" "- **数据库**: ${DB_NAME}"$'\n'"- **文件**: ${BACKUP_FILE}"
   exit 1
 fi
 
 FILE_SIZE="$(du -h "${BACKUP_FILE}" | awk '{print $1}')"
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] Backup succeeded: ${BACKUP_FILE} (${FILE_SIZE})"
 
-# 可选备份本地上传文件目录或命名 Docker 卷（防止仅恢复数据库后知识库原文件丢失）
+# 备份本地上传文件目录或命名 Docker 卷（默认自动发现 data-files / minio_data 卷，防止仅恢复数据库后知识库原文件丢失）
 FILES_ARCHIVE_NOTE=""
-if [[ -n "${FILES_SOURCE_DIR}" && -d "${FILES_SOURCE_DIR}" ]]; then
-  mkdir -p "${FILES_BACKUP_DIR}"
-  FILES_TAR="${FILES_BACKUP_DIR}/fengfan_files_${TIMESTAMP}.tar.gz"
-  if tar -czf "${FILES_TAR}" -C "${FILES_SOURCE_DIR}" .; then
-    FILES_ARCHIVE_NOTE=" + files($(du -h "${FILES_TAR}" | awk '{print $1}'))"
-    find "${FILES_BACKUP_DIR}" -maxdepth 1 -type f -name "fengfan_files_*.tar.gz" -mtime +"${RETENTION_DAYS}" -delete || true
+if [[ "${SKIP_FILES_BACKUP}" != "true" ]]; then
+  if [[ -n "${FILES_SOURCE_DIR}" ]]; then
+    if [[ ! -d "${FILES_SOURCE_DIR}" ]]; then
+      echo "[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: configured FILES_SOURCE_DIR does not exist: ${FILES_SOURCE_DIR}" >&2
+      send_dingtalk_msg "【风帆告警】附件目录不存在" "- **目录**: ${FILES_SOURCE_DIR}"$'\n'"- **数据库备份**: 已成功 (${FILE_SIZE})"
+      exit 1
+    fi
+    mkdir -p "${FILES_BACKUP_DIR}"
+    FILES_TAR="${FILES_BACKUP_DIR}/fengfan_files_${TIMESTAMP}.tar.gz"
+    if tar -czf "${FILES_TAR}" -C "${FILES_SOURCE_DIR}" .; then
+      FILES_ARCHIVE_NOTE=" + files($(du -h "${FILES_TAR}" | awk '{print $1}'))"
+      find "${FILES_BACKUP_DIR}" -maxdepth 1 -type f -name "fengfan_files_*.tar.gz" -mtime +"${RETENTION_DAYS}" -delete || true
+    else
+      rm -f "${FILES_TAR}"
+      echo "[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: file directory archive failed (${FILES_SOURCE_DIR})!" >&2
+      send_dingtalk_msg "【风帆告警】附件目录备份失败" "- **目录**: ${FILES_SOURCE_DIR}"$'\n'"- **数据库备份**: 已成功 (${FILE_SIZE})"
+      exit 1
+    fi
   else
-    rm -f "${FILES_TAR}"
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: file directory archive failed (${FILES_SOURCE_DIR})!" >&2
-    send_dingtalk_msg "【风帆告警】附件目录备份失败" "- **目录**: ${FILES_SOURCE_DIR}\n- **数据库备份**: 已成功 (${FILE_SIZE})"
-    exit 1
-  fi
-elif [[ -n "${FILES_DOCKER_VOLUME}" ]] && command -v docker >/dev/null 2>&1 && docker volume inspect "${FILES_DOCKER_VOLUME}" >/dev/null 2>&1; then
-  mkdir -p "${FILES_BACKUP_DIR}"
-  FILES_TAR="${FILES_BACKUP_DIR}/fengfan_vol_${FILES_DOCKER_VOLUME}_${TIMESTAMP}.tar.gz"
-  if docker run --rm -v "${FILES_DOCKER_VOLUME}:/src:ro" -v "${FILES_BACKUP_DIR}:/dst" busybox:1.36 \
-    tar -czf "/dst/$(basename "${FILES_TAR}")" -C /src .; then
-    FILES_ARCHIVE_NOTE=" + volume:${FILES_DOCKER_VOLUME}($(du -h "${FILES_TAR}" | awk '{print $1}'))"
-    find "${FILES_BACKUP_DIR}" -maxdepth 1 -type f -name "fengfan_vol_*.tar.gz" -mtime +"${RETENTION_DAYS}" -delete || true
-  else
-    rm -f "${FILES_TAR}"
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: Docker volume archive failed (${FILES_DOCKER_VOLUME})!" >&2
-    send_dingtalk_msg "【风帆告警】Docker 文件卷备份失败" "- **卷名**: ${FILES_DOCKER_VOLUME}\n- **数据库备份**: 已成功 (${FILE_SIZE})"
-    exit 1
+    TARGET_VOLUMES=()
+    if [[ -n "${FILES_DOCKER_VOLUME}" ]]; then
+      for v in ${FILES_DOCKER_VOLUME//,/ }; do
+        [[ -n "${v}" ]] && TARGET_VOLUMES+=("${v}")
+      done
+    else
+      while IFS= read -r v; do
+        [[ -n "${v}" ]] && TARGET_VOLUMES+=("${v}")
+      done < <(discover_default_docker_volumes)
+    fi
+
+    if (( ${#TARGET_VOLUMES[@]} > 0 )); then
+      mkdir -p "${FILES_BACKUP_DIR}"
+      for vol_name in "${TARGET_VOLUMES[@]}"; do
+        if ! command -v docker >/dev/null 2>&1 || ! docker volume inspect "${vol_name}" >/dev/null 2>&1; then
+          echo "[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: Docker volume '${vol_name}' not found!" >&2
+          send_dingtalk_msg "【风帆告警】Docker 文件卷不存在" "- **卷名**: ${vol_name}"$'\n'"- **数据库备份**: 已成功 (${FILE_SIZE})"
+          exit 1
+        fi
+        FILES_TAR="${FILES_BACKUP_DIR}/fengfan_vol_${vol_name}_${TIMESTAMP}.tar.gz"
+        if docker run --rm -v "${vol_name}:/src:ro" -v "${FILES_BACKUP_DIR}:/dst" busybox:1.36 \
+          tar -czf "/dst/$(basename "${FILES_TAR}")" -C /src .; then
+          FILES_ARCHIVE_NOTE="${FILES_ARCHIVE_NOTE} + volume:${vol_name}($(du -h "${FILES_TAR}" | awk '{print $1}'))"
+        else
+          rm -f "${FILES_TAR}"
+          echo "[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: Docker volume archive failed (${vol_name})!" >&2
+          send_dingtalk_msg "【风帆告警】Docker 文件卷备份失败" "- **卷名**: ${vol_name}"$'\n'"- **数据库备份**: 已成功 (${FILE_SIZE})"
+          exit 1
+        fi
+      done
+      find "${FILES_BACKUP_DIR}" -maxdepth 1 -type f -name "fengfan_vol_*.tar.gz" -mtime +"${RETENTION_DAYS}" -delete || true
+    else
+      echo "[$(date '+%Y-%m-%d %H:%M:%S')] INFO: No local FILES_SOURCE_DIR or Docker file volumes (data-files / minio_data) detected; skipped file archive."
+    fi
   fi
 fi
 
@@ -153,5 +250,5 @@ DELETED_COUNT="$(find "${BACKUP_DIR}" -maxdepth 1 -type f -name "fengfan_${DB_NA
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] Retention cleanup (> ${RETENTION_DAYS} days): removed ${DELETED_COUNT} old dump(s).${FILES_ARCHIVE_NOTE}"
 
 if [[ "${NOTIFY_ON_SUCCESS}" == "true" ]]; then
-  send_dingtalk_msg "【风帆运维】数据库每日备份完成" "- **文件**: \`${BACKUP_FILE}\`\n- **大小**: ${FILE_SIZE}${FILES_ARCHIVE_NOTE}\n- **清理过期备份**: ${DELETED_COUNT} 份（保留 ${RETENTION_DAYS} 天）"
+  send_dingtalk_msg "【风帆运维】数据库每日备份完成" "- **文件**: \`${BACKUP_FILE}\`"$'\n'"- **大小**: ${FILE_SIZE}${FILES_ARCHIVE_NOTE}"$'\n'"- **清理过期备份**: ${DELETED_COUNT} 份（保留 ${RETENTION_DAYS} 天）"
 fi

@@ -127,20 +127,41 @@ build_app_image() {
     
     # 获取版本信息
     get_version_info
-    
+
+    local app_tags=(
+        -t "fengfan-app:${FENGFAN_VERSION:-latest}"
+        -t "wechatopenai/weknora-app:latest"
+    )
+    if [ -n "${REGISTRY_PREFIX:-}" ]; then
+        app_tags+=(-t "${REGISTRY_PREFIX%/}/fengfan-app:${FENGFAN_VERSION:-latest}")
+    fi
+
     docker build \
-        --platform $PLATFORM \
-        --build-arg GOPRIVATE_ARG=${GOPRIVATE:-""} \
-        --build-arg GOPROXY_ARG=${GOPROXY:-"https://goproxy.cn,direct"} \
-        --build-arg GOSUMDB_ARG=${GOSUMDB:-"off"} \
-        --build-arg APK_MIRROR_ARG="${APK_MIRROR_ARG:-}" \
+        --platform "$PLATFORM" \
+        --build-arg GOPRIVATE_ARG="${GOPRIVATE_ARG:-${GOPRIVATE:-}}" \
+        --build-arg GOPROXY_ARG="${GOPROXY_ARG:-${GOPROXY:-https://goproxy.cn,direct}}" \
+        --build-arg GOSUMDB_ARG="${GOSUMDB_ARG:-${GOSUMDB:-off}}" \
+        --build-arg APK_MIRROR_ARG="${APK_MIRROR_ARG:-${APT_MIRROR:-${DEBIAN_MIRROR:-}}}" \
+        --build-arg PIP_INDEX_URL="${PIP_INDEX_URL:-${PYPI_MIRROR:-}}" \
+        --build-arg NPM_REGISTRY="${NPM_REGISTRY:-}" \
         --build-arg VERSION_ARG="$VERSION" \
         --build-arg COMMIT_ID_ARG="$COMMIT_ID" \
         --build-arg BUILD_TIME_ARG="$BUILD_TIME" \
-        --build-arg WITH_ANYDOC=${WITH_ANYDOC:-1} \
+        --build-arg WITH_ANYDOC="${WITH_ANYDOC:-1}" \
+        --build-arg WITH_BROWSERSKILL="${WITH_BROWSERSKILL:-1}" \
+        --build-arg WITH_DUCKDB_EXT="${WITH_DUCKDB_EXT:-1}" \
+        --build-arg DUCKDB_EXTENSION_REPO="${DUCKDB_EXTENSION_REPO:-}" \
+        --build-arg CARGO_REGISTRIES_CRATES_IO_INDEX="${CARGO_REGISTRIES_CRATES_IO_INDEX:-}" \
+        --build-arg RUSTUP_DIST_SERVER="${RUSTUP_DIST_SERVER:-}" \
+        --build-arg RUSTUP_UPDATE_ROOT="${RUSTUP_UPDATE_ROOT:-}" \
+        ${NODE_IMAGE:+--build-arg NODE_IMAGE="$NODE_IMAGE"} \
+        ${GOLANG_IMAGE:+--build-arg GOLANG_IMAGE="$GOLANG_IMAGE"} \
+        ${DEBIAN_IMAGE:+--build-arg DEBIAN_IMAGE="$DEBIAN_IMAGE"} \
+        ${RUSTUP_INIT_URL:+--build-arg RUSTUP_INIT_URL="$RUSTUP_INIT_URL"} \
+        ${BROWSERSKILL_GIT_URL:+--build-arg BROWSERSKILL_GIT_URL="$BROWSERSKILL_GIT_URL"} \
+        ${ANYDOC_CRATE_URL:+--build-arg ANYDOC_CRATE_URL="$ANYDOC_CRATE_URL"} \
         -f docker/Dockerfile.app \
-        -t fengfan-app:${FENGFAN_VERSION:-latest} \
-        -t wechatopenai/weknora-app:latest \
+        "${app_tags[@]}" \
         .
     
     if [ $? -eq 0 ]; then
@@ -160,19 +181,32 @@ build_docreader_image() {
 
     # 与 app 镜像使用同一份 VERSION 和 Git 提交信息。
     get_version_info
-    
+
+    local docreader_tags=(
+        -t "fengfan-docreader:${FENGFAN_VERSION:-latest}"
+        -t "wechatopenai/weknora-docreader:latest"
+    )
+    if [ -n "${REGISTRY_PREFIX:-}" ]; then
+        docreader_tags+=(-t "${REGISTRY_PREFIX%/}/fengfan-docreader:${FENGFAN_VERSION:-latest}")
+    fi
+
     docker build \
-        --platform $PLATFORM \
-        --build-arg PLATFORM=$PLATFORM \
-        --build-arg TARGETARCH=$TARGETARCH \
-        --build-arg APT_MIRROR="${APT_MIRROR:-}" \
+        --platform "$PLATFORM" \
+        --build-arg PLATFORM="$PLATFORM" \
+        --build-arg TARGETARCH="$TARGETARCH" \
+        --build-arg APT_MIRROR="${APT_MIRROR:-${DEBIAN_MIRROR:-}}" \
+        --build-arg PIP_INDEX_URL="${PIP_INDEX_URL:-${PYPI_MIRROR:-}}" \
+        --build-arg UV_INDEX_URL="${UV_INDEX_URL:-${PYPI_MIRROR:-}}" \
+        --build-arg PROTOC_URL="${PROTOC_URL:-}" \
+        --build-arg GRPC_HEALTH_PROBE_URL="${GRPC_HEALTH_PROBE_URL:-}" \
+        --build-arg ONNX_PROVIDER="${ONNX_PROVIDER:-cpu}" \
         --build-arg PLAYWRIGHT_DOWNLOAD_HOST="${PLAYWRIGHT_DOWNLOAD_HOST:-}" \
         --build-arg PLAYWRIGHT_WEBKIT_DOWNLOAD_HOST="${PLAYWRIGHT_WEBKIT_DOWNLOAD_HOST:-}" \
+        ${PYTHON_IMAGE:+--build-arg PYTHON_IMAGE="$PYTHON_IMAGE"} \
         --build-arg VERSION_ARG="$VERSION" \
         --build-arg COMMIT_ID_ARG="$COMMIT_ID" \
         -f docker/Dockerfile.docreader \
-        -t fengfan-docreader:${FENGFAN_VERSION:-latest} \
-        -t wechatopenai/weknora-docreader:latest \
+        "${docreader_tags[@]}" \
         .
     
     if [ $? -eq 0 ]; then
@@ -193,14 +227,21 @@ build_frontend_image() {
     # 获取版本信息（用于注入前端 commit hash）
     get_version_info
 
+    local ui_tags=(
+        -t "fengfan-ui:${FENGFAN_VERSION:-latest}"
+        -t "wechatopenai/weknora-ui:latest"
+    )
+    if [ -n "${REGISTRY_PREFIX:-}" ]; then
+        ui_tags+=(-t "${REGISTRY_PREFIX%/}/fengfan-ui:${FENGFAN_VERSION:-latest}")
+    fi
+
     docker build \
-        --platform $PLATFORM \
+        --platform "$PLATFORM" \
         --build-arg VITE_FRONTEND_COMMIT="$COMMIT_ID" \
         ${NPM_REGISTRY:+--build-arg NPM_REGISTRY="$NPM_REGISTRY"} \
         ${NODE_MAX_OLD_SPACE_SIZE:+--build-arg NODE_MAX_OLD_SPACE_SIZE="$NODE_MAX_OLD_SPACE_SIZE"} \
         -f frontend/Dockerfile \
-        -t fengfan-ui:${FENGFAN_VERSION:-latest} \
-        -t wechatopenai/weknora-ui:latest \
+        "${ui_tags[@]}" \
         frontend/
     
     if [ $? -eq 0 ]; then
@@ -218,15 +259,30 @@ build_sandbox_image() {
 
     cd "$PROJECT_ROOT"
 
+    local sandbox_build_args=(
+        --platform "$PLATFORM"
+        --build-arg TARGETPLATFORM="$PLATFORM"
+        --build-arg APT_MIRROR="${APT_MIRROR:-${DEBIAN_MIRROR:-}}"
+        --build-arg NPM_REGISTRY="${NPM_REGISTRY:-}"
+        --build-arg PIP_INDEX_URL="${PIP_INDEX_URL:-${PYPI_MIRROR:-}}"
+    )
+    [ -n "${SANDBOX_NODE_IMAGE:-}" ] && sandbox_build_args+=(--build-arg SANDBOX_NODE_IMAGE="$SANDBOX_NODE_IMAGE")
+    [ -n "${SANDBOX_UV_IMAGE:-}" ] && sandbox_build_args+=(--build-arg SANDBOX_UV_IMAGE="$SANDBOX_UV_IMAGE")
+    [ -n "${SANDBOX_PYTHON_IMAGE:-}" ] && sandbox_build_args+=(--build-arg SANDBOX_PYTHON_IMAGE="$SANDBOX_PYTHON_IMAGE")
+    [ -n "${SANDBOX_CUBE_BASE_IMAGE:-}" ] && sandbox_build_args+=(--build-arg SANDBOX_CUBE_BASE_IMAGE="$SANDBOX_CUBE_BASE_IMAGE")
+    [ -n "${CHROME_DEB_URL:-}" ] && sandbox_build_args+=(--build-arg CHROME_DEB_URL="$CHROME_DEB_URL")
+    [ -n "${CHROME_APT_MIRROR:-}" ] && sandbox_build_args+=(--build-arg CHROME_APT_MIRROR="$CHROME_APT_MIRROR")
+    [ -n "${CHROME_GPG_KEY_URL:-}" ] && sandbox_build_args+=(--build-arg CHROME_GPG_KEY_URL="$CHROME_GPG_KEY_URL")
+
     # 同时打上 main：默认镜像跟的是 main（见 sandbox.go 的 DefaultDockerImage），
     # 而 Docker 后端只在本地缺失时才去拉，本地不打这个标签就等于白构建。
     docker build \
-        --platform $PLATFORM \
-        --build-arg TARGETPLATFORM=$PLATFORM \
+        "${sandbox_build_args[@]}" \
         -f docker/Dockerfile.sandbox \
         --target sandbox \
         -t wechatopenai/weknora-sandbox:latest \
         -t wechatopenai/weknora-sandbox:main \
+        ${REGISTRY_PREFIX:+-t "${REGISTRY_PREFIX%/}/weknora-sandbox:latest"} \
         .
 
     if [ $? -ne 0 ]; then
@@ -239,12 +295,12 @@ build_sandbox_image() {
     log_info "构建沙箱镜像 Cube 变体 (weknora-sandbox:main-cube)..."
 
     docker build \
-        --platform $PLATFORM \
-        --build-arg TARGETPLATFORM=$PLATFORM \
+        "${sandbox_build_args[@]}" \
         -f docker/Dockerfile.sandbox \
         --target cube \
         -t wechatopenai/weknora-sandbox:latest-cube \
         -t wechatopenai/weknora-sandbox:main-cube \
+        ${REGISTRY_PREFIX:+-t "${REGISTRY_PREFIX%/}/weknora-sandbox:latest-cube"} \
         .
 
     if [ $? -ne 0 ]; then
@@ -257,12 +313,12 @@ build_sandbox_image() {
     log_info "构建沙箱镜像桌面变体 (weknora-sandbox:main-desktop)..."
 
     docker build \
-        --platform $PLATFORM \
-        --build-arg TARGETPLATFORM=$PLATFORM \
+        "${sandbox_build_args[@]}" \
         -f docker/Dockerfile.sandbox \
         --target desktop \
         -t wechatopenai/weknora-sandbox:latest-desktop \
         -t wechatopenai/weknora-sandbox:main-desktop \
+        ${REGISTRY_PREFIX:+-t "${REGISTRY_PREFIX%/}/weknora-sandbox:latest-desktop"} \
         .
 
     if [ $? -ne 0 ]; then
@@ -273,12 +329,12 @@ build_sandbox_image() {
     log_info "构建沙箱镜像桌面 Cube 变体 (weknora-sandbox:main-desktop-cube)..."
 
     docker build \
-        --platform $PLATFORM \
-        --build-arg TARGETPLATFORM=$PLATFORM \
+        "${sandbox_build_args[@]}" \
         -f docker/Dockerfile.sandbox \
         --target desktop-cube \
         -t wechatopenai/weknora-sandbox:latest-desktop-cube \
         -t wechatopenai/weknora-sandbox:main-desktop-cube \
+        ${REGISTRY_PREFIX:+-t "${REGISTRY_PREFIX%/}/weknora-sandbox:latest-desktop-cube"} \
         .
 
     if [ $? -eq 0 ]; then

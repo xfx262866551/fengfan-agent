@@ -231,6 +231,11 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.sandbox
+      target: sandbox
+      args:
+        APT_MIRROR: ${APT_MIRROR:-${DEBIAN_MIRROR:-}}
+        NPM_REGISTRY: ${NPM_REGISTRY:-}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-${PYPI_MIRROR:-}}
     profiles:
       - full
     command: ["true"]
@@ -241,6 +246,13 @@ services:
       context: .
       dockerfile: docker/Dockerfile.docreader
       args:
+        PYTHON_IMAGE: ${DOCREADER_PYTHON_IMAGE:-${PYTHON_IMAGE:-python:3.10.18-bookworm}}
+        APT_MIRROR: ${APT_MIRROR:-${DEBIAN_MIRROR:-}}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-${PYPI_MIRROR:-}}
+        UV_INDEX_URL: ${UV_INDEX_URL:-${PYPI_MIRROR:-}}
+        PROTOC_URL: ${PROTOC_URL:-}
+        GRPC_HEALTH_PROBE_URL: ${GRPC_HEALTH_PROBE_URL:-}
+        ONNX_PROVIDER: ${ONNX_PROVIDER:-cpu}
         VERSION_ARG: ${DOCREADER_VERSION:-unknown}
         COMMIT_ID_ARG: ${DOCREADER_COMMIT_ID:-unknown}
     image: wechatopenai/weknora-docreader:${WEKNORA_VERSION:-latest}
@@ -280,6 +292,12 @@ services:
       - DOCREADER_PREPROCESS_MAX_PIXELS=${DOCREADER_PREPROCESS_MAX_PIXELS:-16000000}
       - DOCREADER_PREPROCESS_MAX_EDGE=${DOCREADER_PREPROCESS_MAX_EDGE:-2000}
       - DOCREADER_PREPROCESS_PROBE_EDGE=${DOCREADER_PREPROCESS_PROBE_EDGE:-2000}
+      - DOCREADER_SCANNED_OCR_MAX_WORKERS=${DOCREADER_SCANNED_OCR_MAX_WORKERS:-2}
+      - DOCREADER_SCANNED_OCR_QUEUE_TIMEOUT_SECONDS=${DOCREADER_SCANNED_OCR_QUEUE_TIMEOUT_SECONDS:-}
+      - DOCREADER_SCANNED_OCR_INFER_TIMEOUT_SECONDS=${DOCREADER_SCANNED_OCR_INFER_TIMEOUT_SECONDS:-}
+      - DOCREADER_MAX_OOXML_UNCOMPRESSED_MB=${DOCREADER_MAX_OOXML_UNCOMPRESSED_MB:-256}
+      - DOCREADER_WEB_MAX_CONCURRENT_BROWSERS=${DOCREADER_WEB_MAX_CONCURRENT_BROWSERS:-}
+      - DOCREADER_ONNX_PROVIDER=${DOCREADER_ONNX_PROVIDER:-auto}
       # ========== 解析通用 ==========
       - DOCREADER_DOCX_MAX_PAGES=${DOCREADER_DOCX_MAX_PAGES:-0}
       - DOCREADER_MARKITDOWN_MAX_WORKERS=${DOCREADER_MARKITDOWN_MAX_WORKERS:-1}
@@ -351,6 +369,10 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.odl-hybrid
+      args:
+        PYTHON_IMAGE: ${DOCREADER_PYTHON_IMAGE:-${PYTHON_IMAGE:-python:3.10.18-bookworm}}
+        APT_MIRROR: ${APT_MIRROR:-${DEBIAN_MIRROR:-}}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-${PYPI_MIRROR:-}}
     image: weknora-odl-hybrid:local
     container_name: fengfan-odl-hybrid
     profiles:

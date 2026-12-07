@@ -1,0 +1,138 @@
+"""Contract tests for enterprise security, images, resources, and Ingress baseline (Task 226 / P0-14 / A132).
+
+Runs static values.yaml + template structure checks everywhere, and executes full
+`helm template` rendering assertions whenever the `helm` CLI is available on PATH.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+import yaml
+
+
+CHART = Path(os.environ.get("HELM_CHART_DIR", Path(__file__).resolve().parents[1]))
+HELM_BIN = shutil.which("helm")
+
+
+class EnterpriseBaselineStaticTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.values = yaml.safe_load((CHART / "values.yaml").read_text(encoding="utf-8"))
+
+    def test_enterprise_images_and_paradedb_resources(self) -> None:
+        self.assertEqual(self.values["app"]["image"]["repository"], "fengfan-app")
+        self.assertEqual(self.values["frontend"]["image"]["repository"], "fengfan-ui")
+        self.assertEqual(self.values["docreader"]["image"]["repository"], "fengfan-docreader")
+        self.assertEqual(self.values["postgresql"]["image"]["repository"], "paradedb/paradedb")
+        self.assertEqual(self.values["postgresql"]["image"]["tag"], "v0.25.11-pg17")
+        self.assertEqual(self.values["postgresql"]["resources"]["limits"]["memory"], "2Gi")
+
+    def test_dead_minio_and_qdrant_subchart_toggles_removed(self) -> None:
+        self.assertNotIn("minio", self.values)
+        self.assertNotIn("qdrant", self.values)
+        raw_values = (CHART / "values.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("minioadmin", raw_values)
+
+    def test_app_values_enforce_enterprise_security_defaults(self) -> None:
+        env = self.values["app"]["env"]
+        expected = {
+            "GIN_MODE": "release",
+            "DISABLE_REGISTRATION": "true",
+            "WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED": "true",
+            "WEKNORA_TENANT_SELF_SERVICE_CREATION_ENABLED": "false",
+            "ENABLE_DEMO_SEED": "false",
+            "ENTERPRISE_ORG_STRUCTURE": "true",
+            "ENTERPRISE_ORG_STRUCTURE_ENABLED": "true",
+            "ENTERPRISE_TIER_WRITE_GATE": "true",
+            "ENTERPRISE_AGENT_SCOPE_BY_PERMISSION": "true",
+            "ENTERPRISE_IM_ZERO_TRUST": "true",
+            "ENTERPRISE_GRAPH_HYBRID_RETRIEVAL": "true",
+            "ENTERPRISE_AGENT_INPUT_FILTER": "true",
+            "ENTERPRISE_AGENT_INPUT_FILTER_MODE": "block",
+            "ENTERPRISE_AGENT_OUTPUT_GUARD": "true",
+            "ENTERPRISE_AGENT_OUTPUT_GUARD_MODE": "mask",
+            "ENTERPRISE_AGENT_TOOL_WHITELIST": "true",
+            "ENTERPRISE_AGENT_TOOL_WHITELIST_MODE": "enforce",
+            "ENTERPRISE_AGENT_CONFIRM_RISKY": "true",
+            "ENTERPRISE_EVAL_CONSOLE": "true",
+        }
+        for k, v in expected.items():
+            self.assertEqual(str(env.get(k)), v, f"values.yaml app.env.{k} mismatch")
+
+    def test_ingress_values_and_template_block_internal_browser_rpc_and_unbuffer_sse(self) -> None:
+        annotations = self.values["ingress"]["annotations"]
+        self.assertEqual(annotations["nginx.ingress.kubernetes.io/proxy-buffering"], "off")
+        self.assertEqual(annotations["nginx.ingress.kubernetes.io/proxy-read-timeout"], "3600")
+        self.assertEqual(annotations["nginx.ingress.kubernetes.io/proxy-send-timeout"], "3600")
+
+        ingress_tpl = (CHART / "templates" / "ingress.yaml").read_text(encoding="utf-8")
+        self.assertIn("path: /api/v1/local-browser/internal", ingress_tpl)
+        self.assertIn("pathType: Exact", ingress_tpl)
+        self.assertIn('"nginx.ingress.kubernetes.io/proxy-buffering" "off"', ingress_tpl)
+
+        app_tpl = (CHART / "templates" / "app.yaml").read_text(encoding="utf-8")
+        for key in (
+            "DISABLE_REGISTRATION",
+            "ENTERPRISE_AGENT_INPUT_FILTER",
+            "ENTERPRISE_AGENT_INPUT_FILTER_MODE",
+            "ENTERPRISE_AGENT_OUTPUT_GUARD",
+            "ENTERPRISE_AGENT_OUTPUT_GUARD_MODE",
+            "ENTERPRISE_AGENT_TOOL_WHITELIST",
+            "ENTERPRISE_AGENT_TOOL_WHITELIST_MODE",
+            "ENTERPRISE_IM_ZERO_TRUST",
+            "ENTERPRISE_GRAPH_HYBRID_RETRIEVAL",
+            "ENTERPRISE_EVAL_CONSOLE",
+        ):
+            self.assertIn(f"- name: {key}", app_tpl)
+
+
+@unittest.skipUnless(HELM_BIN, "helm CLI not installed on PATH")
+class EnterpriseBaselineRenderTests(unittest.TestCase):
+    def render_docs(self, *extra_args: str) -> list[dict]:
+        proc = subprocess.run(
+            [
+                HELM_BIN,
+                "template",
+                "audit",
+                str(CHART),
+                "--namespace",
+                "audit",
+                "--set",
+                "secrets.existingSecret=fixture-secret",
+                *extra_args,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return [d for d in yaml.safe_load_all(proc.stdout) if d]
+
+    def test_rendered_deployments_and_ingress(self) -> None:
+        docs = self.render_docs("--set", "ingress.enabled=true")
+        app_dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "audit-weknora-app")
+        app_container = app_dep["spec"]["template"]["spec"]["containers"][0]
+        self.assertTrue(app_container["image"].startswith("fengfan-app:"))
+        env_map = {e["name"]: e.get("value") for e in app_container["env"] if "value" in e}
+        self.assertEqual(env_map["DISABLE_REGISTRATION"], "true")
+        self.assertEqual(env_map["ENTERPRISE_AGENT_OUTPUT_GUARD_MODE"], "mask")
+        self.assertEqual(env_map["ENTERPRISE_AGENT_TOOL_WHITELIST_MODE"], "enforce")
+        self.assertEqual(env_map["ENTERPRISE_IM_ZERO_TRUST"], "true")
+        self.assertEqual(env_map["ENTERPRISE_GRAPH_HYBRID_RETRIEVAL"], "true")
+        self.assertEqual(env_map["ENTERPRISE_EVAL_CONSOLE"], "true")
+
+        ing = next(d for d in docs if d["kind"] == "Ingress")
+        self.assertEqual(ing["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-buffering"], "off")
+        self.assertEqual(ing["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-read-timeout"], "3600")
+        paths = ing["spec"]["rules"][0]["http"]["paths"]
+        internal_rule = next(p for p in paths if p["path"] == "/api/v1/local-browser/internal")
+        self.assertEqual(internal_rule["pathType"], "Exact")
+        self.assertEqual(internal_rule["backend"]["service"]["name"], "frontend")
+
+
+if __name__ == "__main__":
+    unittest.main()

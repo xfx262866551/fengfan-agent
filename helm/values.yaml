@@ -25,6 +25,10 @@ global:
   # limit). Same knob as MAX_FILE_SIZE_MB in docker-compose.yml.
   maxFileSizeMB: 50
 
+  # -- Maximum skill zip / GitHub bundle size in MB, applied to app and
+  # frontend route-scoped skill upload endpoints (MAX_SKILL_BUNDLE_SIZE_MB).
+  maxSkillBundleSizeMB: 256
+
   # -- Default security context for all pods
   # Note: Official images (nginx, postgres, redis) run as root by default
   # Enable runAsNonRoot only if using non-root compatible images
@@ -74,8 +78,8 @@ app:
       maxUnavailable: 0
 
   image:
-    # -- Image repository
-    repository: wechatopenai/weknora-app
+    # -- Image repository (enterprise build; aligns with docker-compose.prod.yml)
+    repository: fengfan-app
     # -- Image tag (defaults to Chart.appVersion if empty)
     tag: ""
     # -- Image pull policy
@@ -85,11 +89,11 @@ app:
   # Ref: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
   resources:
     requests:
-      cpu: 100m
-      memory: 256Mi
+      cpu: 250m
+      memory: 512Mi
     limits:
-      cpu: "1"
-      memory: 1Gi
+      cpu: "2"
+      memory: 2Gi
 
   # -- Pod security context override
   podSecurityContext: {}
@@ -101,22 +105,52 @@ app:
     allowPrivilegeEscalation: false
 
   # -- Environment variables for the app container
-  # Ref: https://github.com/Tencent/WeKnora/blob/main/docker-compose.yml
+  # Aligned with docker-compose.yml & docker-compose.prod.yml enterprise security baseline.
   env:
     GIN_MODE: release
+    LOG_LEVEL: info
+    TZ: Asia/Shanghai
+    AUTO_MIGRATE: "true"
+    AUTO_MIGRATE_STRICT: "true"
+    AUTO_RECOVER_DIRTY: "true"
+    DB_SSLMODE: disable
     # -- Retrieval driver: postgres, elasticsearch_v7, elasticsearch_v8, qdrant
     RETRIEVE_DRIVER: postgres
-    # -- Storage type: local, minio, cos, tos, s3
+    # -- Storage type: local, minio, cos, tos, s3, obs, oss
     STORAGE_TYPE: local
     LOCAL_STORAGE_BASE_DIR: /data/files
-    AUTO_RECOVER_DIRTY: "true"
     STREAM_MANAGER_TYPE: redis
     CONCURRENCY_POOL_SIZE: "5"
-    TZ: UTC
+    # -- Auth, tenant isolation & audit retention baseline
+    DISABLE_REGISTRATION: "true"
+    WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED: "true"
+    WEKNORA_AUTH_DEFAULT_TENANT_MODE: create_personal
+    WEKNORA_TENANT_ENABLE_RBAC: "true"
+    WEKNORA_TENANT_ENABLE_CROSS_TENANT_ACCESS: "false"
+    WEKNORA_TENANT_SELF_SERVICE_CREATION_ENABLED: "false"
+    WEKNORA_AUDIT_RETENTION_DAYS: "180"
+    ENABLE_DEMO_SEED: "false"
     # Docker sandbox talks to a local Engine API (often docker.sock = host root).
     # Leave false unless this is a private single-node install that also mounts
     # the daemon socket or points at a remote tcp:// daemon with TLS.
     WEKNORA_SANDBOX_DOCKER_ENABLED: "false"
+    # -- Enterprise guardrails, zero-trust IM, hybrid graph retrieval & eval console
+    ENTERPRISE_ORG_STRUCTURE: "true"
+    ENTERPRISE_ORG_STRUCTURE_ENABLED: "true"
+    ENTERPRISE_TIER_WRITE_GATE: "true"
+    ENTERPRISE_AGENT_SCOPE_BY_PERMISSION: "true"
+    ENTERPRISE_IM_ZERO_TRUST: "true"
+    ENTERPRISE_GRAPH_HYBRID_RETRIEVAL: "true"
+    ENTERPRISE_AGENT_INPUT_FILTER: "true"
+    ENTERPRISE_AGENT_INPUT_FILTER_MODE: block
+    ENTERPRISE_AGENT_OUTPUT_GUARD: "true"
+    ENTERPRISE_AGENT_OUTPUT_GUARD_MODE: mask
+    ENTERPRISE_AGENT_TOOL_WHITELIST: "true"
+    ENTERPRISE_AGENT_TOOL_WHITELIST_MODE: enforce
+    ENTERPRISE_AGENT_CONFIRM_RISKY: "true"
+    ENTERPRISE_EVAL_CONSOLE: "true"
+    ENTERPRISE_EVAL_RELEASE_GATE: "false"
+    ENTERPRISE_EVAL_RELEASE_GATE_MODE: enforce
 
   # -- Additional environment variables
   extraEnv: []
@@ -189,8 +223,8 @@ frontend:
   replicaCount: 1
 
   image:
-    # -- Image repository
-    repository: wechatopenai/weknora-ui
+    # -- Image repository (enterprise build; aligns with docker-compose.prod.yml)
+    repository: fengfan-ui
     # -- Image tag (defaults to Chart.appVersion if empty)
     tag: ""
     # -- Image pull policy
@@ -238,8 +272,8 @@ docreader:
   replicaCount: 1
 
   image:
-    # -- Image repository
-    repository: wechatopenai/weknora-docreader
+    # -- Image repository (enterprise build; aligns with docker-compose.prod.yml)
+    repository: fengfan-docreader
     # -- Image tag (defaults to Chart.appVersion if empty)
     tag: ""
     # -- Image pull policy
@@ -262,6 +296,18 @@ docreader:
   # -- Environment variables
   env:
     STORAGE_TYPE: local
+    DOCREADER_IMAGE_OUTPUT_DIR: /tmp/docreader
+    DOCREADER_GRPC_MAX_WORKERS: "4"
+    DOCREADER_PREPROCESS_MAX_WORKERS: "1"
+    DOCREADER_PREPROCESS_TIMEOUT_SECONDS: "30"
+    DOCREADER_PREPROCESS_THREADS: "2"
+    DOCREADER_PREPROCESS_MEMORY_MB: "2048"
+    DOCREADER_SCANNED_OCR_MAX_WORKERS: "2"
+    DOCREADER_MAX_OOXML_UNCOMPRESSED_MB: "256"
+    DOCREADER_ONNX_PROVIDER: auto
+
+  # -- Additional environment variables for docreader
+  extraEnv: []
 
   # -- Service configuration
   service:
@@ -291,19 +337,19 @@ postgresql:
     name: ""
 
   image:
-    # -- Image repository (ParadeDB for vector search)
+    # -- Image repository (ParadeDB for vector + BM25 search; aligned with docker-compose.yml)
     repository: paradedb/paradedb
     # -- Image tag
-    tag: v0.18.9-pg17
+    tag: v0.25.11-pg17
 
-  # -- Resource requests and limits
+  # -- Resource requests and limits (ParadeDB pg_search + pgvector HNSW require >= 2Gi limit)
   resources:
     requests:
-      cpu: 100m
-      memory: 256Mi
-    limits:
-      cpu: 500m
+      cpu: 250m
       memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 2Gi
 
   # -- Container security context
   # Note: PostgreSQL requires specific user permissions
@@ -417,10 +463,12 @@ ingress:
     # -- TLS secret name
     secretName: ""
 
-  # -- Additional annotations
+  # -- Additional annotations (SSE streaming unbuffered + 3600s long-stream timeout)
   # Ref: https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/annotations/
   annotations:
-    nginx.ingress.kubernetes.io/proxy-body-size: "100m"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-body-size: "256m"
     nginx.ingress.kubernetes.io/proxy-connect-timeout: "60"
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
@@ -465,24 +513,12 @@ secrets:
   existingSecret: ""
 
 # -----------------------------------------------------------------------------
-# Optional Components (Profiles from docker-compose)
+# Optional Components
 # -----------------------------------------------------------------------------
-
-# -- MinIO configuration (S3-compatible storage)
-# Equivalent to: docker compose --profile minio
-minio:
-  # -- Enable MinIO
-  enabled: false
-  image:
-    repository: pgsty/minio
-    tag: latest
-  # -- Root user
-  rootUser: minioadmin
-  # -- Root password (REQUIRED if enabled)
-  rootPassword: ""
-  persistence:
-    enabled: true
-    size: 20Gi
+# Note: External S3/MinIO object storage and external Qdrant/Milvus/OpenSearch
+# vector stores are configured via `app.env` (`STORAGE_TYPE`, `RETRIEVE_DRIVER`)
+# and `app.extraEnv` / `secrets.existingSecret` (this chart intentionally does
+# not bundle standalone MinIO or Qdrant subcharts).
 
 # -- Neo4j configuration (Knowledge Graph)
 # Equivalent to: docker compose --profile neo4j
@@ -536,15 +572,3 @@ neo4j:
 
   # -- Affinity rules
   affinity: {}
-
-# -- Qdrant configuration (Vector Database)
-# Equivalent to: docker compose --profile qdrant
-qdrant:
-  # -- Enable Qdrant as alternative vector store
-  enabled: false
-  image:
-    repository: qdrant/qdrant
-    tag: latest
-  persistence:
-    enabled: true
-    size: 10Gi
