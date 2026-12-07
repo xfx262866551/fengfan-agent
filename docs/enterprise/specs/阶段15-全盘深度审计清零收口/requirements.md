@@ -1,6 +1,6 @@
 # 阶段 15：2026-12-07 全项目深度审计 57 项问题清零收口 — 需求与验收标准
 
-> 对应 PRD 定案：`7.2-94`～`7.2-100`（定案速查 `8-84`～`8-90`）。
+> 对应 PRD 定案：`7.2-94`～`7.2-101`（定案速查 `8-84`～`8-91`）。
 
 ## 1. 背景与目标
 
@@ -43,6 +43,10 @@
 ### R7（任务 227）：验证门禁与 CI 合一、本机容器重建与 8 角色真机终验封版（`P1-26` + 总收口）
 - 升级 `verify-enterprise.py` 与 `.github/workflows/app.yml` 补齐全部漏跑 Stage A/B/C Go/Python 单测、`desktop` 标签、Helm 契约与路径触发器（`P1-26`）；重建本机 `:50051` `docreader` 容器与同步 `web/`，跑通 SQLite 冷启动、全量门禁、`:18080` 8 角色 `bsk` 真机复验与独立子代理 `/tierspec-review` 盲审 `0 P0 / 0 P1 / 0 P2`。
 
+### R8（任务 228）：全仓前后端交叉契约审查 31 项（5 P0 + 17 P1 + 9 P2）清零收口
+- **5 项 P0 止血**：①IM 机器人渠道编辑未改动凭据时不回传空 `{}`、后端对空凭据保留既有配置且创建/更新回包统一脱敏（`X-P0-01`）；②工作流 `http_request` 节点停止持久化 `config.header_rows` 并在后端读写/脱敏出口统一剥离或掩码 `header_rows`（`X-P0-02`）；③知识库 `DuplicateKnowledgeBase`/`CopyKnowledgeBase` 统一接入 `enforceKBHierarchyWhitelist`（非管理员强制收窄为 `personal`）且前端对非管理员隐藏部门库/公司库复制菜单（`X-P0-03`）；④新员工入部申请 `createJoinRequestRequest.Reason` 移除 `binding:"required"` 对齐前端可选备注（`X-P0-04`）；⑤`AutomationService.ListPendingRunsForUser` 将不存在的 `created_by` 修正为 `owner_user_id` 恢复 `/api/v1/me/todos` 正常查询（`X-P0-05`）。
+- **17 项 P1 + 9 项 P2 全栈对齐**：统一 `authStore.currentTenantId` 至 `effectiveTenantId` 与 `localProject` 空间句柄隔离；公司级配置/模型/模型池/IM 同步/外部数据源 `Disable`/知识质量/运营/预算统一识别根空间 `CompanyAdmin`（及 `IsSystemAdmin`）并自动归一 `root.ID`；补齐 `auditor: 15` 角色等级与 `@x-agent` `audit.list`、三端扫码回调 `PUBLIC_AUTH_PATHS` 与离职 `reason`、未入部 `userprofile` 绑定放行、跨空间共享知识库 6 项批量写接口、`secure_form` 挂起卡恢复、只读查看智能体零 `403`、文档 `expiry` 筛选透传、门户未登录 `401` 刷新与 `[c001]`/`[[slug]]`/存储图片代理、沙箱技能安装流 `401` 刷新、待办/工作流深链与 `Contributor` 审批人读运行权、`loop` `while` 条件表单、评测台 `NL2SQL` 去目标绑定与全公司跨部门目标目录、办公室「批示记录」角色门与台账全量 snake_case 导出，以及全部 9 项 P2 只读按钮隐藏与天气接口复用。
+
 ## 3. 可判定验收标准
 
 | 编号 | 验收条款 | 判定方法 |
@@ -54,3 +58,4 @@
 | A131 | **DocReader 管线统一、并发 OCR 与沙箱加固**：①`pdf_force_scanned=true` 走本地 RapidOCR 与表格重建；②禁止请求覆盖 `odl_hybrid_url`，`SandboxExecutor` 阻断外部代理与 `NO_PROXY`；③`#` 标题文档完整保留五级中文制度面包屑、扫描页跨页表头传播与 `pdf_chart_figure` 打标生效；④流式分批释放信号量、排队/推理超时解耦、Windows 临时文件句柄释放与 `.epub/.xmind` ZIP 守卫全绿 | `pytest docreader/tests/` + Go `chunker` `-race` |
 | A132 | **容器、Helm、反代、离线构建与运维脚本收口**：①`build-prod` 含 `sqlite_fts5` 且 Lite 服务名对齐；②`helm template` 渲染企业镜像、禁开放注册、`ENTERPRISE_*`、Ingress 禁缓冲与屏蔽内部浏览器 RPC；③默认开启图谱混合检索与评测台、Nginx/Caddy 超时/体积/SSE 心跳对齐、离线构建参数透传、`migrate.sh` 零密码泄漏与备份脚本卷覆盖校验通过 | 部署与 Helm 契约单测 + Shell 语法/负对照校验 |
 | A133 | **验证门禁与 CI 合一、容器重建与 8 角色真机终验封版**：①`verify-enterprise.py` 与 `app.yml` 覆盖全部 Stage A/B/C/15 测试且 `test_verify_enterprise.py` 全绿；②本机 `:50051` `docreader` 重建就绪、`web/` SHA256 同步、SQLite 冷启动通过；③`verify-enterprise.py` `0 FAIL`、`check-trace.py` `0`、`e2e-bsk-smoke.py` 及 8 角色 `bsk` 真机复验零报错，独立子代理盲审 `0 P0 / 0 P1 / 0 P2` | 全量门禁 + 8 角色 `bsk` 真机截图/API 实证 + 独立盲审 |
+| A134 | **全仓前后端交叉契约审查 31 项清零收口**：①5 项 P0（IM 渠道编辑保密、工作流 `header_rows` 脱敏/剥离、知识库复制层级门、入部空备注 `200/201`、`/me/todos` `owner_user_id` `degraded:false`）正负对照单测与真机 API 全绿；②跨空间 `X-Tenant-ID` 与根空间 `CompanyAdmin` 切入子部门访问模型/模型池/运营/预算/IM 同步/外部数据源/知识质量零 `403`；③`auditor`、`secure_form` 恢复、智能体只读零 `403`、文档 `expiry` 筛选、门户 `401`/图片/内链/`[c001]`、待办/工作流深链与 `Contributor` 审批读权、`loop` `while`、评测台跨部门目标、批示台账全量 snake_case 导出及 9 项 P2 单测全绿，独立盲审 `0 P0 / 0 P1 / 0 P2` 且 `verify-enterprise.py` 14/14 PASS | Go `-race` + 前端单测 + `:18080` API 联验 + 独立盲审 |

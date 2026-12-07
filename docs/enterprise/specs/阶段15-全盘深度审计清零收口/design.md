@@ -35,3 +35,8 @@
 
 ### D7 门禁与 CI 单一真源合一、本机容器重建与 8 角色真机盲审封版
 - 升级 `verify-enterprise.py` 与 `.github/workflows/app.yml` 消除漏跑测试盲区与双轨偏差；重建本机 `:50051` `fengfan-docreader` 容器并同步 `web/`，以全量门禁 + SQLite 冷启动 + `:18080` 8 角色 `bsk` 真机复验 + 独立子代理 `/tierspec-review` 盲审清零作为唯一完工判据。
+
+### D8 全仓前后端横向契约对齐、激活空间单一真源与根空间 `CompanyAdmin` 作用域归一
+- **凭据不回显安全更新范式**：对后端脱敏不回传明文凭据的资源（`IMChannel`、`Workflow` `http_request` 头），前端仅在用户实际编辑凭据输入时才提交新值且不再双写冗余明文数组 `header_rows`；后端在更新入口对空对象/掩码占位符保留原存储密文，并在创建/更新/读取出口统一执行摘要脱敏。
+- **跨空间 `effectiveTenantId` 单一真源与根空间 `CompanyAdmin` 鉴权归一**：前端 `authStore.currentTenantId` 直接委托 `effectiveTenantId`；后端对公司全局底座（模型、模型池、IM 组织同步、外部数据源含 `Disable`、知识质量治理、组织部门管理）统一通过调用者在公司根租户的 `owner/admin` 成员关系（或 `IsSystemAdmin`）鉴权，并将数据读写作用域自动锚定至 `root.ID`，消除切入子部门空间后的 `403` 撕裂；运营看板与预算配额路由层统一放行 `g.Viewer()` 交由服务层 `ResolveScope` 精细裁决。
+- **全链路状态恢复、门户只读视图与深链闭环**：消息历史加载白名单纳入 `secure_form`；门户对 `company_auth`/`department_auth` 未认证请求返回 `401` 衔接前端 Token 刷新/登录回跳，同时清洗 `[c001]`、解析 `[[slug|label]]` 并提供门户级受控图片代理；打通待办与工作流/自动化深链参数、非管理员被指派审批人运行读取权及评测中台跨部门目标选择目录。
