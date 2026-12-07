@@ -2,6 +2,34 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.0] - 2026-12-08
+
+### New Features
+
+- **Web UI ImageGen Model Management & Auto Failover Pool**: Exposed the 6th unified model type (`ImageGen` / 出图) in Model Settings and Model Editor with OpenAI-compatible provider defaults (OpenAI, SiliconFlow, Volcengine, Aliyun, LiteLLM, OpenRouter, Zhipu, Generic), per-image pricing (`per_image`), zero-cost SSRF-safe connectivity probe (`POST /api/v1/initialization/imagegen/check`), and automatic enrollment/promotion inside the company default `ImageGen` failover pool (`默认出图模型池`) so skills and Canvas image generation work seamlessly without manual `.env` wiring.
+- **8 Architectural 3D Department Space Templates**: Redesigned all 8 department room templates (`executive_oak`, `tech_lab`, `creative_terrazzo`, `media_studio`, `finance_vault`, `ops_command`, `product_atelier`, `hr_bookcafe`) with distinct floor/wall materials, room silhouettes, and custom 3D architectural furniture.
+- **9 Sculpted Healing Cute Pet Avatars**: Re-sculpted all 9 cute pet GLB avatars (`shiba-inu`, `orange-cat`, `corgi`, `red-panda`, `panda`, `capybara`, `husky`, `lop-rabbit`, `raccoon`) in Blender with unified vertex colors, ground contact, and clear forward facing.
+- **Interactive Post-Login New-Account Onboarding & Guided Conversation**: Redesigned the first-login welcome tour with contextual guided dialogue and smart quick prompts across all 6 locales (`zh-CN`, `zh-TW`, `en-US`, `ja-JP`, `ko-KR`, `ru-RU`), with Blink layout crash hardening when docking the assistant sidebar over the 3D WebGL stage.
+- **Full-Stack Cross-Audit & Hardening Closure (Stage 15)**: Resolved 31 cross-contract items (IM channel partial-edit & secret masking, workflow `http_request` plaintext header scrubbing, KB copy hierarchy whitelist, root-space `CompanyAdmin` alignment, portal controlled media hydration, cross-department eval target catalog, and DocReader/Helm/CI baseline unification).
+
+### Open-Source Maintenance
+
+- Cleaned internal session handoff/rework documents, obsolete scratch scripts, and unrelated external reference books; hardened `.gitignore` and verified zero leaked secrets or broken documentation links.
+- Unified release version to `1.2.0` across `VERSION`, `frontend/package.json`, `frontend/package-lock.json`, and `helm/Chart.yaml`.
+
+## [1.1.0] - 2026-12-06
+
+### New Features
+
+- **Stage 10 AgentOps Release Gates & Full-Chain Observability**: Added `Eval-as-a-Gate` enforcement for Prompt activation, A/B promotion, and workflow publishing (`safety_pass_rate = 100%`), cross-table privacy-safe Trace Timeline, five-category business outcome accounting, and blind-spot FAQ conversion.
+- **Stage 9–14 Capabilities**: Added local project workspace collaboration, dynamic campus expansion, cloud connector sync (Feishu / DingTalk / WeCom Drive / Confluence), document-level ACLs, and MCP service governance/fingerprinting.
+
+## [1.0.0] - 2026-12-06
+
+### New Features
+
+- **Fengfan Enterprise Agent Platform GA**: Delivered three-tier organization RAG (Company / Department / Personal + KB borrow approval), isometric 3D Digital Office with AI Digital Workers and non-repudiable directives, 12-node visual DAG Workflow Studio, FinOps priority/weighted failover model pools & three-tier monthly budgets, DingTalk / Feishu / WeCom unified SSO & directory sync, GB/T 9704 official document four-eyes review, read-only NL2SQL Data Center, and OpenAI-compatible gateway (`/v1/chat/completions`).
+
 ## [0.9.0] - 2026-10-29
 
 Changes since v0.8.3. [Website release notes](./website-docs/07-releases/v0.9.0.md) · [Full comparison](https://github.com/Tencent/WeKnora/compare/v0.8.3...v0.9.0).
