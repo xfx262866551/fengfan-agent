@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/service"
+	"github.com/Tencent/WeKnora/internal/common"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/observability"
@@ -274,6 +275,8 @@ func (h *OfficeCollaborationHandler) StreamPresence(c *gin.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-common.ServerShutdownChan():
 			return
 		case <-deadline.C:
 			// 到点主动收尾，让客户端重连（也避免连接泄漏）。

@@ -100,6 +100,45 @@ func (c *ResourceCleaner) Promote(name string) {
 	c.cleanups = append(rest, matched...)
 }
 
+// Demote moves callbacks registered under name to index 0 so reverse LIFO runs them last.
+func (c *ResourceCleaner) Demote(name string) {
+	if name == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	matched := make([]cleanupEntry, 0, 1)
+	rest := make([]cleanupEntry, 0, len(c.cleanups))
+	for _, entry := range c.cleanups {
+		if entry.name == name {
+			matched = append(matched, entry)
+			continue
+		}
+		rest = append(rest, entry)
+	}
+	c.cleanups = append(matched, rest...)
+}
+
+func registerFinalStageCleanup(cleaner interfaces.ResourceCleaner, name string, cleanup types.CleanupFunc) {
+	if cleaner == nil || cleanup == nil {
+		return
+	}
+	cleaner.RegisterWithName(name, cleanup)
+	if rc, ok := cleaner.(*ResourceCleaner); ok {
+		rc.Demote(name)
+	}
+}
+
+func demoteFinalStageCleanups(cleaner interfaces.ResourceCleaner, names ...string) {
+	rc, ok := cleaner.(*ResourceCleaner)
+	if !ok || rc == nil {
+		return
+	}
+	for _, name := range names {
+		rc.Demote(name)
+	}
+}
+
 // Cleanup executes all cleanup functions.
 // A cancelled or expired context does not skip remaining functions: the
 // deadline used to return on the first select and drop every later hook,

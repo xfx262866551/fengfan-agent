@@ -200,19 +200,25 @@ func (i TaskInitiator) Apply(ctx context.Context) context.Context {
 // invariant comes from middleware/auth.go's User construction for the
 // API-key branch. If that prefix changes, update both sides.
 func IsSyntheticUserID(id string) bool {
-	const prefix = "system-"
-	if len(id) <= len(prefix) {
-		return false
-	}
-	if id[:len(prefix)] != prefix {
-		return false
-	}
-	for _, r := range id[len(prefix):] {
-		if r < '0' || r > '9' {
-			return false
+	const sysPrefix = "system-"
+	if len(id) > len(sysPrefix) && id[:len(sysPrefix)] == sysPrefix {
+		allDigits := true
+		for i := len(sysPrefix); i < len(id); i++ {
+			if id[i] < '0' || id[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			return true
 		}
 	}
-	return true
+	for _, prefix := range []string{"apikey:", "api_platform:", "embed-", "mcp-"} {
+		if len(id) > len(prefix) && id[:len(prefix)] == prefix {
+			return true
+		}
+	}
+	return false
 }
 
 // TenantRoleFromContext extracts the caller's TenantRole in the currently

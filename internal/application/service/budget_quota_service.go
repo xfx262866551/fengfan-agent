@@ -286,10 +286,11 @@ type cachedTenantGroup struct {
 }
 
 type alertDedupKey struct {
-	scopeType string
-	scopeID   string
-	monthKey  string
-	threshold int
+	rootTenantID uint64
+	scopeType    string
+	scopeID      string
+	monthKey     string
+	threshold    int
 }
 
 const maxTrackedInflightRequests = 4096
@@ -439,8 +440,8 @@ func (s *BudgetQuotaService) now() time.Time {
 }
 
 func monthWindowFor(t time.Time) (string, time.Time, time.Time) {
-	loc := t.Location()
-	start := time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, loc)
+	t = t.UTC()
+	start := time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 1, 0)
 	return start.Format("2006-01"), start, end
 }
@@ -1194,11 +1195,22 @@ func (s *BudgetQuotaService) RecordUsageDelta(row *types.LLMUsage) {
 	}
 	monthKey, _, _ := monthWindowFor(ts)
 
-	s.cacheMu.Lock()
+	s.cacheMu.RLock()
+	cachedScope, ok := s.scopeCache[row.TenantID]
+	s.cacheMu.RUnlock()
 	rootID := row.TenantID
-	if sc, ok := s.scopeCache[row.TenantID]; ok {
-		rootID = sc.rootID
+	if ok && now.Before(cachedScope.expiresAt) {
+		rootID = cachedScope.rootID
+	} else if s.tenants != nil {
+		// 任务229 (PROD-P2-06)：冷启动/缓存过期时回源解析真实根租户，避免部门用量误记或错放。
+		resolveCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		if resolvedRoot, _, err := s.resolveCallerRootAndDept(resolveCtx, row.TenantID); err == nil && resolvedRoot > 0 {
+			rootID = resolvedRoot
+		}
+		cancel()
 	}
+
+	s.cacheMu.Lock()
 
 	targets := []usageCacheKey{
 		{rootID: rootID, monthKey: monthKey, scopeType: types.BudgetScopeCompany, scopeID: strconv.FormatUint(rootID, 10)},
@@ -1245,7 +1257,7 @@ func (s *BudgetQuotaService) RecordUsageDelta(row *types.LLMUsage) {
 	if rdb != nil {
 		keys := make([]string, 0, len(targets))
 		for _, t := range targets {
-			keys = append(keys, budgetInflightKey(t.monthKey, t.scopeType, t.scopeID))
+			keys = append(keys, budgetInflightKey(t.rootID, t.monthKey, t.scopeType, t.scopeID))
 		}
 		go func() {
 			relCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -1258,7 +1270,7 @@ func (s *BudgetQuotaService) RecordUsageDelta(row *types.LLMUsage) {
 }
 
 func (s *BudgetQuotaService) readCurrentInflightTokens(
-	ctx context.Context, monthKey string, scopeType types.BudgetScopeType, scopeID string,
+	ctx context.Context, rootTenantID uint64, monthKey string, scopeType types.BudgetScopeType, scopeID string,
 ) int64 {
 	s.cacheMu.RLock()
 	rdb := s.redis
@@ -1266,7 +1278,7 @@ func (s *BudgetQuotaService) readCurrentInflightTokens(
 	if rdb == nil {
 		return 0
 	}
-	v, err := rdb.Get(ctx, budgetInflightKey(monthKey, scopeType, scopeID)).Int64()
+	v, err := rdb.Get(ctx, budgetInflightKey(rootTenantID, monthKey, scopeType, scopeID)).Int64()
 	if err != nil || v < 0 {
 		return 0
 	}
@@ -1333,12 +1345,12 @@ func (s *BudgetQuotaService) SetRedisClient(rdb *redis.Client) {
 	s.cacheMu.Unlock()
 }
 
-func budgetInflightKey(monthKey string, scopeType types.BudgetScopeType, scopeID string) string {
-	return budgetInflightKeyPrefix + monthKey + ":" + string(scopeType) + ":" + scopeID
+func budgetInflightKey(rootTenantID uint64, monthKey string, scopeType types.BudgetScopeType, scopeID string) string {
+	return budgetInflightKeyPrefix + strconv.FormatUint(rootTenantID, 10) + ":" + monthKey + ":" + string(scopeType) + ":" + scopeID
 }
 
 func (s *BudgetQuotaService) tryReserveInflightTokens(
-	ctx context.Context, monthKey string, scopeType types.BudgetScopeType, scopeID string,
+	ctx context.Context, rootTenantID uint64, monthKey string, scopeType types.BudgetScopeType, scopeID string,
 	usedTokens, estTokens, limitTokens int64,
 ) (key string, allowed bool, inflightAfter int64, err error) {
 	s.cacheMu.RLock()
@@ -1347,7 +1359,7 @@ func (s *BudgetQuotaService) tryReserveInflightTokens(
 	if rdb == nil {
 		return "", false, 0, errors.New("redis not configured")
 	}
-	key = budgetInflightKey(monthKey, scopeType, scopeID)
+	key = budgetInflightKey(rootTenantID, monthKey, scopeType, scopeID)
 	res, runErr := budgetReserveScript.Run(
 		ctx, rdb, []string{key},
 		usedTokens, estTokens, limitTokens, budgetInflightTTLSec,
@@ -1491,7 +1503,7 @@ func (s *BudgetQuotaService) Evaluate(
 		// 同一 request_id 在单轮请求内若已完成预扣则只读复用当前在途值，避免 handler -> service -> model 重复预扣。
 		if action == types.BudgetActionBlock && q.MonthlyTokenLimit > 0 {
 			if existingRes != nil {
-				curInflight := s.readCurrentInflightTokens(ctx, monthKey, types.BudgetScopeType(q.ScopeType), q.ScopeID)
+				curInflight := s.readCurrentInflightTokens(ctx, rootID, monthKey, types.BudgetScopeType(q.ScopeType), q.ScopeID)
 				priorInflight := curInflight - defaultBudgetPredeductTokens
 				if priorInflight < 0 {
 					priorInflight = 0
@@ -1499,7 +1511,7 @@ func (s *BudgetQuotaService) Evaluate(
 				effectiveTokens = usedTokens + priorInflight
 			} else {
 				rKey, allowed, inflightAfter, rErr := s.tryReserveInflightTokens(
-					ctx, monthKey, types.BudgetScopeType(q.ScopeType), q.ScopeID,
+					ctx, rootID, monthKey, types.BudgetScopeType(q.ScopeType), q.ScopeID,
 					usedTokens, defaultBudgetPredeductTokens, q.MonthlyTokenLimit,
 				)
 				if rErr == nil {
@@ -1597,10 +1609,11 @@ func (s *BudgetQuotaService) dispatchMonthlyAlertAsync(
 		threshold = defaultBudgetWarnPct
 	}
 	dedupKey := alertDedupKey{
-		scopeType: quota.ScopeType,
-		scopeID:   quota.ScopeID,
-		monthKey:  monthKey,
-		threshold: threshold,
+		rootTenantID: quota.RootTenantID,
+		scopeType:    quota.ScopeType,
+		scopeID:      quota.ScopeID,
+		monthKey:     monthKey,
+		threshold:    threshold,
 	}
 	s.cacheMu.RLock()
 	_, already := s.alertedMem[dedupKey]

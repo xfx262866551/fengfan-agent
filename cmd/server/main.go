@@ -33,6 +33,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Tencent/WeKnora/internal/application/service"
+	"github.com/Tencent/WeKnora/internal/common"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/container"
 	"github.com/Tencent/WeKnora/internal/envfile"
@@ -91,6 +92,7 @@ func main() {
 			ReadHeaderTimeout: 10 * time.Second,
 			IdleTimeout:       120 * time.Second,
 		}
+		server.RegisterOnShutdown(common.NotifyServerShuttingDown)
 
 		addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
 		listener, err := listenWithRetry(addr, 10, 300*time.Millisecond)
@@ -117,6 +119,7 @@ func main() {
 		go func() {
 			sig := <-signals
 			logger.Infof(context.Background(), "Received signal: %v, starting server shutdown...", sig)
+			common.NotifyServerShuttingDown()
 
 			drainBudget, cleanupBudget := runtime.ShutdownBudgets(cfg.Server.ShutdownTimeout)
 			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), drainBudget)

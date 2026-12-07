@@ -51,9 +51,13 @@ func copyOwnedObject(
 		return "", fmt.Errorf("read source image %q: %w", srcPath, err)
 	}
 	defer rc.Close()
-	data, err := io.ReadAll(rc)
+	const maxClonedObjectBytes = 64 << 20
+	data, err := io.ReadAll(io.LimitReader(rc, maxClonedObjectBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("buffer source image %q: %w", srcPath, err)
+	}
+	if int64(len(data)) > maxClonedObjectBytes {
+		return "", fmt.Errorf("source image %q exceeds maximum allowed size (%d bytes)", srcPath, maxClonedObjectBytes)
 	}
 
 	fileName := uuid.New().String() + imageExtForCopy(srcPath, data)

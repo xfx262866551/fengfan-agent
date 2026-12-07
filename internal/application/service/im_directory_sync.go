@@ -11,6 +11,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
 
@@ -205,6 +206,7 @@ type imDirectorySync struct {
 	offboard   IMOffboardSink
 	profiles   IMDirectoryProfileWriter
 	infer      IMJobCategoryInferrer
+	rdb        *redis.Client
 	mu         sync.Mutex
 	lastRun    time.Time
 	lastResult *imDirectorySyncResult
@@ -245,6 +247,15 @@ func (s *imDirectorySync) WithProfileWriter(writer IMDirectoryProfileWriter) *im
 		return s
 	}
 	s.profiles = writer
+	return s
+}
+
+// WithRedisClient 注入可选 Redis 客户端，用于多副本共享最近一次同步状态快照（PROD-P2-04）。
+func (s *imDirectorySync) WithRedisClient(rdb *redis.Client) *imDirectorySync {
+	if s == nil {
+		return s
+	}
+	s.rdb = rdb
 	return s
 }
 
@@ -684,21 +695,35 @@ func (s *imDirectorySync) offboardUsers(ctx context.Context, userIDs []string) i
 
 // recordSuccess / recordFailure 维护 status 接口需要的摘要（并发安全）。
 func (s *imDirectorySync) recordSuccess(result *imDirectorySyncResult) {
+	now := time.Now().UTC()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.lastRun = time.Now()
+	s.lastRun = now
 	s.lastResult = result
 	s.lastErr = ""
+	rdb := s.rdb
+	provider := string(s.source)
+	s.mu.Unlock()
+	if rdb != nil {
+		persistIMDirectorySyncStatus(rdb, provider, now, result, "")
+	}
 }
 
 func (s *imDirectorySync) recordFailure(err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.lastRun = time.Now()
+	now := time.Now().UTC()
 	// 任务189 返工(P1-1)：lastErr 经 GET /im-sync/status 的 last_error 直返
 	// 前端。企微/钉钉把凭据放在查询串，*url.Error 会把完整 URL 带进错误文本，
 	// 这里必须强制脱敏——绝不把明文密钥写进可读面。
-	s.lastErr = secutils.RedactSecrets(err.Error())
+	redacted := secutils.RedactSecrets(err.Error())
+	s.mu.Lock()
+	s.lastRun = now
+	s.lastErr = redacted
+	rdb := s.rdb
+	provider := string(s.source)
+	lastResult := s.lastResult
+	s.mu.Unlock()
+	if rdb != nil {
+		persistIMDirectorySyncStatus(rdb, provider, now, lastResult, redacted)
+	}
 }
 
 // profileSummary 把统计序列化成白名单 JSON（**绝不含凭据**）。

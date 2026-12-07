@@ -649,8 +649,8 @@ func (s *AgentWorkflowService) StartRun(
 	if len(sessID) > 64 {
 		sessID = sessID[:64]
 	}
-	if len(reqID) > 64 {
-		reqID = reqID[:64]
+	if len(reqID) > 128 {
+		reqID = reqID[:128]
 	}
 	run := &types.WorkflowRun{
 		ID:              uuid.NewString(),

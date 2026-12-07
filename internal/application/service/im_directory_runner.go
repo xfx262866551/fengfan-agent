@@ -12,6 +12,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/runtime"
 	"github.com/Tencent/WeKnora/internal/types"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
+	"github.com/redis/go-redis/v9"
 )
 
 // 任务189/A100（design D6 第 3 条）：泛化的三端 IM 通讯录定时同步。
@@ -34,6 +35,7 @@ type IMDirectorySyncRunner struct {
 	// 而且会把 org_changed 广播两次。共用 singleflight 后，后来者直接
 	// 跳过（定时侧）或返回 409（手动侧）。
 	singleflight *IMDirectorySyncSingleflight
+	rdb          *redis.Client
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -69,6 +71,15 @@ func (r *IMDirectorySyncRunner) WithSingleflight(
 		return r
 	}
 	r.singleflight = sf
+	return r
+}
+
+// WithRedisClient 注入可选 Redis 客户端用于跨副本同步状态快照持久化（PROD-P2-04）。
+func (r *IMDirectorySyncRunner) WithRedisClient(rdb *redis.Client) *IMDirectorySyncRunner {
+	if r == nil {
+		return r
+	}
+	r.rdb = rdb
 	return r
 }
 
@@ -148,10 +159,16 @@ func (r *IMDirectorySyncRunner) runOnce() {
 		}
 		if err != nil {
 			// 任务189 返工(P1-1)：错误可能带含凭据的 URL，日志同样脱敏。
+			redacted := secutils.RedactSecrets(err.Error())
+			if r.rdb != nil {
+				persistIMDirectorySyncStatus(r.rdb, provider, time.Now().UTC(), nil, redacted)
+			}
 			logger.Warnf(context.Background(),
-				"[im-directory] %s reconciliation failed: %s", provider,
-				secutils.RedactSecrets(err.Error()))
+				"[im-directory] %s reconciliation failed: %s", provider, redacted)
 			continue
+		}
+		if r.rdb != nil {
+			persistIMDirectorySyncStatus(r.rdb, provider, time.Now().UTC(), result, "")
 		}
 		logger.Infof(context.Background(),
 			"[im-directory] %s reconciliation done: members(+%d/-%d) profiles=%d renamed=%d offboarded=%d",
@@ -174,6 +191,7 @@ type IMDirectorySyncTriggerService struct {
 	syncers      map[string]IMOffboardAwareSyncer
 	singleflight *IMDirectorySyncSingleflight
 	audit        imSSOAuditSink
+	rdb          *redis.Client
 }
 
 // ErrIMSyncAlreadyRunning 表示同渠道已有同步在跑（handler 映射 409）。
@@ -192,6 +210,15 @@ func NewIMDirectorySyncTriggerService(
 	return &IMDirectorySyncTriggerService{
 		syncers: syncers, singleflight: singleflight, audit: audit,
 	}
+}
+
+// WithRedisClient 注入可选 Redis 客户端用于跨副本同步状态快照持久化（PROD-P2-04）。
+func (s *IMDirectorySyncTriggerService) WithRedisClient(rdb *redis.Client) *IMDirectorySyncTriggerService {
+	if s == nil {
+		return s
+	}
+	s.rdb = rdb
+	return s
 }
 
 // Trigger 执行一次同步。provider 非法返回 `ErrOfficeInvalid`（handler 映射 400），
@@ -220,7 +247,13 @@ func (s *IMDirectorySyncTriggerService) Trigger(
 	s.logTriggered(ctx, provider, actorUserID, tenantID)
 	result, err := syncer.Sync(ctx)
 	if err != nil {
+		if s.rdb != nil {
+			persistIMDirectorySyncStatus(s.rdb, provider, time.Now().UTC(), nil, err.Error())
+		}
 		return nil, err
+	}
+	if s.rdb != nil {
+		persistIMDirectorySyncStatus(s.rdb, provider, time.Now().UTC(), result, "")
 	}
 	return NewIMDirectorySyncResultView(provider, result), nil
 }

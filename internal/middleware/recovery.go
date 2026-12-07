@@ -26,10 +26,14 @@ func Recovery() gin.HandlerFunc {
 					"stacktrace": string(stacktrace),
 				})
 
-				// 返回500错误
+				// 返回500错误（生产 release 模式隐去内部 panic 原文，完整堆栈仅落服务端日志）
+				msg := fmt.Sprintf("%v", err)
+				if gin.Mode() == gin.ReleaseMode {
+					msg = "Internal server error"
+				}
 				c.AbortWithStatusJSON(500, gin.H{
 					"error":   "Internal Server Error",
-					"message": fmt.Sprintf("%v", err),
+					"message": msg,
 				})
 			}
 		}()

@@ -38,6 +38,7 @@ func NewRedisStreamManager(redisAddr, redisUsername, redisPassword string,
 	// Verify connection
 	_, err := client.Ping(context.Background()).Result()
 	if err != nil {
+		_ = client.Close()
 		return nil, fmt.Errorf("failed to connect to Redis: %w", err)
 	}
 

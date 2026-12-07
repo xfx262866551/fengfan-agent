@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -328,20 +329,58 @@ func RunAsynqServer(params AsynqTaskParams) *asynq.ServeMux {
 
 	// Run the same mux on every pool. Shared and dedicated servers intentionally
 	// overlap, but Redis dequeue is atomic, so each task still executes once.
-	runPool := func(name string, srv *asynq.Server) {
-		go func() {
-			if err := srv.Run(mux); err != nil {
-				log.Fatalf("could not run %s asynq server: %v", name, err)
-			}
-		}()
+	started := make([]*asynq.Server, 0, 6)
+	startPool := func(name string, srv *asynq.Server) {
+		if srv == nil {
+			return
+		}
+		if err := srv.Start(mux); err != nil {
+			log.Fatalf("could not start %s asynq server: %v", name, err)
+		}
+		started = append(started, srv)
 	}
-	runPool("core-pool", params.CoreServer)
-	runPool("postprocess-pool", params.PostProcessServer)
-	runPool("enrichment-pool", params.EnrichmentServer)
-	runPool("maintenance-pool", params.MaintenanceServer)
-	runPool("shared-pool", params.SharedServer)
-	runPool("wiki-pool", params.WikiServer)
+	startPool("core-pool", params.CoreServer)
+	startPool("postprocess-pool", params.PostProcessServer)
+	startPool("enrichment-pool", params.EnrichmentServer)
+	startPool("maintenance-pool", params.MaintenanceServer)
+	startPool("shared-pool", params.SharedServer)
+	startPool("wiki-pool", params.WikiServer)
+	registerStartedAsynqServers(started...)
 	return mux
+}
+
+var (
+	activeAsynqMu      sync.Mutex
+	activeAsynqServers []*asynq.Server
+)
+
+func registerStartedAsynqServers(servers ...*asynq.Server) {
+	activeAsynqMu.Lock()
+	for _, srv := range servers {
+		if srv != nil {
+			activeAsynqServers = append(activeAsynqServers, srv)
+		}
+	}
+	activeAsynqMu.Unlock()
+}
+
+// ShutdownAsynqServers stops all active asynq worker pools concurrently and drains active tasks.
+func ShutdownAsynqServers() error {
+	activeAsynqMu.Lock()
+	servers := activeAsynqServers
+	activeAsynqServers = nil
+	activeAsynqMu.Unlock()
+
+	var wg sync.WaitGroup
+	for _, srv := range servers {
+		wg.Add(1)
+		go func(s *asynq.Server) {
+			defer wg.Done()
+			s.Shutdown()
+		}(srv)
+	}
+	wg.Wait()
+	return nil
 }
 
 // deadLetterKnowledgePayload extracts only the field we need from any

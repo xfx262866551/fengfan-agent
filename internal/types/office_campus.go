@@ -45,6 +45,7 @@ type TenantOfficeConfig struct {
 	SortOrder     int    `json:"sort_order,omitempty"`
 	ZoneStyle     string `json:"zone_style,omitempty"`
 	Capacity      int    `json:"capacity,omitempty"`
+	Description   string `json:"description,omitempty"`
 }
 
 // OfficeCompanyBrand 是态势快照中的公司品牌白名单 DTO。
@@ -101,6 +102,7 @@ type OfficeZoneRef struct {
 	ZoneColor      string `json:"zone_color,omitempty"`
 	ZoneStyle      string `json:"zone_style,omitempty"`
 	Capacity       int    `json:"capacity,omitempty" extensions:"x-agent"`
+	Description    string `json:"description,omitempty" extensions:"x-agent"`
 	IsHQ           bool   `json:"is_hq" extensions:"x-agent"`
 	TotalMembers   int    `json:"total_members" extensions:"x-agent"`
 	WorkingMembers int    `json:"working_members" extensions:"x-agent"`

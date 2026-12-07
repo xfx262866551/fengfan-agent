@@ -8,6 +8,8 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 )
 
 // 提醒阈值默认值（tasks.md 任务5：24h 提醒 / 72h 升级）。
@@ -52,6 +54,7 @@ type KBAccssReminderRunner struct {
 	escalateAfter time.Duration
 	interval      time.Duration
 	now           func() time.Time
+	rdb           *redis.Client
 	// deprecated reports whether the table this runner sweeps is retired.
 	// PRD 8-47 停用 kb_access_requests 后，组织架构一旦开启，这里每 30 分钟
 	// 扫的就是一张永远没有新行的废弃表——只剩 deliver=false 的空转日志。
@@ -88,6 +91,16 @@ func (r *KBAccssReminderRunner) WithThresholds(remindAfter, escalateAfter time.D
 // WithClock overrides the clock (tests).
 func (r *KBAccssReminderRunner) WithClock(now func() time.Time) *KBAccssReminderRunner {
 	r.now = now
+	return r
+}
+
+// WithRedisClient injects an optional Redis client so multi-replica deployments
+// coordinate via a SetNX sweep lock and never fire duplicate reminder alerts (PROD-P2-05).
+func (r *KBAccssReminderRunner) WithRedisClient(rdb *redis.Client) *KBAccssReminderRunner {
+	if r == nil {
+		return r
+	}
+	r.rdb = rdb
 	return r
 }
 
@@ -172,6 +185,25 @@ func reminderDecision(req *types.KBAccessRequest, now time.Time, remindAfter, es
 func (r *KBAccssReminderRunner) Sweep(ctx context.Context) (reminded, escalated int) {
 	if r.sweepsDeprecatedTable(ctx) {
 		return 0, 0
+	}
+	if r.rdb != nil {
+		const lockKey = "weknora:kb_access_reminder:sweep_lock"
+		token := uuid.NewString()
+		lockCtx, lockCancel := context.WithTimeout(ctx, 2*time.Second)
+		acquired, lockErr := r.rdb.SetNX(lockCtx, lockKey, token, 5*time.Minute).Result()
+		lockCancel()
+		if lockErr != nil {
+			logger.Warnf(ctx, "kb access reminder sweep: redis lock error (continuing locally): %v", lockErr)
+		} else if !acquired {
+			logger.Infof(ctx, "kb access reminder sweep: skipped (another replica holds lock)")
+			return 0, 0
+		} else {
+			defer func() {
+				relCtx, relCancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_ = redisCASUnlockScript.Run(relCtx, r.rdb, []string{lockKey}, token).Err()
+				relCancel()
+			}()
+		}
 	}
 	now := r.now()
 	rows, err := r.store.ListPendingForReminder(ctx, now, r.remindAfter, r.escalateAfter)

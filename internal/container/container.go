@@ -25,6 +25,7 @@ import (
 	esv7 "github.com/elastic/go-elasticsearch/v7"
 	"github.com/elastic/go-elasticsearch/v8"
 	_ "github.com/go-sql-driver/mysql" // 给 Doris (database/sql) 注册 MySQL 协议驱动
+	"github.com/hibiken/asynq"
 	"github.com/milvus-io/milvus/client/v2/milvusclient"
 	"github.com/neo4j/neo4j-go-driver/v6/neo4j"
 	"github.com/panjf2000/ants/v2"
@@ -163,9 +164,27 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(docparser.NewImageResolver))
 	must(container.Provide(initOllamaService))
 	must(container.Provide(initNeo4jClient))
-	must(container.Provide(stream.NewStreamManager))
+	must(container.Provide(func(cleaner interfaces.ResourceCleaner) (interfaces.StreamManager, error) {
+		mgr, err := stream.NewStreamManager()
+		if err != nil {
+			return nil, err
+		}
+		if closer, ok := mgr.(io.Closer); ok {
+			registerFinalStageCleanup(cleaner, "StreamManager", closer.Close)
+		}
+		return mgr, nil
+	}))
 	logger.Debugf(ctx, "[Container] Initializing DuckDB...")
-	must(container.Provide(NewDuckDB))
+	must(container.Provide(func(cleaner interfaces.ResourceCleaner) (*sql.DB, error) {
+		db, err := NewDuckDB()
+		if err != nil {
+			return nil, err
+		}
+		if db != nil {
+			registerFinalStageCleanup(cleaner, "DuckDB", db.Close)
+		}
+		return db, nil
+	}))
 	logger.Debugf(ctx, "[Container] DuckDB registered")
 
 	// Data repositories layer
@@ -618,7 +637,16 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	logger.Debugf(ctx, "[Container] Registering task enqueuer...")
 	redisAvailable := os.Getenv("REDIS_ADDR") != ""
 	if redisAvailable {
-		must(container.Provide(router.NewAsyncqClient, dig.As(new(interfaces.TaskEnqueuer))))
+		must(container.Provide(func(cleaner interfaces.ResourceCleaner) (*asynq.Client, error) {
+			client, err := router.NewAsyncqClient()
+			if err != nil {
+				return nil, err
+			}
+			if client != nil {
+				registerFinalStageCleanup(cleaner, "AsynqClient", client.Close)
+			}
+			return client, nil
+		}, dig.As(new(interfaces.TaskEnqueuer))))
 		// Dedicated pools guarantee capacity for each stage. The shared pool
 		// additionally subscribes to core/enrichment queues to provide elastic
 		// borrowing while post-process and maintenance remain hard-isolated.
@@ -630,7 +658,13 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		must(container.Provide(router.NewWikiAsynqServer, dig.Name("wikiAsynqServer")))
 		// Asynq inspector for cancel-by-knowledge-id (best-effort
 		// dequeue of pending/scheduled/retry tasks + active-task cancel).
-		must(container.Provide(router.NewAsynqInspector))
+		must(container.Provide(func(redisClient *redis.Client, cleaner interfaces.ResourceCleaner) *asynq.Inspector {
+			insp := router.NewAsynqInspector(redisClient)
+			if insp != nil {
+				registerFinalStageCleanup(cleaner, "AsynqInspector", insp.Close)
+			}
+			return insp
+		}))
 		must(container.Provide(router.NewAsynqTaskInspector))
 		// Install the distributed per-model chat concurrency governor. Only
 		// available with Redis (the shared semaphore backend); Lite mode is
@@ -1024,12 +1058,14 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		repo interfaces.KBAccessRequestRepository,
 		members interfaces.TenantMemberService,
 		settings interfaces.SystemSettingService,
+		rdb *redis.Client,
 	) *service.KBAccssReminderRunner {
 		notifier := service.NewChannelKBAccssNotifier(
 			service.NewMemberApproverResolver(members),
 			service.LogReminderSender{},
 		)
 		return service.NewKBAccssReminderRunner(repo, notifier).
+			WithRedisClient(rdb).
 			WithOrgStructureChecker(func(ctx context.Context) bool {
 				return service.OrgStructureEnabled(ctx, settings)
 			})
@@ -1043,6 +1079,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		members interfaces.TenantMemberService,
 		notices *service.NotificationService,
 		tenants interfaces.TenantRepository,
+		rdb *redis.Client,
 	) *service.KnowledgeExpiryRunner {
 		resolver := service.NewMemberApproverResolver(members)
 		notifier := service.NewNotificationExpiryNotifier(
@@ -1051,7 +1088,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			tenants,
 			service.NewDefaultExpiryIMAlerter(),
 		)
-		return service.NewKnowledgeExpiryRunner(repo, notifier, resolver)
+		return service.NewKnowledgeExpiryRunner(repo, notifier, resolver).WithRedisClient(rdb)
 	}))
 	must(container.Invoke(startKnowledgeExpiryScan))
 	// 任务184/A95：在任何目录 runner 启动前注入组织/成员变更通知面。
@@ -1113,6 +1150,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		audit interfaces.AuditLogService,
 		presence *service.TeamPresenceAggregator,
 		revocationStore *authrevocation.Store,
+		rdb *redis.Client,
 	) service.IMDirectorySyncers {
 		provisioner := service.NewDirectoryUserProvisioner(users, identities)
 		sink := service.NewDirectoryAuditSink(audit, nil)
@@ -1140,6 +1178,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			}
 			// target 与 syncer 是同一实例（构造函数返回两个视图），
 			// 用 target 注入通知是为了避免 container.go 里出现匿名接口断言。
+			syncer.WithRedisClient(rdb)
 			target.SetOrgChangeNotifier(presence)
 			out[provider] = syncer
 		}
@@ -1159,28 +1198,31 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// singleflight 必须先于 runner 注册：runner 在 runOnce 里与手动 trigger
 	// 共用同一把渠道级互斥（返工 P1-5①），否则定时对账与"立即同步"会并发
 	// 写同一批成员行、并把 org_changed 广播两次。
-	must(container.Provide(func(syncers service.IMDirectorySyncers) *service.IMDirectorySyncSingleflight {
-		return service.NewIMDirectorySyncSingleflight()
+	must(container.Provide(func(syncers service.IMDirectorySyncers, rdb *redis.Client) *service.IMDirectorySyncSingleflight {
+		return service.NewIMDirectorySyncSingleflight().WithRedisClient(rdb)
 	}))
 	must(container.Provide(func(
 		syncers service.IMDirectorySyncers,
 		singleflight *service.IMDirectorySyncSingleflight,
+		rdb *redis.Client,
 	) *service.IMDirectorySyncRunner {
-		return service.NewIMDirectorySyncRunner(syncers).WithSingleflight(singleflight)
+		return service.NewIMDirectorySyncRunner(syncers).WithSingleflight(singleflight).WithRedisClient(rdb)
 	}))
 	must(container.Invoke(startIMDirectorySync))
 	must(container.Provide(func(
 		syncers service.IMDirectorySyncers,
 		singleflight *service.IMDirectorySyncSingleflight,
 		audit interfaces.AuditLogService,
+		rdb *redis.Client,
 	) *service.IMDirectorySyncTriggerService {
 		return service.NewIMDirectorySyncTriggerService(
-			syncers, singleflight, service.NewIMSSOAuditSink(audit))
+			syncers, singleflight, service.NewIMSSOAuditSink(audit)).WithRedisClient(rdb)
 	}))
 	must(container.Provide(func(
 		syncers service.IMDirectorySyncers,
 		trigger *service.IMDirectorySyncTriggerService,
 		tenants interfaces.TenantRepository,
+		rdb *redis.Client,
 	) *handler.IMDirectorySyncHandler {
 		reader := service.NewIMDirectorySyncStatusReader(
 			func(provider string) service.IMOffboardAwareSyncer {
@@ -1188,7 +1230,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 					return syncer
 				}
 				return nil
-			})
+			}).WithRedisClient(rdb)
 		return handler.NewIMDirectorySyncHandler(reader, trigger, tenants)
 	}))
 	// 任务190/A101（R1.3）：统一待办聚合 GET /me/todos。
@@ -1481,7 +1523,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		collaboration *service.AgentCollaboration, automations *service.AutomationService,
 		sessionService interfaces.SessionService,
 		messages *handler.MessageHandler, gate *approval.Gate, streams interfaces.StreamManager,
-		orgSvc interfaces.OrgStructureService,
+		orgSvc interfaces.OrgStructureService, cleaner interfaces.ResourceCleaner,
 	) {
 		sessions.SetOrgService(orgSvc)
 		rewind.SetSuspendedRuns(runs)
@@ -1515,6 +1557,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		mcp.SetScheduledPromptRouter(automations.HandlesPrompt)
 		collaboration.Runtime.Start(context.Background())
 		automations.Start(context.Background())
+		if cleaner != nil {
+			cleaner.RegisterWithName("AutomationService", func() error {
+				automations.Stop()
+				return nil
+			})
+		}
 	}))
 	// Start only after the delegation close hook is installed.
 	must(container.Invoke(startAgentPromptReaper))
@@ -1944,8 +1992,22 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(router.NewRouter))
 	if redisAvailable {
 		must(container.Invoke(router.RunAsynqServer))
+		must(container.Invoke(func(cleaner interfaces.ResourceCleaner) {
+			if cleaner != nil {
+				cleaner.RegisterWithName("AsynqServers", router.ShutdownAsynqServers)
+			}
+		}))
 	} else {
 		must(container.Invoke(router.RegisterSyncHandlers))
+		must(container.Invoke(func(exec *router.SyncTaskExecutor, cleaner interfaces.ResourceCleaner) {
+			if cleaner != nil && exec != nil {
+				cleaner.RegisterWithName("SyncTaskExecutor", func() error {
+					shutdownCtx, cancel := context.WithTimeout(context.Background(), cleanupStepTimeout)
+					defer cancel()
+					return exec.Shutdown(shutdownCtx)
+				})
+			}
+		}))
 	}
 	// Wiki operation rows are durable, while their wake-up triggers may be
 	// lost across a process restart (always in Lite mode, and in Redis mode if
@@ -2012,6 +2074,25 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		docWiring.SetApprovalCardDispatcher(cardSvc)
 	}))
 
+	must(container.Invoke(func(cleaner interfaces.ResourceCleaner) {
+		if cleaner == nil {
+			return
+		}
+		cleaner.Promote("AutomationService")
+		cleaner.Promote("AsynqServers")
+		cleaner.Promote("SyncTaskExecutor")
+		demoteFinalStageCleanups(cleaner,
+			"DocReader",
+			"Neo4j",
+			"DuckDB",
+			"StreamManager",
+			"AsynqInspector",
+			"AsynqClient",
+			"Redis",
+			"Database",
+		)
+	}))
+
 	logger.Infof(ctx, "[Container] Container initialization completed successfully")
 	return container
 }
@@ -2070,8 +2151,9 @@ func registerChatLocalImageResolver(
 			return nil, false
 		}
 		defer rc.Close()
-		data, err := io.ReadAll(rc)
-		if err != nil {
+		const maxLocalChatImageBytes = 64 << 20
+		data, err := io.ReadAll(io.LimitReader(rc, maxLocalChatImageBytes+1))
+		if err != nil || int64(len(data)) > maxLocalChatImageBytes {
 			return nil, false
 		}
 		return data, true
@@ -2147,7 +2229,7 @@ func registerLiteModelConcurrencyLimiter(ss interfaces.SystemSettingService) {
 		"[ModelLimiter] background model concurrency governed per-model, limit=%d (in-process, lite mode)", limit)
 }
 
-func initRedisClient() (*redis.Client, error) {
+func initRedisClient(cleaner interfaces.ResourceCleaner) (*redis.Client, error) {
 	redisAddr := os.Getenv("REDIS_ADDR")
 	if redisAddr == "" {
 		logger.Infof(context.Background(), "[Redis] No REDIS_ADDR configured, Redis disabled (Lite mode)")
@@ -2168,8 +2250,10 @@ func initRedisClient() (*redis.Client, error) {
 
 	_, err = client.Ping(context.Background()).Result()
 	if err != nil {
+		_ = client.Close()
 		return nil, fmt.Errorf("连接Redis失败: %w", err)
 	}
+	registerFinalStageCleanup(cleaner, "Redis", client.Close)
 
 	return client, nil
 }
@@ -2281,7 +2365,7 @@ func handleAutoMigrateError(ctx context.Context, err error, strict bool) error {
 // Returns:
 //   - Configured database connection
 //   - Error if connection fails
-func initDatabase(cfg *config.Config) (*gorm.DB, error) {
+func initDatabase(cfg *config.Config, cleaner interfaces.ResourceCleaner) (*gorm.DB, error) {
 	var dialector gorm.Dialector
 	var migrateDSN string
 	var sqliteDBPath string
@@ -2427,6 +2511,7 @@ func initDatabase(cfg *config.Config) (*gorm.DB, error) {
 		applyDBMaxOpenConns(context.Background(), sqlDB)
 	}
 	sqlDB.SetConnMaxLifetime(time.Duration(10) * time.Minute)
+	registerFinalStageCleanup(cleaner, "Database", sqlDB.Close)
 
 	return db, nil
 }
@@ -3199,7 +3284,7 @@ func registerMCPCleanup(mgr *mcp.MCPManager, cleaner interfaces.ResourceCleaner)
 }
 
 // initDocReaderClient initializes the DocumentReader client (lightweight API).
-func initDocReaderClient(cfg *config.Config) (interfaces.DocumentReader, error) {
+func initDocReaderClient(cfg *config.Config, cleaner interfaces.ResourceCleaner) (interfaces.DocumentReader, error) {
 	addr := strings.TrimSpace(os.Getenv("DOCREADER_ADDR"))
 	transport := strings.TrimSpace(os.Getenv("DOCREADER_TRANSPORT"))
 	if transport == "" {
@@ -3216,7 +3301,14 @@ func initDocReaderClient(cfg *config.Config) (interfaces.DocumentReader, error) 
 		}
 		return docparser.NewHTTPDocumentReader(addr)
 	default:
-		return docparser.NewGRPCDocumentReader(addr)
+		reader, err := docparser.NewGRPCDocumentReader(addr)
+		if err != nil {
+			return nil, err
+		}
+		if reader != nil {
+			registerFinalStageCleanup(cleaner, "DocReader", reader.Close)
+		}
+		return reader, nil
 	}
 }
 
@@ -3233,7 +3325,7 @@ func initOllamaService() (*ollama.OllamaService, error) {
 	return ollama.GetOllamaService()
 }
 
-func initNeo4jClient() (neo4j.Driver, error) {
+func initNeo4jClient(cleaner interfaces.ResourceCleaner) (neo4j.Driver, error) {
 	ctx := context.Background()
 	if strings.ToLower(os.Getenv("NEO4J_ENABLE")) != "true" {
 		logger.Debugf(ctx, "NOT SUPPORT RETRIEVE GRAPH")
@@ -3263,6 +3355,11 @@ func initNeo4jClient() (neo4j.Driver, error) {
 			if attempt > 1 {
 				logger.Infof(ctx, "Successfully connected to Neo4j after %d attempts", attempt)
 			}
+			registerFinalStageCleanup(cleaner, "Neo4j", func() error {
+				closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				return driver.Close(closeCtx)
+			})
 			return driver, nil
 		}
 
@@ -3293,14 +3390,21 @@ func NewDuckDB() (*sql.DB, error) {
 			"[DuckDB] Skipping spatial/excel extension install/load "+
 				"(DUCKDB_SKIP_EXTENSION_LOAD is set; xlsx ingest may fail without them)")
 	} else {
-		bgCtx := context.Background()
 		for _, ext := range []string{"spatial", "excel"} {
-			if _, err := sqlDB.ExecContext(bgCtx, fmt.Sprintf("INSTALL %s;", ext)); err != nil {
-				logger.Warnf(bgCtx, "[DuckDB] Failed to install %s extension: %v", ext, err)
+			loadCtx, loadCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			_, loadErr := sqlDB.ExecContext(loadCtx, fmt.Sprintf("LOAD %s;", ext))
+			loadCancel()
+			if loadErr == nil {
+				continue
 			}
-			if _, err := sqlDB.ExecContext(bgCtx, fmt.Sprintf("LOAD %s;", ext)); err != nil {
-				logger.Warnf(bgCtx, "[DuckDB] Failed to load %s extension: %v", ext, err)
+			installCtx, installCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			if _, err := sqlDB.ExecContext(installCtx, fmt.Sprintf("INSTALL %s;", ext)); err != nil {
+				logger.Warnf(installCtx, "[DuckDB] Failed to install %s extension: %v", ext, err)
 			}
+			if _, err := sqlDB.ExecContext(installCtx, fmt.Sprintf("LOAD %s;", ext)); err != nil {
+				logger.Warnf(installCtx, "[DuckDB] Failed to load %s extension: %v", ext, err)
+			}
+			installCancel()
 		}
 	}
 

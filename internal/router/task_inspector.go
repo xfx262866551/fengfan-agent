@@ -91,6 +91,8 @@ var taskTypesForKnowledgeCancel = map[string]struct{}{
 	types.TypeKnowledgePostProcess: {},
 	types.TypeQuestionGeneration:   {},
 	types.TypeSummaryGeneration:    {},
+	types.TypeDataTableSummary:     {},
+	types.TypeKnowledgeAutoTag:     {},
 	types.TypeChunkExtract:         {},
 }
 

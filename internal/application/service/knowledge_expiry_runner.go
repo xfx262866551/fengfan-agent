@@ -12,6 +12,8 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 )
 
 // 任务156/A82：文档有效期生命周期治理。
@@ -286,6 +288,7 @@ type KnowledgeExpiryRunner struct {
 	upcoming time.Duration
 	interval time.Duration
 	now      func() time.Time
+	rdb      *redis.Client
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -330,6 +333,16 @@ func (r *KnowledgeExpiryRunner) WithClock(now func() time.Time) *KnowledgeExpiry
 	return r
 }
 
+// WithRedisClient injects an optional Redis client so multi-replica deployments
+// coordinate via a SetNX sweep lock and never fire duplicate expiry alerts (PROD-P2-05).
+func (r *KnowledgeExpiryRunner) WithRedisClient(rdb *redis.Client) *KnowledgeExpiryRunner {
+	if r == nil {
+		return r
+	}
+	r.rdb = rdb
+	return r
+}
+
 // Start launches the sweep goroutine; Stop halts it and waits for exit.
 func (r *KnowledgeExpiryRunner) Start() {
 	r.startOnce.Do(func() {
@@ -343,11 +356,20 @@ func (r *KnowledgeExpiryRunner) Start() {
 				case <-r.stopCh:
 					return
 				case <-ticker.C:
-					r.Sweep(context.Background())
+					r.safeSweep(context.Background())
 				}
 			}
 		}()
 	})
+}
+
+func (r *KnowledgeExpiryRunner) safeSweep(ctx context.Context) {
+	defer func() {
+		if p := recover(); p != nil {
+			logger.Errorf(ctx, "[knowledge-expiry] sweep panic recovered: %v", p)
+		}
+	}()
+	r.Sweep(ctx)
 }
 
 // Stop halts the sweep goroutine and blocks until it exits. Safe to call
@@ -410,6 +432,28 @@ func (r *KnowledgeExpiryRunner) sweep(
 	var result ExpirySweepResult
 	if r.repo == nil || r.notifier == nil {
 		return result
+	}
+	if r.rdb != nil {
+		lockKey := "weknora:knowledge_expiry:sweep_lock"
+		if len(scopeTenantIDs) > 0 {
+			lockKey = fmt.Sprintf("weknora:knowledge_expiry:sweep_lock:%v", scopeTenantIDs)
+		}
+		token := uuid.NewString()
+		lockCtx, lockCancel := context.WithTimeout(ctx, 2*time.Second)
+		acquired, lockErr := r.rdb.SetNX(lockCtx, lockKey, token, 10*time.Minute).Result()
+		lockCancel()
+		if lockErr != nil {
+			logger.Warnf(ctx, "knowledge expiry sweep: redis lock error (continuing locally): %v", lockErr)
+		} else if !acquired {
+			logger.Infof(ctx, "knowledge expiry sweep: skipped (another replica holds lock %s)", lockKey)
+			return result
+		} else {
+			defer func() {
+				relCtx, relCancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_ = redisCASUnlockScript.Run(relCtx, r.rdb, []string{lockKey}, token).Err()
+				relCancel()
+			}()
+		}
 	}
 	now := r.now()
 	docs, err := r.repo.ListDueExpiry(ctx, scopeTenantIDs, now, r.upcoming, false, 500)

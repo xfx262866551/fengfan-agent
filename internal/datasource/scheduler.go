@@ -41,14 +41,22 @@ func ValidateSyncSchedule(schedule string) error {
 //  1. HasRunningSync — if a previous sync is still running, skip (prevent overlap).
 //  2. asynq.TaskID  — deterministic ID per (dataSourceID, minute). Redis ensures
 //     only one task with a given ID is enqueued. Losers get ErrTaskIDConflict.
-type Scheduler struct {
-	cron         *cron.Cron
-	dsRepo       interfaces.DataSourceRepository
-	syncLogRepo  interfaces.SyncLogRepository
-	taskEnqueuer interfaces.TaskEnqueuer
+const defaultReconcileInterval = 60 * time.Second
 
-	mu      sync.Mutex
-	entries map[string]cron.EntryID // dataSourceID → cron entry ID
+type Scheduler struct {
+	cron              *cron.Cron
+	dsRepo            interfaces.DataSourceRepository
+	syncLogRepo       interfaces.SyncLogRepository
+	taskEnqueuer      interfaces.TaskEnqueuer
+	reconcileInterval time.Duration
+
+	mu              sync.Mutex
+	entries         map[string]cron.EntryID // dataSourceID → cron entry ID
+	schedules       map[string]string       // dataSourceID → registered cron expression
+	reconcileStop   chan struct{}
+	reconcileDone   chan struct{}
+	reconcileOnce   sync.Once
+	reconcileActive bool
 }
 
 // NewScheduler creates a new Scheduler.
@@ -61,10 +69,12 @@ func NewScheduler(
 		cron: cron.New(cron.WithParser(syncScheduleParser), cron.WithChain(
 			cron.Recover(cron.DefaultLogger),
 		)),
-		dsRepo:       dsRepo,
-		syncLogRepo:  syncLogRepo,
-		taskEnqueuer: taskEnqueuer,
-		entries:      make(map[string]cron.EntryID),
+		dsRepo:            dsRepo,
+		syncLogRepo:       syncLogRepo,
+		taskEnqueuer:      taskEnqueuer,
+		reconcileInterval: defaultReconcileInterval,
+		entries:           make(map[string]cron.EntryID),
+		schedules:         make(map[string]string),
 	}
 }
 
@@ -94,8 +104,98 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 
 	s.cron.Start()
+	s.startReconciler()
 	logger.Infof(ctx, "[Scheduler] started with %d cron entries", len(s.entries))
 	return nil
+}
+
+func (s *Scheduler) startReconciler() {
+	interval := s.reconcileInterval
+	if interval <= 0 {
+		interval = defaultReconcileInterval
+	}
+	s.mu.Lock()
+	if s.reconcileActive {
+		s.mu.Unlock()
+		return
+	}
+	stopCh := make(chan struct{})
+	doneCh := make(chan struct{})
+	s.reconcileStop = stopCh
+	s.reconcileDone = doneCh
+	s.reconcileActive = true
+	s.mu.Unlock()
+
+	go func() {
+		defer close(doneCh)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				s.safeReconcile()
+			}
+		}
+	}()
+}
+
+func (s *Scheduler) safeReconcile() {
+	defer func() {
+		if p := recover(); p != nil {
+			logger.Errorf(context.Background(), "[Scheduler] reconcile panic recovered: %v", p)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	s.Reconcile(ctx)
+}
+
+// Reconcile synchronizes in-memory cron entries with active DataSource schedules in DB
+// so multi-replica deployments pick up schedule additions, edits, pauses, and deletes
+// created on peer replicas (PROD-P2-05).
+func (s *Scheduler) Reconcile(ctx context.Context) {
+	if s == nil || s.dsRepo == nil {
+		return
+	}
+	dataSources, err := s.dsRepo.FindActive(ctx)
+	if err != nil {
+		logger.Warnf(ctx, "[Scheduler] reconcile FindActive failed: %v", err)
+		return
+	}
+	active := make(map[string]*types.DataSource, len(dataSources))
+	for _, ds := range dataSources {
+		if ds == nil || ds.Status != types.DataSourceStatusActive || ds.SyncSchedule == "" {
+			continue
+		}
+		active[ds.ID] = ds
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for id, entryID := range s.entries {
+		if _, ok := active[id]; !ok {
+			s.cron.Remove(entryID)
+			delete(s.entries, id)
+			delete(s.schedules, id)
+		}
+	}
+	for id, ds := range active {
+		if existingSchedule, ok := s.schedules[id]; ok && existingSchedule == ds.SyncSchedule {
+			continue
+		}
+		if entryID, ok := s.entries[id]; ok {
+			s.cron.Remove(entryID)
+			delete(s.entries, id)
+			delete(s.schedules, id)
+		}
+		if err := s.addEntryLocked(ds); err != nil {
+			logger.Warnf(ctx, "[Scheduler] reconcile failed to register cron for ds=%s schedule=%q: %v",
+				ds.ID, ds.SyncSchedule, err)
+		}
+	}
 }
 
 func (s *Scheduler) cleanupSyncLogs() {
@@ -117,6 +217,20 @@ func (s *Scheduler) Stop() {
 func (s *Scheduler) StopWithin(timeout time.Duration) {
 	if s == nil || s.cron == nil {
 		return
+	}
+	var doneCh chan struct{}
+	s.mu.Lock()
+	if s.reconcileActive && s.reconcileStop != nil {
+		stopCh := s.reconcileStop
+		doneCh = s.reconcileDone
+		s.reconcileOnce.Do(func() { close(stopCh) })
+	}
+	s.mu.Unlock()
+	if doneCh != nil {
+		if !runtime.WaitFor(doneCh, timeout) {
+			logger.Warnf(context.Background(),
+				"[Scheduler] reconciler still running after %s; continuing shutdown", timeout)
+		}
 	}
 	if runtime.WaitFor(s.cron.Stop().Done(), timeout) {
 		return
@@ -140,6 +254,7 @@ func (s *Scheduler) AddOrUpdate(ds *types.DataSource) error {
 	if entryID, ok := s.entries[ds.ID]; ok {
 		s.cron.Remove(entryID)
 		delete(s.entries, ds.ID)
+		delete(s.schedules, ds.ID)
 	}
 
 	if ds.Status != types.DataSourceStatusActive || ds.SyncSchedule == "" {
@@ -157,6 +272,7 @@ func (s *Scheduler) Remove(dataSourceID string) {
 	if entryID, ok := s.entries[dataSourceID]; ok {
 		s.cron.Remove(entryID)
 		delete(s.entries, dataSourceID)
+		delete(s.schedules, dataSourceID)
 	}
 }
 
@@ -169,15 +285,17 @@ func (s *Scheduler) addEntry(ds *types.DataSource) error {
 func (s *Scheduler) addEntryLocked(ds *types.DataSource) error {
 	dsID := ds.ID
 	tenantID := ds.TenantID
+	expectedSchedule := ds.SyncSchedule
 
-	entryID, err := s.cron.AddFunc(ds.SyncSchedule, func() {
-		s.triggerSync(dsID, tenantID)
+	entryID, err := s.cron.AddFunc(expectedSchedule, func() {
+		s.triggerSyncWithSchedule(dsID, tenantID, expectedSchedule)
 	})
 	if err != nil {
-		return fmt.Errorf("invalid cron expression %q: %w", ds.SyncSchedule, err)
+		return fmt.Errorf("invalid cron expression %q: %w", expectedSchedule, err)
 	}
 
 	s.entries[dsID] = entryID
+	s.schedules[dsID] = expectedSchedule
 	return nil
 }
 
@@ -190,11 +308,22 @@ func (s *Scheduler) addEntryLocked(ds *types.DataSource) error {
 // Since robfig/cron fires at absolute wall-clock times, all instances trigger
 // at the same minute. The first Enqueue wins; others get ErrTaskIDConflict.
 func (s *Scheduler) triggerSync(dataSourceID string, tenantID uint64) {
+	s.triggerSyncWithSchedule(dataSourceID, tenantID, "")
+}
+
+func (s *Scheduler) triggerSyncWithSchedule(dataSourceID string, tenantID uint64, expectedSchedule string) {
 	ctx := context.Background()
 
 	ds, err := s.dsRepo.FindByID(ctx, dataSourceID)
-	if err != nil || ds == nil || ds.Status != types.DataSourceStatusActive {
+	if err != nil || ds == nil || ds.Status != types.DataSourceStatusActive || ds.SyncSchedule == "" {
 		logger.Infof(ctx, "[Scheduler] skipping sync for ds=%s (not active or not found)", dataSourceID)
+		s.Remove(dataSourceID)
+		return
+	}
+	if expectedSchedule != "" && ds.SyncSchedule != expectedSchedule {
+		logger.Infof(ctx, "[Scheduler] skipping stale schedule tick for ds=%s (registered=%q current=%q)",
+			dataSourceID, expectedSchedule, ds.SyncSchedule)
+		_ = s.AddOrUpdate(ds)
 		return
 	}
 

@@ -291,9 +291,13 @@ func (p *DBToolArtifactPersister) LoadLastSessionImage(
 	}
 	defer reader.Close()
 
-	raw, err := io.ReadAll(reader)
+	const maxPersistedArtifactReadBytes = 64 << 20
+	raw, err := io.ReadAll(io.LimitReader(reader, maxPersistedArtifactReadBytes+1))
 	if err != nil {
 		return "", "", fmt.Errorf("read artifact bytes: %w", err)
+	}
+	if int64(len(raw)) > maxPersistedArtifactReadBytes {
+		return "", "", fmt.Errorf("artifact file exceeds maximum allowed size (%d bytes)", maxPersistedArtifactReadBytes)
 	}
 	if len(raw) == 0 {
 		return "", "", fmt.Errorf("artifact file is empty")

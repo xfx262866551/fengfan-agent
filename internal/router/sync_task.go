@@ -19,21 +19,74 @@ import (
 	"go.uber.org/dig"
 )
 
+// ErrSyncTaskExecutorClosed is returned when Enqueue is called after Shutdown begins.
+var ErrSyncTaskExecutorClosed = errors.New("sync task executor is shutting down")
+
 // SyncTaskExecutor executes tasks synchronously (in a goroutine) without Redis.
 // Used in Lite mode as a drop-in replacement for *asynq.Client.
 type SyncTaskExecutor struct {
-	mu         sync.RWMutex
-	handlers   map[string]func(context.Context, *asynq.Task) error
-	pendingIDs map[string]struct{}
-	// onFinalFailure mirrors the asynq dead-letter callback: it runs once a
-	// task exhausts its retries, so a document whose task gave up is marked
-	// failed instead of spinning until the housekeeping sweep.
+	mu             sync.RWMutex
+	handlers       map[string]func(context.Context, *asynq.Task) error
+	pendingIDs     map[string]struct{}
 	onFinalFailure func(context.Context, *asynq.Task, error)
+
+	wg         sync.WaitGroup
+	stopOnce   sync.Once
+	closed     bool
+	stopCh     chan struct{}
+	doneCh     chan struct{}
+	baseCtx    context.Context
+	baseCancel context.CancelFunc
 }
 
 func NewSyncTaskExecutor() *SyncTaskExecutor {
+	baseCtx, baseCancel := context.WithCancel(context.Background())
 	return &SyncTaskExecutor{
-		handlers: make(map[string]func(context.Context, *asynq.Task) error),
+		handlers:   make(map[string]func(context.Context, *asynq.Task) error),
+		stopCh:     make(chan struct{}),
+		doneCh:     make(chan struct{}),
+		baseCtx:    baseCtx,
+		baseCancel: baseCancel,
+	}
+}
+
+// Shutdown stops accepting new tasks, wakes delayed/retry sleeps, and waits for in-flight tasks.
+func (e *SyncTaskExecutor) Shutdown(ctx context.Context) error {
+	if e == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	e.stopOnce.Do(func() {
+		e.mu.Lock()
+		e.closed = true
+		if e.stopCh != nil {
+			close(e.stopCh)
+		}
+		doneCh := e.doneCh
+		e.mu.Unlock()
+		go func() {
+			e.wg.Wait()
+			if doneCh != nil {
+				close(doneCh)
+			}
+		}()
+	})
+	if e.doneCh == nil {
+		return nil
+	}
+	select {
+	case <-e.doneCh:
+		if e.baseCancel != nil {
+			e.baseCancel()
+		}
+		return nil
+	case <-ctx.Done():
+		if e.baseCancel != nil {
+			e.baseCancel()
+		}
+		return ctx.Err()
 	}
 }
 
@@ -159,10 +212,14 @@ func (e *SyncTaskExecutor) Enqueue(task *asynq.Task, opts ...asynq.Option) (*asy
 	idKey := ""
 	if options.taskID != "" {
 		taskID = options.taskID
-		// Task IDs stay reserved through delays and retries, matching Redis
-		// queue acceptance. Queue scoping allows the same ID in another pool.
 		idKey = options.queue + "\x00" + taskID
-		e.mu.Lock()
+	}
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return nil, ErrSyncTaskExecutorClosed
+	}
+	if idKey != "" {
 		if _, exists := e.pendingIDs[idKey]; exists {
 			e.mu.Unlock()
 			return nil, asynq.ErrTaskIDConflict
@@ -171,8 +228,15 @@ func (e *SyncTaskExecutor) Enqueue(task *asynq.Task, opts ...asynq.Option) (*asy
 			e.pendingIDs = make(map[string]struct{})
 		}
 		e.pendingIDs[idKey] = struct{}{}
-		e.mu.Unlock()
 	}
+	stopCh := e.stopCh
+	baseCtx := e.baseCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	e.wg.Add(1)
+	e.mu.Unlock()
+
 	info := &asynq.TaskInfo{
 		ID:    taskID,
 		Queue: "sync",
@@ -180,6 +244,7 @@ func (e *SyncTaskExecutor) Enqueue(task *asynq.Task, opts ...asynq.Option) (*asy
 	}
 
 	go func() {
+		defer e.wg.Done()
 		if idKey != "" {
 			defer func() {
 				e.mu.Lock()
@@ -188,13 +253,16 @@ func (e *SyncTaskExecutor) Enqueue(task *asynq.Task, opts ...asynq.Option) (*asy
 			}()
 		}
 		if options.delay > 0 {
-			time.Sleep(options.delay)
+			timer := time.NewTimer(options.delay)
+			select {
+			case <-timer.C:
+			case <-stopCh:
+				timer.Stop()
+				return
+			}
 		}
 
-		// Tag as a background worker execution so the per-model concurrency
-		// governor throttles Lite-mode ingestion/enrichment LLM calls, mirroring
-		// the asynq backgroundTaskMiddleware in the Redis path.
-		ctx := types.WithBackgroundTask(context.Background())
+		ctx := types.WithBackgroundTask(baseCtx)
 		start := time.Now()
 		logger.Infof(ctx, "[SyncTask] Executing task type=%s id=%s", task.Type(), taskID)
 
@@ -208,7 +276,13 @@ func (e *SyncTaskExecutor) Enqueue(task *asynq.Task, opts ...asynq.Option) (*asy
 				}
 				logger.Infof(ctx, "[SyncTask] Retrying task type=%s id=%s attempt=%d/%d backoff=%s",
 					task.Type(), taskID, attempt, maxRetry, backoff)
-				time.Sleep(backoff)
+				backoffTimer := time.NewTimer(backoff)
+				select {
+				case <-backoffTimer.C:
+				case <-stopCh:
+					backoffTimer.Stop()
+					return
+				}
 			}
 
 			var cancel context.CancelFunc

@@ -50,14 +50,30 @@ func (s *AutomationService) execute(parent context.Context, run *types.Automatio
 	ctx, cancel := context.WithCancel(logger.CloneContext(context.WithoutCancel(parent)))
 	defer cancel()
 	s.mu.Lock()
+	if s.running == nil {
+		s.running = map[string]context.CancelFunc{}
+	}
 	s.running[run.ID] = cancel
+	stopped := s.stopped
 	s.mu.Unlock()
+	if stopped {
+		cancel()
+	}
 	defer func() {
 		s.mu.Lock()
 		delete(s.running, run.ID)
 		s.mu.Unlock()
 	}()
-	go s.heartbeat(ctx, run.ID, cancel)
+	var hbWG sync.WaitGroup
+	hbWG.Add(1)
+	go func() {
+		defer hbWG.Done()
+		s.heartbeat(ctx, run.ID, cancel)
+	}()
+	defer func() {
+		cancel()
+		hbWG.Wait()
+	}()
 
 	started := time.Now()
 	out := func() (out runOutcome) {

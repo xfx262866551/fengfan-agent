@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/common"
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -237,6 +238,10 @@ func (h *Handler) ContinueStream(c *gin.Context) {
 			logger.Debug(ctx, "Client connection closed")
 			return
 
+		case <-common.ServerShutdownChan():
+			logger.Debug(ctx, "Server shutting down, closing SSE stream")
+			return
+
 		case <-heartbeat.C:
 			c.SSEvent("message", gin.H{"response_type": "heartbeat"})
 			c.Writer.Flush()
@@ -424,6 +429,14 @@ func (h *Handler) handleAgentEventsForSSE(
 			)
 			return
 
+		case <-common.ServerShutdownChan():
+			log.Infof(
+				"Server shutting down, stopping SSE streaming for session=%s, message=%s",
+				sessionID,
+				assistantMessageID,
+			)
+			return
+
 		case <-heartbeat.C:
 			c.SSEvent("message", gin.H{"response_type": "heartbeat"})
 			c.Writer.Flush()
@@ -534,8 +547,18 @@ func (h *Handler) handleAgentEventsForSSE(
 								}
 								lastOffset = newOff
 							} else {
-								// No events, wait a bit before checking again
-								time.Sleep(100 * time.Millisecond)
+								select {
+								case <-time.After(100 * time.Millisecond):
+								case <-titleTimeout:
+									log.Info("Title wait timeout, closing stream")
+									break titleWaitLoop
+								case <-c.Request.Context().Done():
+									log.Info("Connection closed while waiting for title")
+									return
+								case <-common.ServerShutdownChan():
+									log.Info("Server shutting down while waiting for title")
+									return
+								}
 							}
 						}
 					}

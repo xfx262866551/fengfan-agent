@@ -271,7 +271,7 @@ type WorkflowRun struct {
 	GraphSnapshot   WorkflowGraph           `json:"-" gorm:"column:graph_snapshot;not null"`
 	TenantID        uint64                  `json:"tenant_id" gorm:"not null;index"`
 	SessionID       string                  `json:"session_id,omitempty" gorm:"column:session_id;type:varchar(64);not null;default:''"`
-	RequestID       string                  `json:"request_id,omitempty" gorm:"column:request_id;type:varchar(64);not null;default:''"`
+	RequestID       string                  `json:"request_id,omitempty" gorm:"column:request_id;type:varchar(128);not null;default:''"`
 	TriggerType     string                  `json:"trigger_type" gorm:"type:varchar(32);not null;default:'manual'" extensions:"x-agent"`
 	Status          string                  `json:"status" gorm:"type:varchar(32);not null;default:'pending'" extensions:"x-agent"`
 	Input           WorkflowJSON            `json:"input" gorm:"column:input_json;not null"`

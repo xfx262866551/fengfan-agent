@@ -16,7 +16,7 @@ type APIKeyUsageRecord struct {
 	TenantID     uint64    `json:"tenant_id" gorm:"not null;index:idx_api_key_usage_tenant_time"`
 	AgentID      string    `json:"agent_id" gorm:"type:varchar(128);not null;default:''"`
 	SessionID    string    `json:"session_id,omitempty" gorm:"type:varchar(64);not null;default:''"`
-	RequestID    string    `json:"request_id,omitempty" gorm:"type:varchar(64);not null;default:'';index"`
+	RequestID    string    `json:"request_id,omitempty" gorm:"type:varchar(128);not null;default:'';index"`
 	InputTokens  int       `json:"input_tokens" gorm:"not null;default:0"`
 	OutputTokens int       `json:"output_tokens" gorm:"not null;default:0"`
 	TotalTokens  int       `json:"total_tokens" gorm:"not null;default:0"`

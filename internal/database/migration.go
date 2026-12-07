@@ -116,9 +116,9 @@ func RunMigrationsWithOptions(dsn string, opts MigrationOptions) error {
 			setMigrationState(0, false, wrapped.Error(), false)
 			return wrapped
 		}
+		defer sqlDB.Close()
 		driver, err := sqlite3migrate.WithInstance(sqlDB, &sqlite3migrate.Config{})
 		if err != nil {
-			sqlDB.Close()
 			logger.Errorf(ctx, "Failed to create sqlite3 migrate driver: %v", err)
 			wrapped := fmt.Errorf("failed to create sqlite3 migrate driver: %w", err)
 			setMigrationState(0, false, wrapped.Error(), false)

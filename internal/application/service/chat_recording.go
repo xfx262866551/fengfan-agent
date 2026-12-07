@@ -69,11 +69,27 @@ func (s *ChatRecordingService) pricingSource() PricingSource {
 
 // RecordLLMUsage 落一条 LLM 调用计量（A9 判定面）。
 // 防御式兜底：若误传入 pool:<id> 路由标识，直接拒绝写入；直连路径补齐真实 Provider/Model/单价冻结成本。
+func truncateUsageBytes(val string, maxBytes int) string {
+	if maxBytes <= 0 || len(val) <= maxBytes {
+		return val
+	}
+	end := maxBytes
+	for end > 0 && (val[end]&0xC0) == 0x80 {
+		end--
+	}
+	return val[:end]
+}
+
 func (s *ChatRecordingService) RecordLLMUsage(ctx context.Context, usage *types.LLMUsage) {
-	if usage != nil && types.IsPoolRef(usage.ModelID) {
+	if usage == nil {
+		return
+	}
+	if types.IsPoolRef(usage.ModelID) {
 		logger.Warnf(ctx, "skip direct llm_usage write with pool ref %q", usage.ModelID)
 		return
 	}
+	usage.UserID = truncateUsageBytes(usage.UserID, 64)
+	usage.RequestID = truncateUsageBytes(usage.RequestID, 128)
 	if usage != nil && usage.ModelID != "" {
 		if src := s.pricingSource(); src != nil {
 			lookupCtx := ctx
@@ -107,9 +123,10 @@ func (s *ChatRecordingService) RecordLLMUsage(ctx context.Context, usage *types.
 			}
 		}
 	}
-	if err := s.usageRepo.Create(ctx, usage); err != nil {
-		logger.Errorf(ctx, "llm_usage recording failed: %v", err)
-		return
+	if s.usageRepo != nil {
+		if err := s.usageRepo.Create(ctx, usage); err != nil {
+			logger.Errorf(ctx, "llm_usage recording failed: %v", err)
+		}
 	}
 	s.onRecordedMu.RLock()
 	cb := s.onRecorded
@@ -125,7 +142,7 @@ func (s *ChatRecordingService) RecordNoAnswer(
 	ctx context.Context, tenantID uint64, userID, question, sessionID, channel, reason string,
 ) {
 	rec := &types.NoAnswerRecord{
-		TenantID: tenantID, UserID: userID, Question: question,
+		TenantID: tenantID, UserID: truncateUsageBytes(userID, 64), Question: question,
 		SessionID: sessionID, Channel: channel, Reason: reason,
 	}
 	if err := s.noAnswerRepo.Create(ctx, rec); err != nil {

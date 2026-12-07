@@ -65,7 +65,7 @@ func TestSQLiteMigration000095HardeningAndRollback(t *testing.T) {
 	require.NoError(t, RunMigrationsWithOptions("sqlite3://unused", MigrationOptions{SQLiteDBPath: dbPath}))
 
 	version, dirty := sqliteMigrationState(t, db)
-	require.Equal(t, 95, version)
+	require.Equal(t, expectedSQLiteMigrationVersion, version)
 	require.False(t, dirty)
 
 	// 1. Only latest running eval_runs / eval_deep_runs survived as 'running', older marked 'failed'.
@@ -186,7 +186,7 @@ func TestSQLiteUpgradeFrom000089WithDuplicateRunningRows(t *testing.T) {
 	require.NoError(t, RunMigrationsWithOptions("sqlite3://unused", MigrationOptions{SQLiteDBPath: dbPath}))
 
 	version, dirty := sqliteMigrationState(t, db)
-	require.Equal(t, 95, version)
+	require.Equal(t, expectedSQLiteMigrationVersion, version)
 	require.False(t, dirty)
 
 	var stOld, stNew string

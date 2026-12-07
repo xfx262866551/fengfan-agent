@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
+	secutils "github.com/Tencent/WeKnora/internal/utils"
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
 
@@ -226,10 +230,94 @@ type IMDirectorySyncStatus struct {
 	Summary map[string]any `json:"summary,omitempty"`
 }
 
+const (
+	imDirectorySyncStatusRedisKey = "im_directory_sync:status"
+	imDirectorySyncLockKeyPrefix  = "weknora:im_directory_sync:lock:"
+	imDirectorySyncLockTTL        = 10 * time.Minute
+	imDirectorySyncStatusTTL      = 30 * 24 * time.Hour
+)
+
+// redisCASUnlockScript atomically deletes a distributed lock key only when its
+// value still matches our lease token, preventing an expired/slow holder from
+// deleting another replica's newly acquired lock.
+var redisCASUnlockScript = redis.NewScript(`
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+	return redis.call('DEL', KEYS[1])
+end
+return 0
+`)
+
+type imDirectorySyncStatusSnapshot struct {
+	LastSyncAt string         `json:"last_sync_at,omitempty"`
+	LastError  string         `json:"last_error,omitempty"`
+	Summary    map[string]any `json:"summary,omitempty"`
+	UpdatedAt  time.Time      `json:"updated_at"`
+}
+
+func persistIMDirectorySyncStatus(
+	rdb *redis.Client,
+	provider string,
+	runAt time.Time,
+	result *imDirectorySyncResult,
+	errMsg string,
+) {
+	if rdb == nil {
+		return
+	}
+	provider = strings.TrimSpace(strings.ToLower(provider))
+	if provider == "" {
+		return
+	}
+	if runAt.IsZero() {
+		runAt = time.Now().UTC()
+	} else {
+		runAt = runAt.UTC()
+	}
+	snap := imDirectorySyncStatusSnapshot{
+		LastSyncAt: runAt.Format(time.RFC3339),
+		LastError:  secutils.RedactSecrets(errMsg),
+		Summary:    result.profileSummary(),
+		UpdatedAt:  runAt,
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := rdb.HSet(ctx, imDirectorySyncStatusRedisKey, provider, string(raw)).Err(); err != nil {
+		logger.Warnf(ctx, "[im-directory] failed to persist status snapshot in redis provider=%s: %v", provider, err)
+		return
+	}
+	_ = rdb.Expire(ctx, imDirectorySyncStatusRedisKey, imDirectorySyncStatusTTL).Err()
+}
+
+func loadIMDirectorySyncStatus(rdb *redis.Client, provider string) (*imDirectorySyncStatusSnapshot, bool) {
+	if rdb == nil {
+		return nil, false
+	}
+	provider = strings.TrimSpace(strings.ToLower(provider))
+	if provider == "" {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	raw, err := rdb.HGet(ctx, imDirectorySyncStatusRedisKey, provider).Result()
+	if err != nil || raw == "" {
+		return nil, false
+	}
+	var snap imDirectorySyncStatusSnapshot
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		return nil, false
+	}
+	return &snap, true
+}
+
 // IMDirectorySyncStatusReader 汇总三端状态（供 handler）。
 type IMDirectorySyncStatusReader struct {
 	// syncerOf 返回某渠道的同步引擎（未配置返回 nil）。
 	syncerOf func(provider string) IMOffboardAwareSyncer
+	rdb      *redis.Client
 }
 
 // IMOffboardAwareSyncer 是 status/trigger 需要的同步引擎面。
@@ -244,6 +332,15 @@ func NewIMDirectorySyncStatusReader(
 	syncerOf func(provider string) IMOffboardAwareSyncer,
 ) *IMDirectorySyncStatusReader {
 	return &IMDirectorySyncStatusReader{syncerOf: syncerOf}
+}
+
+// WithRedisClient 注入可选 Redis 客户端以跨副本读取共享同步状态快照（PROD-P2-04）。
+func (r *IMDirectorySyncStatusReader) WithRedisClient(rdb *redis.Client) *IMDirectorySyncStatusReader {
+	if r == nil {
+		return r
+	}
+	r.rdb = rdb
+	return r
 }
 
 // Status 返回某渠道的状态。
@@ -270,6 +367,21 @@ func (r *IMDirectorySyncStatusReader) Status(provider string) IMDirectorySyncSta
 	}
 	status.LastError = lastErr
 	status.Summary = result.profileSummary()
+	if r.rdb != nil {
+		if snap, ok := loadIMDirectorySyncStatus(r.rdb, provider); ok {
+			snapTime := snap.UpdatedAt
+			if snapTime.IsZero() && snap.LastSyncAt != "" {
+				if parsed, err := time.Parse(time.RFC3339, snap.LastSyncAt); err == nil {
+					snapTime = parsed
+				}
+			}
+			if lastRun.IsZero() || (!snapTime.IsZero() && snapTime.After(lastRun)) {
+				status.LastSyncAt = snap.LastSyncAt
+				status.LastError = secutils.RedactSecrets(snap.LastError)
+				status.Summary = snap.Summary
+			}
+		}
+	}
 	return status
 }
 
@@ -290,9 +402,12 @@ func (r *IMDirectorySyncStatusReader) All() []IMDirectorySyncStatus {
 //
 // 用带缓冲的 channel 而不是 sync.Mutex：调用方需要"拿不到就立刻返回 409"
 // 的语义，而不是排队等待——手动触发按钮连点两下应该立刻得到明确反馈。
+// 配置 Redis 客户端时自动叠加 SetNX 租约锁，确保多副本部署下全局单飞（PROD-P2-04）。
 type IMDirectorySyncSingleflight struct {
-	locks map[string]chan struct{}
-	mu    *syncMutex
+	locks   map[string]chan struct{}
+	mu      *syncMutex
+	rdb     *redis.Client
+	lockTTL time.Duration
 }
 
 // syncMutex 是最小互斥面（避免直接依赖 sync 包的类型名冲突）。
@@ -312,9 +427,21 @@ func (m *syncMutex) Unlock() { m.ch <- struct{}{} }
 // NewIMDirectorySyncSingleflight 构造单飞器。
 func NewIMDirectorySyncSingleflight() *IMDirectorySyncSingleflight {
 	return &IMDirectorySyncSingleflight{
-		locks: make(map[string]chan struct{}),
-		mu:    newSyncMutex(),
+		locks:   make(map[string]chan struct{}),
+		mu:      newSyncMutex(),
+		lockTTL: imDirectorySyncLockTTL,
 	}
+}
+
+// WithRedisClient 注入可选 Redis 客户端以支持多副本分布式单飞锁。
+func (f *IMDirectorySyncSingleflight) WithRedisClient(rdb *redis.Client) *IMDirectorySyncSingleflight {
+	if f == nil {
+		return f
+	}
+	f.mu.Lock()
+	f.rdb = rdb
+	f.mu.Unlock()
+	return f
 }
 
 // TryAcquire 尝试占用某渠道；成功返回释放函数，失败（已在跑）返回 nil。
@@ -328,12 +455,48 @@ func (f *IMDirectorySyncSingleflight) TryAcquire(provider string) func() {
 		ch = make(chan struct{}, 1)
 		f.locks[provider] = ch
 	}
+	rdb := f.rdb
+	ttl := f.lockTTL
 	f.mu.Unlock()
+	if ttl <= 0 {
+		ttl = imDirectorySyncLockTTL
+	}
 	select {
 	case ch <- struct{}{}:
-		return func() { <-ch }
 	default:
 		return nil
+	}
+
+	var lockKey, token string
+	redisLocked := false
+	if rdb != nil {
+		lockKey = imDirectorySyncLockKeyPrefix + strings.TrimSpace(strings.ToLower(provider))
+		token = uuid.NewString()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		acquired, err := rdb.SetNX(ctx, lockKey, token, ttl).Result()
+		cancel()
+		if err != nil {
+			logger.Warnf(context.Background(),
+				"[im-directory] redis singleflight SetNX failed for %s (falling back to local lock): %v",
+				provider, err)
+		} else if !acquired {
+			<-ch
+			return nil
+		} else {
+			redisLocked = true
+		}
+	}
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			if redisLocked && rdb != nil {
+				relCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_ = redisCASUnlockScript.Run(relCtx, rdb, []string{lockKey}, token).Err()
+				cancel()
+			}
+			<-ch
+		})
 	}
 }
 

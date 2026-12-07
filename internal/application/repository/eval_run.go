@@ -40,6 +40,21 @@ func (r *EvalRunRepository) StartRun(
 	ctx context.Context, run *types.EvalRun,
 ) (*types.EvalRun, error) {
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now := time.Now().UTC()
+		// 任务229 (PROD-P0-10)：启动新 Stage-1 跑批前先自动收敛同租户超 30 分钟的
+		// 僵死 running 行，避免 Pod 崩溃后租户永久 409 锁死。
+		stage1StaleCutoff := now.Add(-30 * time.Minute)
+		if err := tx.Model(&types.EvalRun{}).
+			Where("tenant_id = ? AND status = ? AND deleted_at IS NULL AND created_at < ?",
+				run.TenantID, types.EvalRunRunning, stage1StaleCutoff).
+			Updates(map[string]any{
+				"status":        types.EvalRunFailed,
+				"error_message": "timed out or interrupted",
+				"finished_at":   &now,
+			}).Error; err != nil {
+			return err
+		}
+
 		var runningRows []types.EvalRun
 		// 按租户隔离：A 租户在跑不该挡住 B 租户（多公司共用一套部署）。
 		query := tx.Where("status = ? AND deleted_at IS NULL AND tenant_id = ?",
@@ -57,7 +72,7 @@ func (r *EvalRunRepository) StartRun(
 		}
 		// Sec 3: 双向共用评测运行锁——若 S2 eval_deep_runs 存在活跃任务（15m 内），同样返回 409。
 		if tx.Migrator().HasTable("eval_deep_runs") {
-			staleCutoff := time.Now().UTC().Add(-15 * time.Minute)
+			staleCutoff := now.Add(-15 * time.Minute)
 			var s2Count int64
 			if err := tx.Table("eval_deep_runs").
 				Where("tenant_id = ? AND status = ? AND created_at >= ?", run.TenantID, types.EvalRunRunning, staleCutoff).
@@ -66,7 +81,7 @@ func (r *EvalRunRepository) StartRun(
 			}
 		}
 		if run.StartedAt.IsZero() {
-			run.StartedAt = time.Now().UTC()
+			run.StartedAt = now
 		}
 		if run.CreatedAt.IsZero() {
 			run.CreatedAt = run.StartedAt

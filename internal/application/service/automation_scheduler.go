@@ -18,28 +18,90 @@ const (
 	automationPruneEvery = time.Hour
 )
 
-// Start schedules automations until ctx ends. Every instance runs it: due
-// automations and queued runs are claimed by compare-and-set in the
-// database, so each run executes once however many instances look.
+func (s *AutomationService) ensureStopChLocked() chan struct{} {
+	if s.stopCh == nil {
+		s.stopCh = make(chan struct{})
+		if s.stopped {
+			close(s.stopCh)
+		}
+	}
+	return s.stopCh
+}
+
+// Start schedules automations until ctx ends or Stop is called.
 func (s *AutomationService) Start(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		return
+	}
+	stopCh := s.ensureStopChLocked()
+	s.wg.Add(1)
+	s.mu.Unlock()
+
+	loopCtx, loopCancel := context.WithCancel(ctx)
 	go func() {
+		select {
+		case <-stopCh:
+			loopCancel()
+		case <-loopCtx.Done():
+		}
+	}()
+
+	go func() {
+		defer s.wg.Done()
+		defer loopCancel()
 		ticker := time.NewTicker(s.cfg.Tick)
 		defer ticker.Stop()
 		var pruned time.Time
 		for {
-			s.tick(ctx)
+			s.tick(loopCtx)
 			if time.Since(pruned) >= automationPruneEvery {
 				pruned = time.Now()
-				s.prune(ctx)
+				s.prune(loopCtx)
 			}
 			select {
-			case <-ctx.Done():
+			case <-loopCtx.Done():
+				return
+			case <-stopCh:
 				return
 			case <-ticker.C:
 			case <-s.wake:
 			}
 		}
 	}()
+}
+
+// Stop halts the automation scheduler, cancels in-flight runs on this instance,
+// and waits for all scheduler and runner goroutines to exit cleanly.
+func (s *AutomationService) Stop() {
+	if s == nil {
+		return
+	}
+	s.stopOnce.Do(func() {
+		s.mu.Lock()
+		s.stopped = true
+		stopCh := s.ensureStopChLocked()
+		select {
+		case <-stopCh:
+		default:
+			close(stopCh)
+		}
+		cancels := make([]context.CancelFunc, 0, len(s.running))
+		for _, cancel := range s.running {
+			if cancel != nil {
+				cancels = append(cancels, cancel)
+			}
+		}
+		s.mu.Unlock()
+		for _, cancel := range cancels {
+			cancel()
+		}
+	})
+	s.wg.Wait()
 }
 
 func (s *AutomationService) tick(ctx context.Context) {
@@ -186,15 +248,27 @@ func (s *AutomationService) startQueued(ctx context.Context, now time.Time) erro
 		default:
 			return nil
 		}
+		s.mu.Lock()
+		if s.stopped {
+			s.mu.Unlock()
+			<-s.slots
+			return nil
+		}
+		s.wg.Add(1)
+		s.mu.Unlock()
 		started, err := s.startRun(ctx, run, now)
 		if err != nil || !started {
+			s.wg.Done()
 			<-s.slots
 			if err != nil {
 				logger.Warnf(ctx, "Start automation run %s: %v", run.ID, err)
 			}
 			continue
 		}
-		go s.execute(ctx, run)
+		go func(r *types.AutomationRun) {
+			defer s.wg.Done()
+			s.execute(ctx, r)
+		}(run)
 	}
 	return nil
 }

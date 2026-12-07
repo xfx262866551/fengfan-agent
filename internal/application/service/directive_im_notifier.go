@@ -2,11 +2,11 @@ package service
 
 import (
 	"context"
-	"os"
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
+	secutils "github.com/Tencent/WeKnora/internal/utils"
 )
 
 // 任务181/A92 返工 P1-5②：IM 卡片投递适配器。
@@ -61,7 +61,7 @@ func urlQueryEscape(raw string) string {
 // 空串是**有意的**：卡片不带链接比带一个 `http://localhost:18080/...`
 // 的坏链接好得多——后者会让员工在 IM 里点到死链，还以为系统坏了。
 func directiveDetailURL(directiveID string) string {
-	base := strings.TrimSpace(os.Getenv("WEKNORA_PUBLIC_BASE_URL"))
+	base := secutils.ResolvePublicBaseURL()
 	path := DirectiveDeepLinkPath(directiveID)
 	if base == "" || path == "" {
 		return ""

@@ -64,7 +64,7 @@ func TestBlockPolicyPredeductPreventsOvershoot(t *testing.T) {
 
 	// Rejected calls must not have incremented inflight beyond 100K.
 	monthKey, _, _ := monthWindowFor(svc.now())
-	k := budgetInflightKey(monthKey, types.BudgetScopeDepartment, "11")
+	k := budgetInflightKey(1, monthKey, types.BudgetScopeDepartment, "11")
 	val, err := rdb.Get(ctx, k).Int64()
 	require.NoError(t, err)
 	assert.Equal(t, int64(100_000), val)

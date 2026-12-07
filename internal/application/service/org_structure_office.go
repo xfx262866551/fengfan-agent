@@ -106,6 +106,10 @@ func (s *orgStructureService) UpdateDepartment(
 		if cfg.Capacity < 0 || cfg.Capacity > 99 {
 			return nil, werrors.NewValidationError("空间额定人数必须在 0..99 之间")
 		}
+		cfg.Description = strings.TrimSpace(cfg.Description)
+		if utf8.RuneCountInString(cfg.Description) > 200 {
+			return nil, werrors.NewValidationError("部门空间简介最长 200 个字符")
+		}
 		if isRootHQ && dept.OfficeConfig != nil {
 			// 根租户同时承载公司品牌字段，更新总部房间配色/风格时必须完整保留品牌字段。
 			cfg.BrandLogoURL = dept.OfficeConfig.BrandLogoURL

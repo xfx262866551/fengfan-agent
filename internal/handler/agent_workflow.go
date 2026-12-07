@@ -10,6 +10,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service"
+	"github.com/Tencent/WeKnora/internal/common"
 	"github.com/Tencent/WeKnora/internal/observability"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
@@ -499,6 +500,8 @@ func (h *AgentWorkflowHandler) StreamRun(c *gin.Context) {
 	for {
 		select {
 		case <-c.Request.Context().Done():
+			return
+		case <-common.ServerShutdownChan():
 			return
 		case <-keepalive.C:
 			_, _ = fmt.Fprint(c.Writer, ": ping\n\n")

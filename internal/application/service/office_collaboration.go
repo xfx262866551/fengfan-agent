@@ -903,6 +903,7 @@ func (s *OfficeCollaborationService) officeZones(
 			if tenant.OfficeConfig.Capacity > 0 {
 				zone.Capacity = tenant.OfficeConfig.Capacity
 			}
+			zone.Description = strings.TrimSpace(tenant.OfficeConfig.Description)
 		}
 		out = append(out, zone)
 	}

@@ -476,7 +476,7 @@ type Message struct {
 	// ID of the session this message belongs to
 	SessionID string `json:"session_id"`
 	// Request identifier for tracking API requests
-	RequestID string `json:"request_id" extensions:"x-agent,x-agent-response"`
+	RequestID string `json:"request_id" gorm:"type:varchar(128)" extensions:"x-agent,x-agent-response"`
 	// Message text content
 	Content string `json:"content" extensions:"x-agent,x-agent-response,x-agent-max-runes=1500"`
 	// Message role: "user", "assistant", "system"

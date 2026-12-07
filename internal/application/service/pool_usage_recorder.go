@@ -145,7 +145,7 @@ func (r *poolUsageRecorder) toRow(ctx context.Context, rec pool.UsageRecord) *ty
 	}
 	row := &types.LLMUsage{
 		TenantID: tenantID,
-		UserID:   userID,
+		UserID:   truncateUsageBytes(userID, 64),
 		// Provider / Model 是**真实成员**的值：渠道名不是上游模型名，
 		// 所以 Model 用 UpstreamModel 而不是 MemberName。
 		Provider:            rec.Provider,
@@ -156,7 +156,7 @@ func (r *poolUsageRecorder) toRow(ctx context.Context, rec pool.UsageRecord) *ty
 		CacheCreationTokens: int64(rec.Usage.CacheWriteTokens),
 		Scene:               scene,
 		SessionID:           sessionID,
-		RequestID:           reqID,
+		RequestID:           truncateUsageBytes(reqID, 128),
 		CreatedAt:           time.Now(),
 		// 任务148 新增：真实成员归因（绝不含 pool:<id>）。
 		ModelID:             rec.MemberID,
@@ -197,15 +197,16 @@ func (r *poolUsageRecorder) run() {
 			}
 			r.freezeCostMicros(lookupCtx, r.pricingSource(), row)
 		}
+		row.UserID = truncateUsageBytes(row.UserID, 64)
+		row.RequestID = truncateUsageBytes(row.RequestID, 128)
 		if err := r.repo.Create(ctx, row); err != nil {
 			logger.Warnf(ctx, "pool usage: write failed (member=%s): %v", row.ModelID, err)
-		} else {
-			r.onRecordedMu.RLock()
-			cb := r.onRecorded
-			r.onRecordedMu.RUnlock()
-			if cb != nil {
-				cb(row)
-			}
+		}
+		r.onRecordedMu.RLock()
+		cb := r.onRecorded
+		r.onRecordedMu.RUnlock()
+		if cb != nil {
+			cb(row)
 		}
 		cancel()
 	}

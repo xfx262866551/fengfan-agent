@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/redis/go-redis/v9"
 )
+
+const webSearchTempKBStateTTL = 7 * 24 * time.Hour
 
 // webSearchStateService implements the WebSearchStateService interface
 type webSearchStateService struct {
@@ -54,6 +57,7 @@ func (s *webSearchStateService) GetWebSearchTempKBState(
 			} else {
 				seenURLs = make(map[string]bool)
 			}
+			_ = s.redisClient.Expire(ctx, stateKey, webSearchTempKBStateTTL).Err()
 			return tempKBID, seenURLs, ids
 		}
 	}
@@ -82,7 +86,7 @@ func (s *webSearchStateService) SaveWebSearchTempKBState(
 		SeenURLs:     seenURLs,
 	}
 	if b, err := json.Marshal(state); err == nil {
-		_ = s.redisClient.Set(ctx, stateKey, b, 0).Err()
+		_ = s.redisClient.Set(ctx, stateKey, b, webSearchTempKBStateTTL).Err()
 	}
 }
 

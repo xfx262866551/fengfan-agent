@@ -57,8 +57,8 @@ func TestAuditR1R2Remediation_QuotaMultiScopeRollbackAndIdempotentRequest(t *tes
 	require.False(t, dec1Repeat.Blocked)
 
 	monthKey, _, _ := monthWindowFor(svc.now())
-	compKey := budgetInflightKey(monthKey, types.BudgetScopeCompany, "1")
-	deptKey := budgetInflightKey(monthKey, types.BudgetScopeDepartment, "11")
+	compKey := budgetInflightKey(1, monthKey, types.BudgetScopeCompany, "1")
+	deptKey := budgetInflightKey(1, monthKey, types.BudgetScopeDepartment, "11")
 	compVal, _ := rdb.Get(ctx, compKey).Int64()
 	deptVal, _ := rdb.Get(ctx, deptKey).Int64()
 	assert.Equal(t, int64(4_000), compVal, "same request_id must reserve company inflight once")

@@ -44,7 +44,7 @@ func (EnterpriseKBColumns) TableName() string { return "knowledge_bases" }
 type NoAnswerRecord struct {
 	ID        string `json:"id"         gorm:"type:varchar(36);primaryKey"`
 	TenantID  uint64 `json:"tenant_id"  gorm:"index:idx_no_answer_tenant_time,priority:1;not null"`
-	UserID    string `json:"user_id"    gorm:"type:varchar(36);index;not null"`
+	UserID    string `json:"user_id"    gorm:"type:varchar(64);index;not null"`
 	Question  string `json:"question"   gorm:"type:text;not null"`
 	SessionID string `json:"session_id" gorm:"type:varchar(64);default:''"`
 	Channel   string `json:"channel"    gorm:"type:varchar(32);default:'web'"`
@@ -223,7 +223,7 @@ func (ExternalOrgNode) TableName() string { return "external_org_nodes" }
 type LLMUsage struct {
 	ID                  string    `json:"id"         gorm:"type:varchar(36);primaryKey"`
 	TenantID            uint64    `json:"tenant_id"  gorm:"index:idx_llm_usage_tenant_time,priority:1;not null"`
-	UserID              string    `json:"user_id"    gorm:"type:varchar(36);index"`
+	UserID              string    `json:"user_id"    gorm:"type:varchar(64);index"`
 	Provider            string    `json:"provider"   gorm:"type:varchar(64);not null"`
 	Model               string    `json:"model"      gorm:"type:varchar(128)"`
 	InputTokens         int64     `json:"input_tokens"        gorm:"not null;default:0"`
@@ -234,7 +234,7 @@ type LLMUsage struct {
 	WebFetchRequests    int       `json:"web_fetch_requests"  gorm:"not null;default:0"`
 	Scene               string    `json:"scene"      gorm:"type:varchar(64);index"`
 	SessionID           string    `json:"session_id" gorm:"type:varchar(64)"`
-	RequestID           string    `json:"request_id,omitempty" gorm:"column:request_id;type:varchar(64);not null;default:''"`
+	RequestID           string    `json:"request_id,omitempty" gorm:"column:request_id;type:varchar(128);not null;default:''"`
 	CreatedAt           time.Time `json:"created_at" gorm:"index:idx_llm_usage_tenant_time,priority:2"`
 
 	// 任务148/149 增量列（全部可空/默认 0，历史数据不破）。

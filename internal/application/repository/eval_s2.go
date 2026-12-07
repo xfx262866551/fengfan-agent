@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -60,15 +61,21 @@ func hydrateCandidate(c *types.EvalPromptCandidate) {
 
 // RecoverInterruptedRuns marks any stale running deep-eval rows from a prior process crash/restart
 // as failed so a server restart never leaves a permanent 409 lock.
+//
+// In distributed multi-replica mode (REDIS_ADDR set), only rows older than 15 minutes are recovered
+// so a newly booting/rolling replica never clobbers live S2 runs executing on peer replicas (PROD-P0-10).
 func (r *EvalS2Repository) RecoverInterruptedRuns(ctx context.Context) error {
 	now := time.Now().UTC()
-	return r.db.WithContext(ctx).Model(&types.EvalDeepRun{}).
-		Where("status = ?", types.EvalRunRunning).
-		Updates(map[string]any{
-			"status":        types.EvalRunFailed,
-			"error_message": "interrupted by server restart",
-			"finished_at":   now,
-		}).Error
+	q := r.db.WithContext(ctx).Model(&types.EvalDeepRun{}).
+		Where("status = ?", types.EvalRunRunning)
+	if strings.TrimSpace(os.Getenv("REDIS_ADDR")) != "" {
+		q = q.Where("created_at < ?", now.Add(-15*time.Minute))
+	}
+	return q.Updates(map[string]any{
+		"status":        types.EvalRunFailed,
+		"error_message": "interrupted by server restart",
+		"finished_at":   now,
+	}).Error
 }
 
 // StartDeepRun atomically checks for any active running evaluation (both S2 eval_deep_runs and Phase 2b eval_runs)
