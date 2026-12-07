@@ -95,11 +95,11 @@ test('链接伪协议只能由 DOMPurify 拦——所以净化层不可绕过（
   )
   assert.match(
     pageHtmlBlock,
-    /renderDocumentPreviewMarkdown\(raw\)/,
+    /renderDocumentPreviewMarkdown\((?:raw|preprocessed)\)/,
     '必须用默认（安全）净化器，不得传透传函数',
   )
   assert.ok(
-    !/renderDocumentPreviewMarkdown\(raw,\s*\(/.test(pageHtmlBlock),
+    !/renderDocumentPreviewMarkdown\([^,]+,\s*\(/.test(pageHtmlBlock),
     '不得给 PortalView 传自定义净化器（那会绕过 DOMPurify）',
   )
 })
@@ -137,7 +137,7 @@ test('PortalView 的 pageHtml 走渲染器且不外露后端原文', () => {
     portalView.indexOf('const pageHtml') + 600,
   )
   assert.ok(block.length > 0, '必须存在 pageHtml 计算属性')
-  assert.match(block, /renderDocumentPreviewMarkdown\(raw\)/, '必须经渲染器')
+  assert.match(block, /renderDocumentPreviewMarkdown\((?:raw|preprocessed)\)/, '必须经渲染器')
   // 空内容短路：避免 marked 对空串产出 `<p></p>`。
   assert.match(block, /if \(!raw\) return ''/, '空内容必须短路为空串')
 })
@@ -145,7 +145,7 @@ test('PortalView 的 pageHtml 走渲染器且不外露后端原文', () => {
 test('模板用 v-html 绑定 pageHtml（不再裸文本插值）', () => {
   assert.match(
     portalView,
-    /<div class="portal-page__content markdown-body" v-html="pageHtml"><\/div>/,
+    /<div\b[^>]*\bclass="portal-page__content markdown-body"[^>]*\bv-html="pageHtml"[^>]*><\/div>/,
     '正文必须 v-html 绑定净化后的 HTML',
   )
   assert.ok(

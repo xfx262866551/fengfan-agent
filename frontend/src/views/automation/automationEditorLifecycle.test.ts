@@ -31,7 +31,7 @@ function setup(t: TestContext, api: Record<string, unknown> = {}) {
     '@/api/external-datasource': { listExternalDataSources: async () => ({ data: [] }) },
     '@/api/assistant': { ASSISTANT_ACCESS_LEVELS: ['read_only', 'confirm', 'auto_write'] },
     '@/stores/ui': { useUIStore: () => ({ openSettings() {} }) },
-    '@/stores/auth': { useAuthStore: () => ({ currentTenantId: 1 }) },
+    '@/stores/auth': { useAuthStore: () => ({ currentTenantId: 1, effectiveTenantId: 1, hasRole: () => true, isCompanyAdmin: false }) },
     '@/utils/automationSchedule': schedule,
     '@/composables/useModalShell': { useModalShell: () => ({ markClean() { clean++ }, requestClose() {} }) },
   }, { visible: false, automation: null,

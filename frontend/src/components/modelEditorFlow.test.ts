@@ -547,6 +547,7 @@ for (const edit of [false, true]) {
       currentModelType: { value: 'chat' }, editingModel: { value: edit ? { id: 'saved-model' } : null },
       getModelType: () => 'KnowledgeQA', t: (key: string) => key,
       createModel: api, updateModelAPI: api,
+      rootModelRequestConfig: () => undefined,
       MessagePlugin: { success() {}, error() {}, warning() {} }, loadModels: async () => {},
     })
     const valid = { modelName: 'model', source: 'remote', baseUrl: 'https://example.com/v1' }
@@ -870,6 +871,7 @@ test('parent save serializes extra_config, spec.compat and max_output_tokens fro
     currentModelType: { value: 'chat' }, editingModel: { value: null },
     getModelType: () => 'KnowledgeQA', t: (key: string) => key,
     createModel: async (data: any) => { payloads.push(data) }, updateModelAPI: async () => {},
+    rootModelRequestConfig: () => undefined,
     MessagePlugin: { success() {}, error() {}, warning() {} }, loadModels: async () => {},
   })
   await save({
@@ -900,6 +902,7 @@ test('parent save sends an empty extra_config so cleared vendor fields really cl
     getModelType: () => 'KnowledgeQA', t: (key: string) => key,
     createModel: async (data: any) => { creates.push(data) },
     updateModelAPI: async (_id: string, data: any) => { updates.push(data) },
+    rootModelRequestConfig: () => undefined,
     MessagePlugin: { success() {}, error() {}, warning() {} }, loadModels: async () => {},
   })
   await save({
