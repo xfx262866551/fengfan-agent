@@ -254,8 +254,11 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             "TestTenantAPIKeyStringArraySQLiteTextScan",
             "TestStreamingOutputSanitizer",
             "TestTask224",
+            "TestTask228",
             "task223AuditFixes.test.ts",
             "task224StageCClosure.test.ts",
+            "task228CrossAuditC.test.ts",
+            "task228CrossAuditD.test.ts",
             "helm/tests/test_enterprise_baseline.py",
             "test_*.py",
         )
