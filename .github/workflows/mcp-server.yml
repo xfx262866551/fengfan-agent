@@ -97,11 +97,14 @@ jobs:
     name: Publish to PyPI
     needs: build
     runs-on: ubuntu-latest
-    # Publish on push to main, manual runs (main/tags only), and release tags — never on PRs.
+    # Publish on push to main, manual runs (main/tags only), and release tags — never on PRs,
+    # and only on upstream Tencent/WeKnora (or when explicitly opted in via ENABLE_PYPI_PUBLISH=true).
     if: >-
       github.event_name != 'pull_request' &&
+      (github.repository == 'Tencent/WeKnora' || vars.ENABLE_PYPI_PUBLISH == 'true') &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/mcp-server-v'))
     permissions:
+      contents: read
       id-token: write
     environment:
       name: pypi
