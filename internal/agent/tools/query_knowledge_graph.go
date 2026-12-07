@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -741,7 +742,7 @@ func (t *QueryKnowledgeGraphTool) graphEvidenceBatch(
 			knowledgeIDs = append(knowledgeIDs, c.KnowledgeID)
 		}
 	}
-	titles, err := t.knowledgeTitles(ctx, knowledgeIDs)
+	titles, err := t.knowledgeTitles(ctx, kbID, knowledgeIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -807,9 +808,10 @@ func (t *QueryKnowledgeGraphTool) graphEvidenceResults(
 	return results, nil
 }
 
-// knowledgeTitles returns the titles of the knowledge IDs that still exist.
+// knowledgeTitles returns the titles of the knowledge IDs that still exist,
+// enforcing expiry_retrieval_policy=exclude and per-document ACL rules (PROD-P0-02).
 // Missing document services fail closed rather than accepting unchecked chunks.
-func (t *QueryKnowledgeGraphTool) knowledgeTitles(ctx context.Context, ids []string) (map[string]string, error) {
+func (t *QueryKnowledgeGraphTool) knowledgeTitles(ctx context.Context, kbID string, ids []string) (map[string]string, error) {
 	titles := make(map[string]string, len(ids))
 	ids = dedupNonEmptyStrings(ids)
 	if len(ids) == 0 {
@@ -818,15 +820,48 @@ func (t *QueryKnowledgeGraphTool) knowledgeTitles(ctx context.Context, ids []str
 	if t.scopeKnowledgeService == nil {
 		return nil, fmt.Errorf("knowledge service is unavailable for graph evidence validation")
 	}
+	excludeExpired := false
+	if kbID != "" && t.knowledgeService != nil {
+		if kb, kbErr := t.knowledgeService.GetKnowledgeBaseByIDForCaller(ctx, kbID); kbErr == nil && kb != nil {
+			excludeExpired = types.NormalizeExpiryRetrievalPolicy(kb.ExpiryRetrievalPolicy) == types.ExpiryPolicyExclude
+		}
+	}
+	var deniedSet map[string]struct{}
+	if kbID != "" {
+		if lister, ok := t.scopeKnowledgeService.(interfaces.DocumentACLDeniedLister); ok && lister != nil {
+			denied, aclErr := lister.DeniedKnowledgeIDsForCaller(ctx, []string{kbID})
+			if aclErr != nil {
+				return nil, fmt.Errorf("failed to check document ACL for graph evidence: %w", aclErr)
+			}
+			if len(denied) > 0 {
+				deniedSet = make(map[string]struct{}, len(denied))
+				for _, did := range denied {
+					if did != "" {
+						deniedSet[did] = struct{}{}
+					}
+				}
+			}
+		}
+	}
 	tenantID, _ := types.TenantIDFromContext(ctx)
 	knowledges, err := t.scopeKnowledgeService.GetKnowledgeBatchWithSharedAccess(ctx, tenantID, ids)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load documents: %w", err)
 	}
+	nowUTC := time.Now().UTC()
 	for _, k := range knowledges {
-		if k != nil {
-			titles[k.ID] = k.Title
+		if k == nil {
+			continue
 		}
+		if len(deniedSet) > 0 {
+			if _, denied := deniedSet[k.ID]; denied {
+				continue
+			}
+		}
+		if excludeExpired && k.ExpiresAt != nil && !k.ExpiresAt.After(nowUTC) {
+			continue
+		}
+		titles[k.ID] = k.Title
 	}
 	return titles, nil
 }

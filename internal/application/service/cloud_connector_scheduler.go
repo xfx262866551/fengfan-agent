@@ -18,7 +18,15 @@ const (
 	defaultCloudConnectorPollInterval = 1 * time.Minute
 	cloudConnectorSyncRunTimeout      = 5 * time.Minute
 	cloudConnectorLockKeyPrefix       = "weknora:cloud_connector:sync_lock:"
+	cloudConnectorMaxConcurrency      = 4
+	cloudConnectorBaseBackoff         = 2 * time.Minute
+	cloudConnectorMaxBackoff          = 60 * time.Minute
 )
+
+type cloudConnectorBackoffState struct {
+	consecutiveFailures int
+	nextRetryAt         time.Time
+}
 
 // CloudConnectorScheduledSyncer is the narrow sync port invoked by CloudConnectorScheduler.
 type CloudConnectorScheduledSyncer interface {
@@ -34,8 +42,11 @@ type CloudConnectorScheduler struct {
 	nowFn      func() time.Time
 	instanceID string
 
-	inFlightMu sync.Mutex
-	inFlight   map[string]struct{}
+	inFlightMu     sync.Mutex
+	inFlight       map[string]struct{}
+	backoffMu      sync.Mutex
+	backoff        map[string]cloudConnectorBackoffState
+	maxConcurrency int
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -53,15 +64,17 @@ func NewCloudConnectorScheduler(
 	redisClient *redis.Client,
 ) *CloudConnectorScheduler {
 	return &CloudConnectorScheduler{
-		repo:       repo,
-		syncer:     syncer,
-		redis:      redisClient,
-		interval:   defaultCloudConnectorPollInterval,
-		nowFn:      time.Now,
-		instanceID: uuid.NewString(),
-		inFlight:   make(map[string]struct{}),
-		stopCh:     make(chan struct{}),
-		doneCh:     make(chan struct{}),
+		repo:           repo,
+		syncer:         syncer,
+		redis:          redisClient,
+		interval:       defaultCloudConnectorPollInterval,
+		nowFn:          time.Now,
+		instanceID:     uuid.NewString(),
+		inFlight:       make(map[string]struct{}),
+		backoff:        make(map[string]cloudConnectorBackoffState),
+		maxConcurrency: cloudConnectorMaxConcurrency,
+		stopCh:         make(chan struct{}),
+		doneCh:         make(chan struct{}),
 	}
 }
 
@@ -148,7 +161,8 @@ func (s *CloudConnectorScheduler) loop() {
 	}
 }
 
-// RunOnce scans enabled connectors once and executes incremental sync for every due connector.
+// RunOnce scans enabled connectors once and executes incremental sync for every due connector
+// with bounded concurrency and exponential backoff for failing connectors (PROD-P2-05).
 func (s *CloudConnectorScheduler) RunOnce(ctx context.Context) int {
 	if s == nil || s.repo == nil || s.syncer == nil {
 		return 0
@@ -165,30 +179,92 @@ func (s *CloudConnectorScheduler) RunOnce(ctx context.Context) int {
 		return 0
 	}
 	now := s.now()
-	ran := 0
+	due := make([]*types.CloudKnowledgeConnector, 0, len(connectors))
 	for _, conn := range connectors {
-		if ctx.Err() != nil {
-			break
-		}
 		if !IsConnectorDue(conn, now) {
 			continue
+		}
+		if s.isInBackoff(conn.ID, now) {
+			continue
+		}
+		due = append(due, conn)
+	}
+	if len(due) == 0 {
+		return 0
+	}
+	conc := s.maxConcurrency
+	if conc <= 0 {
+		conc = cloudConnectorMaxConcurrency
+	}
+	sem := make(chan struct{}, conc)
+	var (
+		wg  sync.WaitGroup
+		ran atomic.Int64
+	)
+	for _, conn := range due {
+		if ctx.Err() != nil {
+			break
 		}
 		release, acquired := s.acquireConnectorLock(ctx, conn.ID)
 		if !acquired {
 			continue
 		}
-		runCtx, cancel := context.WithTimeout(ctx, cloudConnectorSyncRunTimeout)
-		syncErr := s.syncer.SyncConnectorScheduled(runCtx, conn)
-		cancel()
-		release()
-		if syncErr != nil {
-			logger.Warnf(ctx, "[cloud-connector-scheduler] sync connector %s (%s) failed: %v",
-				conn.ID, conn.Provider, syncErr)
-			continue
-		}
-		ran++
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(c *types.CloudKnowledgeConnector, rel func()) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			defer rel()
+			runCtx, cancel := context.WithTimeout(ctx, cloudConnectorSyncRunTimeout)
+			syncErr := s.syncer.SyncConnectorScheduled(runCtx, c)
+			cancel()
+			if syncErr != nil {
+				s.recordFailureBackoff(c.ID, s.now())
+				logger.Warnf(ctx, "[cloud-connector-scheduler] sync connector %s (%s) failed: %v",
+					c.ID, c.Provider, syncErr)
+				return
+			}
+			s.clearFailureBackoff(c.ID)
+			ran.Add(1)
+		}(conn, release)
 	}
-	return ran
+	wg.Wait()
+	return int(ran.Load())
+}
+
+func (s *CloudConnectorScheduler) isInBackoff(id string, now time.Time) bool {
+	s.backoffMu.Lock()
+	defer s.backoffMu.Unlock()
+	if st, ok := s.backoff[id]; ok && now.Before(st.nextRetryAt) {
+		return true
+	}
+	return false
+}
+
+func (s *CloudConnectorScheduler) recordFailureBackoff(id string, now time.Time) {
+	s.backoffMu.Lock()
+	defer s.backoffMu.Unlock()
+	if s.backoff == nil {
+		s.backoff = make(map[string]cloudConnectorBackoffState)
+	}
+	st := s.backoff[id]
+	st.consecutiveFailures++
+	shift := st.consecutiveFailures - 1
+	if shift > 6 {
+		shift = 6
+	}
+	delay := cloudConnectorBaseBackoff << shift
+	if delay > cloudConnectorMaxBackoff {
+		delay = cloudConnectorMaxBackoff
+	}
+	st.nextRetryAt = now.Add(delay)
+	s.backoff[id] = st
+}
+
+func (s *CloudConnectorScheduler) clearFailureBackoff(id string) {
+	s.backoffMu.Lock()
+	defer s.backoffMu.Unlock()
+	delete(s.backoff, id)
 }
 
 func (s *CloudConnectorScheduler) acquireConnectorLock(ctx context.Context, id string) (func(), bool) {

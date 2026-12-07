@@ -34,7 +34,7 @@ func (r *graphSearchEvidenceRepository) GetGraphSourceChunks(
 	// unbounded content or doing a second, racy metadata-to-content lookup.
 	err := r.db.WithContext(ctx).Table("chunks AS c").
 		Select(`c.id, c.tenant_id, c.knowledge_base_id, c.knowledge_id,
-			c.chunk_index, c.start_at, c.end_at,
+			c.chunk_index, c.start_at, c.end_at, k.expires_at,
 			SUBSTR(c.content, 1, ?) AS content, SUBSTR(k.title, 1, 513) AS title`,
 			types.GraphSearchMaxContentRunes+1).
 		Joins(`JOIN knowledges AS k ON k.id = c.knowledge_id

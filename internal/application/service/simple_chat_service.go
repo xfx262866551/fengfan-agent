@@ -177,12 +177,12 @@ func (s *SimpleChatService) ExecuteChat(
 		userQuery = "请分析附图内容并回答。"
 	}
 
-	// P0-6: External API callers must NOT override or inject system instructions;
-	// caller-supplied "system" role messages are intentionally dropped, and all user turns
-	// pass through Phase 1c prompt-injection filtering before session creation or LLM execution.
+	// P0-6 + PROD-P0-03: External API callers must NOT override or inject system instructions;
+	// caller-supplied "system" role messages are intentionally dropped, and ALL non-system
+	// history/user messages pass through Phase 1c prompt-injection filtering before persistence or LLM execution.
 	effectiveQuery := userQuery
 	for i := 0; i <= lastUserIdx; i++ {
-		if strings.EqualFold(strings.TrimSpace(messages[i].Role), "user") {
+		if !strings.EqualFold(strings.TrimSpace(messages[i].Role), "system") {
 			if txt := strings.TrimSpace(messages[i].Content); txt != "" {
 				if gErr := CheckAgentInputGuardrail(ctx, s.systemSettings, s.auditSvc, txt, "s3_openai_api", ""); gErr != nil {
 					return nil, gErr
@@ -190,6 +190,7 @@ func (s *SimpleChatService) ExecuteChat(
 			}
 		}
 	}
+	ctx = types.WithInputGuardrailChecked(ctx)
 
 	// P1-16: Reuse a deterministic session when caller supplies user/session key or multi-turn history,
 	// preventing unbounded sessions-table growth and keeping S4 A/B bucketing sticky across turns.

@@ -967,10 +967,10 @@ func (s *knowledgeService) createKnowledgeFromPassageInternal(ctx context.Contex
 	}
 	logger.Infof(ctx, "Knowledge base ID: %s, passage count: %d", kbID, len(passage))
 
-	// 验证段落内容安全性
+	// 验证段落内容合法性（保留技术代码与 HTML 片段，仅拦截控制字符与非法 UTF-8；PROD-P0-07）
 	safePassages := make([]string, 0, len(passage))
 	for i, p := range passage {
-		safePassage, isValid := secutils.ValidateInput(p)
+		safePassage, isValid := secutils.ValidateInputSyntax(p)
 		if !isValid {
 			logger.Errorf(ctx, "Invalid passage content at index %d", i)
 			return nil, werrors.NewValidationError(fmt.Sprintf("段落 %d 包含非法内容", i+1))

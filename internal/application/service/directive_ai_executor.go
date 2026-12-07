@@ -208,7 +208,8 @@ func (e *RealDirectiveAIExecutor) executeAgent(
 					err = fmt.Errorf("agent panicked: %v", p)
 				}
 			}()
-			return e.sessions.AgentQA(runCtx, &types.QARequest{
+			unattendedCtx := types.WithMCPOAuthNonInteractive(runCtx)
+			return e.sessions.AgentQA(unattendedCtx, &types.QARequest{
 				Session:            createdSession,
 				Query:              query,
 				AssistantMessageID: answer.ID,
@@ -216,7 +217,7 @@ func (e *RealDirectiveAIExecutor) executeAgent(
 				CustomAgent:        &agentCopy,
 				SummaryModelID:     agentCopy.Config.ModelID,
 				WebSearchEnabled:   agentCopy.Config.WebSearchEnabled,
-				Mode:               types.RunModeAttended,
+				Mode:               types.RunModeUnattended,
 			}, bus)
 		}()
 
@@ -389,7 +390,8 @@ func (e *RealDirectiveAIExecutor) executeAutomation(
 						err = fmt.Errorf("automation directive panicked: %v", p)
 					}
 				}()
-				return e.sessions.AgentQA(runCtx, &types.QARequest{
+				unattendedCtx := types.WithMCPOAuthNonInteractive(runCtx)
+				return e.sessions.AgentQA(unattendedCtx, &types.QARequest{
 					Session:            createdSession,
 					Query:              query,
 					AssistantMessageID: answer.ID,
@@ -397,7 +399,7 @@ func (e *RealDirectiveAIExecutor) executeAutomation(
 					CustomAgent:        autoAgent,
 					SummaryModelID:     modelID,
 					WebSearchEnabled:   autoAgent.Config.WebSearchEnabled,
-					Mode:               types.RunModeAttended,
+					Mode:               types.RunModeUnattended,
 				}, bus)
 			}()
 

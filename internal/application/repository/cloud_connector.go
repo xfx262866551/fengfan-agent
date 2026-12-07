@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -225,4 +226,57 @@ func (r *CloudConnectorRepository) ListRestrictedRulesByKBIDs(
 		return nil, err
 	}
 	return rows, nil
+}
+
+// ResolveExternalDeptTenantID maps an external IM department ID (e.g. Feishu/DingTalk/WeCom)
+// to the internal active WeKnora department tenant_id via `external_org_nodes` (Task 230 / PROD-P0-01).
+func (r *CloudConnectorRepository) ResolveExternalDeptTenantID(
+	ctx context.Context, source, externalDeptID string,
+) (uint64, bool, error) {
+	if r == nil || r.db == nil {
+		return 0, false, nil
+	}
+	src := strings.ToLower(strings.TrimSpace(source))
+	extID := strings.TrimSpace(externalDeptID)
+	if src == "" || extID == "" {
+		return 0, false, nil
+	}
+	var node types.ExternalOrgNode
+	err := r.db.WithContext(ctx).
+		Where("source = ? AND external_dept_id = ? AND tenant_id > 0", src, extID).
+		First(&node).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return 0, false, nil
+		}
+		// Graceful fallback in minimal unit-test SQLite DBs without external_org_nodes table.
+		if strings.Contains(strings.ToLower(err.Error()), "no such table") ||
+			strings.Contains(strings.ToLower(err.Error()), "does not exist") {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	if node.TenantID == 0 {
+		return 0, false, nil
+	}
+	return node.TenantID, true, nil
+}
+
+// IsUserActive returns whether the specified user is active; returns (true, false) if users table is absent.
+func (r *CloudConnectorRepository) IsUserActive(ctx context.Context, userID string) (bool, bool) {
+	if r == nil || r.db == nil || strings.TrimSpace(userID) == "" {
+		return true, false
+	}
+	var row struct {
+		IsActive bool `gorm:"column:is_active"`
+	}
+	err := r.db.WithContext(ctx).
+		Table("users").
+		Select("is_active").
+		Where("id = ? AND deleted_at IS NULL", strings.TrimSpace(userID)).
+		Take(&row).Error
+	if err != nil {
+		return true, false
+	}
+	return row.IsActive, true
 }

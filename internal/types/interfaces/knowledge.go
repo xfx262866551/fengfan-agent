@@ -16,6 +16,12 @@ type DocumentACLGuard interface {
 	CheckDocumentACL(ctx context.Context, kbID, knowledgeID string) error
 }
 
+// DocumentACLDeniedLister is a narrow optional capability for resolving document IDs
+// denied to the caller across one or more KnowledgeBases (Task 230 / PROD-P0-02).
+type DocumentACLDeniedLister interface {
+	DeniedKnowledgeIDsForCaller(ctx context.Context, kbIDs []string) ([]string, error)
+}
+
 // KnowledgeService defines the interface for knowledge services.
 type KnowledgeService interface {
 	// ReplaceKnowledgeFromDataSource atomically retires the previous row and inserts

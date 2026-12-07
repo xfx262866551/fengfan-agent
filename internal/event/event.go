@@ -125,6 +125,20 @@ type EventBus struct {
 	mu        sync.RWMutex
 	handlers  map[EventType][]EventHandler
 	asyncMode bool // 是否异步处理事件
+	parent    *EventBus
+	transform func(context.Context, Event) (Event, bool)
+}
+
+// WrapWithTransform returns a lightweight proxy EventBus that transforms or filters
+// every emitted event synchronously before forwarding to eb (preserving subscriptions on eb).
+func (eb *EventBus) WrapWithTransform(fn func(context.Context, Event) (Event, bool)) *EventBus {
+	if eb == nil || fn == nil {
+		return eb
+	}
+	return &EventBus{
+		parent:    eb,
+		transform: fn,
+	}
 }
 
 // NewEventBus creates a new EventBus instance
@@ -146,6 +160,10 @@ func NewAsyncEventBus() *EventBus {
 // On registers an event handler for a specific event type
 // Multiple handlers can be registered for the same event type
 func (eb *EventBus) On(eventType EventType, handler EventHandler) {
+	if eb.parent != nil {
+		eb.parent.On(eventType, handler)
+		return
+	}
 	eb.mu.Lock()
 	defer eb.mu.Unlock()
 
@@ -154,6 +172,10 @@ func (eb *EventBus) On(eventType EventType, handler EventHandler) {
 
 // Off removes all handlers for a specific event type
 func (eb *EventBus) Off(eventType EventType) {
+	if eb.parent != nil {
+		eb.parent.Off(eventType)
+		return
+	}
 	eb.mu.Lock()
 	defer eb.mu.Unlock()
 
@@ -167,6 +189,16 @@ func (eb *EventBus) Emit(ctx context.Context, event Event) error {
 	// Auto-generate ID if not provided (from source)
 	if event.ID == "" {
 		event.ID = uuid.New().String()
+	}
+	if eb.parent != nil {
+		if eb.transform != nil {
+			var keep bool
+			event, keep = eb.transform(ctx, event)
+			if !keep {
+				return nil
+			}
+		}
+		return eb.parent.Emit(ctx, event)
 	}
 
 	eb.mu.RLock()
@@ -217,6 +249,16 @@ func (eb *EventBus) EmitAndWait(ctx context.Context, event Event) error {
 	if event.ID == "" {
 		event.ID = uuid.New().String()
 	}
+	if eb.parent != nil {
+		if eb.transform != nil {
+			var keep bool
+			event, keep = eb.transform(ctx, event)
+			if !keep {
+				return nil
+			}
+		}
+		return eb.parent.EmitAndWait(ctx, event)
+	}
 
 	eb.mu.RLock()
 	handlers, exists := eb.handlers[event.Type]
@@ -262,6 +304,9 @@ func (eb *EventBus) EmitAndWait(ctx context.Context, event Event) error {
 
 // HasHandlers checks if there are any handlers registered for an event type
 func (eb *EventBus) HasHandlers(eventType EventType) bool {
+	if eb.parent != nil {
+		return eb.parent.HasHandlers(eventType)
+	}
 	eb.mu.RLock()
 	defer eb.mu.RUnlock()
 
@@ -271,6 +316,9 @@ func (eb *EventBus) HasHandlers(eventType EventType) bool {
 
 // GetHandlerCount returns the number of handlers for a specific event type
 func (eb *EventBus) GetHandlerCount(eventType EventType) int {
+	if eb.parent != nil {
+		return eb.parent.GetHandlerCount(eventType)
+	}
 	eb.mu.RLock()
 	defer eb.mu.RUnlock()
 
@@ -282,6 +330,10 @@ func (eb *EventBus) GetHandlerCount(eventType EventType) int {
 
 // Clear removes all event handlers
 func (eb *EventBus) Clear() {
+	if eb.parent != nil {
+		eb.parent.Clear()
+		return
+	}
 	eb.mu.Lock()
 	defer eb.mu.Unlock()
 

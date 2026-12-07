@@ -68,6 +68,15 @@ func TestStageAFeishuVerifyCallbackEnforcesSignatureAndReplayWindow(t *testing.T
 	c3.Request.Header.Set("X-Lark-Request-Nonce", nonce)
 	c3.Request.Header.Set("X-Lark-Signature", fmt.Sprintf("%x", sumValid))
 	assert.NoError(t, adapter.VerifyCallback(c3))
+
+	// 4. Plaintext downgrade without "encrypt" when encryptKey is configured MUST fail VerifyCallback & ParseCallback (PROD-P1-12)
+	plainEvent := `{"header":{"token":"v-tok","event_type":"im.message.receive_v1"}}`
+	w4 := httptest.NewRecorder()
+	c4, _ := gin.CreateTestContext(w4)
+	c4.Request = httptest.NewRequest(http.MethodPost, "/callback", bytes.NewBufferString(plainEvent))
+	assert.Error(t, adapter.VerifyCallback(c4))
+	_, parseErr := adapter.ParseCallback(c4)
+	assert.Error(t, parseErr)
 }
 
 func TestStageAFeishuHandleURLVerificationBlocksPlaintextDowngradeAndBadToken(t *testing.T) {

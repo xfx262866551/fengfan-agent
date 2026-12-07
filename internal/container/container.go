@@ -865,6 +865,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		kgSvc interfaces.KnowledgeService,
 		chunkSvc interfaces.ChunkService,
 		wikiSvc interfaces.WikiPageService,
+		graphSvc interfaces.GraphSearchService,
 		shareSvc interfaces.AgentShareService,
 		tenantRepo interfaces.TenantRepository,
 		cloudSvc *service.CloudConnectorService,
@@ -873,6 +874,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		service.WireKnowledgeServiceDocumentACL(kgSvc, cloudSvc)
 		service.WireChunkServiceDocumentACL(chunkSvc, cloudSvc)
 		service.WireWikiPageServiceDocumentACL(wikiSvc, cloudSvc)
+		service.WireGraphSearchDocumentACL(graphSvc, cloudSvc)
 		service.WireAgentShareTenantRepository(shareSvc, tenantRepo)
 	}))
 	must(container.Provide(func(
@@ -1863,8 +1865,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(func(
 		pvs *service.AgentPromptVersionService,
 		sessionTarget service.SessionWorkspaceCleanerTarget,
+		settingSvc interfaces.SystemSettingService,
+		auditSvc interfaces.AuditLogService,
 	) {
 		sessionTarget.SetPromptVersionService(pvs)
+		sessionTarget.SetGuardrailDependencies(settingSvc, auditSvc)
 	}))
 	// S3: 为 TenantHandler 注入 CustomAgentService，在创建/更新 API Key 时校验 agent_ids 归属。
 	must(container.Invoke(func(th *handler.TenantHandler, agentSvc interfaces.CustomAgentService) {

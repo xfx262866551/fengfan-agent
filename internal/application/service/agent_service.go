@@ -1944,7 +1944,11 @@ func (s *agentService) registerTools(
 			// this tool needs no owner argument and none can be supplied.
 			toolToRegister = tools.NewSearchMemoryTool(s.memoryService)
 		case tools.ToolDatabaseQuery:
-			toolToRegister = tools.NewDatabaseQueryTool(s.db, config.SearchTargets)
+			dbTool := tools.NewDatabaseQueryTool(s.db, config.SearchTargets)
+			if lister, ok := s.knowledgeService.(interfaces.DocumentACLDeniedLister); ok && lister != nil {
+				dbTool.WithDocumentACLLister(lister)
+			}
+			toolToRegister = dbTool
 		case tools.ToolWebSearch:
 			toolToRegister = tools.NewWebSearchTool(webClient, config.WebSearchMaxResults)
 			logger.Infof(ctx, "Registered web_search tool for session: %s, maxResults: %d, providerID: %s", sessionID, config.WebSearchMaxResults, config.WebSearchProviderID)

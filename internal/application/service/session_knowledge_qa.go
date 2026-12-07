@@ -27,6 +27,15 @@ func (s *sessionService) KnowledgeQA(
 	eventBus *event.EventBus,
 ) error {
 	webSearchEnabled := resolveWebSearchEnabled(req)
+	// PROD-P0-03: Enforce Stage 1c input/output guardrails centrally on normal KnowledgeQA
+	// (protects Web normal chat, public Embed widgets, IM KnowledgeQA, and MCP KnowledgeQA).
+	if !types.IsInputGuardrailChecked(ctx) {
+		if gErr := CheckAgentInputGuardrail(ctx, s.systemSettings, s.auditService, req.Query, "knowledge_qa", req.Session.ID); gErr != nil {
+			return gErr
+		}
+		ctx = types.WithInputGuardrailChecked(ctx)
+	}
+	ctx, eventBus = WrapEventBusWithOutputGuardrail(ctx, eventBus, s.systemSettings, s.auditService, req.Session.ID, req.AssistantMessageID)
 	logger.Infof(
 		ctx,
 		"Knowledge base question answering parameters, session ID: %s, query: %s, webSearchEnabled: %v",

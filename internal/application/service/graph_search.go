@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"slices"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Tencent/WeKnora/internal/application/access"
@@ -16,8 +17,9 @@ import (
 )
 
 type graphSearchService struct {
-	graph    interfaces.GraphSearchRepository
-	evidence interfaces.GraphSearchEvidenceRepository
+	graph         interfaces.GraphSearchRepository
+	evidence      interfaces.GraphSearchEvidenceRepository
+	docACLChecker DocumentACLChecker
 }
 
 // NewGraphSearchService constructs the public-query provenance boundary.
@@ -25,6 +27,20 @@ func NewGraphSearchService(graph interfaces.GraphSearchRepository,
 	evidence interfaces.GraphSearchEvidenceRepository,
 ) interfaces.GraphSearchService {
 	return &graphSearchService{graph: graph, evidence: evidence}
+}
+
+// WireDocumentACLChecker implements DocumentACLWirable (zero anonymous assertions in container.go).
+func (s *graphSearchService) WireDocumentACLChecker(checker DocumentACLChecker) {
+	if s != nil {
+		s.docACLChecker = checker
+	}
+}
+
+// WireGraphSearchDocumentACL attaches DocumentACLChecker to GraphSearchService (PROD-P0-02).
+func WireGraphSearchDocumentACL(svc interfaces.GraphSearchService, checker DocumentACLChecker) {
+	if w, ok := svc.(DocumentACLWirable); ok && w != nil {
+		w.WireDocumentACLChecker(checker)
+	}
 }
 
 func (s *graphSearchService) Search(
@@ -43,6 +59,24 @@ func (s *graphSearchService) Search(
 	if !kb.IsGraphEnabled() {
 		return nil, apperrors.NewConflictError("Knowledge graph is not enabled for this knowledge base")
 	}
+	var deniedSet map[string]struct{}
+	if s.docACLChecker != nil {
+		deniedIDs, aclErr := s.docACLChecker.DeniedKnowledgeIDsForCaller(ctx, []string{kb.ID})
+		if aclErr != nil {
+			logger.ErrorWithFields(ctx, aclErr, nil)
+			return nil, apperrors.NewForbiddenError("Failed to verify document-level access permissions")
+		}
+		if len(deniedIDs) > 0 {
+			deniedSet = make(map[string]struct{}, len(deniedIDs))
+			for _, did := range deniedIDs {
+				if did != "" {
+					deniedSet[did] = struct{}{}
+				}
+			}
+		}
+	}
+	excludeExpired := types.NormalizeExpiryRetrievalPolicy(kb.ExpiryRetrievalPolicy) == types.ExpiryPolicyExclude
+	nowUTC := time.Now().UTC()
 	ctx, cancel := context.WithTimeout(ctx, types.GraphSearchTimeout)
 	defer cancel()
 	candidates, err := s.graph.SearchGraph(ctx, types.NameSpace{KnowledgeBase: kb.ID}, req.Query)
@@ -77,6 +111,11 @@ func (s *graphSearchService) Search(
 	for _, node := range candidates.Graph.Node {
 		if node == nil || node.ID == "" || node.Name == "" || node.KnowledgeID == "" || len(node.Chunks) == 0 {
 			continue
+		}
+		if len(deniedSet) > 0 {
+			if _, denied := deniedSet[node.KnowledgeID]; denied {
+				continue
+			}
 		}
 		if utf8.RuneCountInString(node.Name) > types.GraphSearchMaxNameRunes ||
 			len(node.KnowledgeID) > 128 || len(node.Chunks) > types.GraphSearchMaxEvidence {
@@ -121,9 +160,18 @@ func (s *graphSearchService) Search(
 			return nil, apperrors.NewInternalServerError("Failed to validate graph source chunks")
 		}
 		for _, row := range rows {
-			if wanted[row.ID] && row.TenantID == kb.TenantID && row.KnowledgeBaseID == kb.ID {
-				sources[row.ID] = row
+			if !wanted[row.ID] || row.TenantID != kb.TenantID || row.KnowledgeBaseID != kb.ID {
+				continue
 			}
+			if len(deniedSet) > 0 {
+				if _, denied := deniedSet[row.KnowledgeID]; denied {
+					continue
+				}
+			}
+			if excludeExpired && row.ExpiresAt != nil && !row.ExpiresAt.After(nowUTC) {
+				continue
+			}
+			sources[row.ID] = row
 		}
 	}
 	// Conservative provenance: every cited chunk must still be enabled, live

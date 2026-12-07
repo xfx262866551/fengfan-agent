@@ -195,11 +195,7 @@ func (s *CloudConnectorService) syncFeishuDocs(
 					}
 					switch strings.ToLower(strings.TrimSpace(m.MemberType)) {
 					case "department_id", "open_department_id", "chat_id":
-						if deptID, pErr := strconv.ParseUint(mid, 10, 64); pErr == nil && deptID > 0 {
-							payload.AllowedDeptIDs = append(payload.AllowedDeptIDs, deptID)
-						} else {
-							payload.AllowedExternalIDs = append(payload.AllowedExternalIDs, "feishu:"+mid)
-						}
+						s.mapExternalDeptPermission(emitCtx, "feishu", mid, &payload)
 					default:
 						payload.AllowedExternalIDs = append(payload.AllowedExternalIDs, "feishu:"+mid)
 					}
@@ -298,10 +294,12 @@ func (s *CloudConnectorService) syncDingTalkDocs(
 			payload.ACLMode = types.DocumentACLModeRestricted
 			for _, m := range members {
 				if m.DepartmentID > 0 || strings.EqualFold(m.Type, "DEPARTMENT") {
+					extDeptID := strings.TrimSpace(m.ID)
 					if m.DepartmentID > 0 {
-						payload.AllowedDeptIDs = append(payload.AllowedDeptIDs, m.DepartmentID)
-					} else if did, pErr := strconv.ParseUint(strings.TrimSpace(m.ID), 10, 64); pErr == nil && did > 0 {
-						payload.AllowedDeptIDs = append(payload.AllowedDeptIDs, did)
+						extDeptID = strconv.FormatUint(m.DepartmentID, 10)
+					}
+					if extDeptID != "" {
+						s.mapExternalDeptPermission(ctx, "dingtalk", extDeptID, &payload)
 					}
 				} else if uid := strings.TrimSpace(m.ID); uid != "" {
 					payload.AllowedExternalIDs = append(payload.AllowedExternalIDs, "dingtalk:"+uid)
@@ -451,7 +449,7 @@ func (s *CloudConnectorService) syncWeComDriveDocs(
 		deletedIDs []string
 	)
 	collector := &cloudStreamCollector{
-		onEmit: func(_ context.Context, item types.FetchedItem) error {
+		onEmit: func(emitCtx context.Context, item types.FetchedItem) error {
 			if item.IsDeleted {
 				deletedIDs = append(deletedIDs, item.ExternalID)
 				return nil
@@ -461,18 +459,23 @@ func (s *CloudConnectorService) syncWeComDriveDocs(
 			if raw := item.Metadata["allowed_external_ids"]; raw != "" {
 				_ = json.Unmarshal([]byte(raw), &extIDs)
 			}
-			var deptIDs []uint64
+			var rawDeptIDs []uint64
 			if raw := item.Metadata["allowed_dept_ids"]; raw != "" {
-				_ = json.Unmarshal([]byte(raw), &deptIDs)
+				_ = json.Unmarshal([]byte(raw), &rawDeptIDs)
 			}
-			docs = append(docs, CloudDocumentSyncPayload{
+			payload := CloudDocumentSyncPayload{
 				ExternalDocID:      item.ExternalID,
 				Title:              item.Title,
 				Content:            string(item.Content),
 				ACLMode:            mode,
 				AllowedExternalIDs: extIDs,
-				AllowedDeptIDs:     deptIDs,
-			})
+			}
+			for _, rawDeptID := range rawDeptIDs {
+				if rawDeptID > 0 {
+					s.mapExternalDeptPermission(emitCtx, "wecom", strconv.FormatUint(rawDeptID, 10), &payload)
+				}
+			}
+			docs = append(docs, payload)
 			return nil
 		},
 	}
@@ -485,6 +488,30 @@ func (s *CloudConnectorService) syncWeComDriveDocs(
 		nextCur = collector.latestCursor
 	}
 	return docs, deletedIDs, encodeConnectorSyncCursor(nextCur, conn.SyncCursor), nil
+}
+
+func (s *CloudConnectorService) mapExternalDeptPermission(
+	ctx context.Context, source, externalDeptID string, payload *CloudDocumentSyncPayload,
+) {
+	mid := strings.TrimSpace(externalDeptID)
+	if mid == "" || payload == nil {
+		return
+	}
+	if s != nil && s.repo != nil {
+		if localTenantID, ok, err := s.repo.ResolveExternalDeptTenantID(ctx, source, mid); err == nil && ok && localTenantID > 0 {
+			for _, existing := range payload.AllowedDeptIDs {
+				if existing == localTenantID {
+					return
+				}
+			}
+			payload.AllowedDeptIDs = append(payload.AllowedDeptIDs, localTenantID)
+			return
+		}
+	}
+	// Fail-closed: never place raw external integer department IDs into internal AllowedDeptIDs
+	// where they could collide with unrelated local tenants.id rows (PROD-P0-01).
+	token := strings.ToLower(strings.TrimSpace(source)) + "_dept:" + mid
+	payload.AllowedExternalIDs = append(payload.AllowedExternalIDs, token)
 }
 
 func extractTrailingToken(externalID string) string {

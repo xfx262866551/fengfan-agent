@@ -282,6 +282,9 @@ func (a *Adapter) VerifyCallback(c *gin.Context) error {
 		}
 		raw = decrypted
 	} else {
+		if a.encryptKey != "" {
+			return fmt.Errorf("encrypted Feishu callback required when encrypt_key is configured")
+		}
 		raw = bodyBytes
 	}
 
@@ -449,6 +452,9 @@ func (a *Adapter) ParseCallback(c *gin.Context) (*im.IncomingMessage, error) {
 		}
 		raw = decrypted
 	} else {
+		if a.encryptKey != "" {
+			return nil, fmt.Errorf("encrypted Feishu callback required when encrypt_key is configured")
+		}
 		raw = bodyBytes
 	}
 

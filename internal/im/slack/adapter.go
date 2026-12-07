@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/slack-go/slack"
@@ -217,16 +218,27 @@ func (a *Adapter) SendReply(ctx context.Context, incoming *im.IncomingMessage, r
 
 // slackStreamState tracks per-stream accumulated content.
 type slackStreamState struct {
-	mu      sync.Mutex
-	content strings.Builder
-	ts      string // The timestamp of the message being updated
-	channel string // The channel ID
+	mu        sync.Mutex
+	content   strings.Builder
+	ts        string // The timestamp of the message being updated
+	channel   string // The channel ID
+	updatedAt time.Time
 }
+
+const slackStreamOrphanTTL = 5 * time.Minute
 
 var (
 	slackStreamsMu sync.Mutex
 	slackStreams   = map[string]*slackStreamState{}
 )
+
+func reapStaleSlackStreamsLocked(now time.Time) {
+	for id, st := range slackStreams {
+		if st == nil || now.Sub(st.updatedAt) > slackStreamOrphanTTL {
+			delete(slackStreams, id)
+		}
+	}
+}
 
 func (a *Adapter) StartStream(ctx context.Context, incoming *im.IncomingMessage) (string, error) {
 	channelID := incoming.ChatID
@@ -245,12 +257,15 @@ func (a *Adapter) StartStream(ctx context.Context, incoming *im.IncomingMessage)
 		return "", fmt.Errorf("slack start stream: %w", err)
 	}
 
+	now := time.Now()
 	streamID := fmt.Sprintf("%s:%s", channelID, ts)
 
 	slackStreamsMu.Lock()
+	reapStaleSlackStreamsLocked(now)
 	slackStreams[streamID] = &slackStreamState{
-		ts:      ts,
-		channel: channelID,
+		ts:        ts,
+		channel:   channelID,
+		updatedAt: now,
 	}
 	slackStreamsMu.Unlock()
 
@@ -265,6 +280,9 @@ func (a *Adapter) UpdateStreamContent(ctx context.Context, incoming *im.Incoming
 
 	slackStreamsMu.Lock()
 	state, ok := slackStreams[streamID]
+	if ok && state != nil {
+		state.updatedAt = time.Now()
+	}
 	slackStreamsMu.Unlock()
 	if !ok {
 		return fmt.Errorf("unknown stream ID: %s", streamID)

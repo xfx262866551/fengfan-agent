@@ -1206,25 +1206,23 @@ func (h *Handler) AgentQA(c *gin.Context) {
 		return
 	}
 
-	// 任务44/A40 + 任务48：agent 模式的输入过滤（enterprise.agent_input_filter，
-	// 默认关闭）。命中注入话术后的动作由 enterprise.agent_input_filter_mode 决定：
-	//   block（默认）→ 落审计并 403（与升级前完全一致）；
-	//   record       → 只记审计（action=would_block）与日志，正常进入 agent。
-	// 非法 mode 值按 block 处理（fail-closed）。开关关闭或无关设置服务时不拦不记。
-	if agentModeEnabled {
-		if hit, mode := h.filterAgentInput(reqCtx); hit != nil {
-			h.emitInputFilteredAudit(reqCtx, hit, mode)
-			if mode == agent.InputFilterModeRecord {
-				logger.Warnf(reqCtx.ctx,
-					"agent input filter (record): would block 1 hit(s) rule=%s (session=%s)",
-					hit.RuleID, reqCtx.sessionID)
-			} else {
-				c.Error(errors.NewForbiddenError(
-					"输入被安全策略拦截（命中规则 " + hit.RuleID + "）。正常提问请换一种说法；如有误判请联系管理员。"))
-				return
-			}
+	// 任务44/A40 + 任务48 + PROD-P0-03：全模式统一输入过滤（含普通知识问答与公开 Embed 挂件）。
+	// 命中注入话术后的动作由 enterprise.agent_input_filter_mode 决定：
+	//   block（默认）→ 落审计并 403；
+	//   record       → 只记审计（action=would_block）与日志，正常放行。
+	if hit, mode := h.filterAgentInput(reqCtx); hit != nil {
+		h.emitInputFilteredAudit(reqCtx, hit, mode)
+		if mode == agent.InputFilterModeRecord {
+			logger.Warnf(reqCtx.ctx,
+				"agent input filter (record): would block 1 hit(s) rule=%s (session=%s)",
+				hit.RuleID, reqCtx.sessionID)
+		} else {
+			c.Error(errors.NewForbiddenError(
+				"输入被安全策略拦截（命中规则 " + hit.RuleID + "）。正常提问请换一种说法；如有误判请联系管理员。"))
+			return
 		}
 	}
+	reqCtx.ctx = types.WithInputGuardrailChecked(reqCtx.ctx)
 
 	// Route to appropriate handler based on agent mode
 	if agentModeEnabled {
@@ -1872,12 +1870,16 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 
 		var serviceErr error
 		var stageName string
+		execCtx := streamCtx.asyncCtx
+		if h.systemSettings != nil {
+			execCtx = types.WithOutputGuardrailAttached(execCtx)
+		}
 		if mode == qaModeNormal {
 			stageName = "knowledge_qa_execution"
-			serviceErr = h.sessionService.KnowledgeQA(streamCtx.asyncCtx, qaReq, streamCtx.eventBus)
+			serviceErr = h.sessionService.KnowledgeQA(execCtx, qaReq, streamCtx.eventBus)
 		} else {
 			stageName = "agent_execution"
-			serviceErr = h.sessionService.AgentQA(streamCtx.asyncCtx, qaReq, streamCtx.eventBus)
+			serviceErr = h.sessionService.AgentQA(execCtx, qaReq, streamCtx.eventBus)
 		}
 
 		if serviceErr != nil {

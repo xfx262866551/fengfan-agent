@@ -191,6 +191,9 @@ type sessionService struct {
 	// S4：Prompt 版本管理与 A/B 测试服务。
 	// Nil = 不启用版本化 prompt（向后兼容）。
 	promptVersionSvc *AgentPromptVersionService
+	// PROD-P0-03: 服务层统一输入/输出安全护栏依赖（覆盖 IM/MCP/AI 批示/自动化/普通知识问答）。
+	systemSettings interfaces.SystemSettingService
+	auditService   interfaces.AuditLogService
 }
 
 // NewSessionService creates a new session service instance with all required dependencies
@@ -293,6 +296,14 @@ func (s *sessionService) SetBudgetService(b *BudgetQuotaService) {
 func (s *sessionService) SetPromptVersionService(pvs *AgentPromptVersionService) {
 	if s != nil {
 		s.promptVersionSvc = pvs
+	}
+}
+
+// SetGuardrailDependencies injects enterprise input/output guardrail settings & audit sink (PROD-P0-03).
+func (s *sessionService) SetGuardrailDependencies(settings interfaces.SystemSettingService, audit interfaces.AuditLogService) {
+	if s != nil {
+		s.systemSettings = settings
+		s.auditService = audit
 	}
 }
 

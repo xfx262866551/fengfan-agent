@@ -508,3 +508,40 @@ func LanguageLocaleName(locale string) string {
 		return locale
 	}
 }
+
+type guardrailContextKey int
+
+const (
+	inputGuardrailCheckedKey guardrailContextKey = iota + 1
+	outputGuardrailAttachedKey
+)
+
+// WithInputGuardrailChecked marks that Stage 1c input prompt-injection filtering
+// has already been applied for this request turn (prevents duplicate audits).
+func WithInputGuardrailChecked(ctx context.Context) context.Context {
+	return context.WithValue(ctx, inputGuardrailCheckedKey, true)
+}
+
+// IsInputGuardrailChecked reports whether input filtering already ran for ctx.
+func IsInputGuardrailChecked(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, ok := ctx.Value(inputGuardrailCheckedKey).(bool)
+	return ok && v
+}
+
+// WithOutputGuardrailAttached marks that Stage 1c streaming output masking/auditing
+// is already attached to the active EventBus for this turn.
+func WithOutputGuardrailAttached(ctx context.Context) context.Context {
+	return context.WithValue(ctx, outputGuardrailAttachedKey, true)
+}
+
+// IsOutputGuardrailAttached reports whether output guardrail interception is already attached.
+func IsOutputGuardrailAttached(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, ok := ctx.Value(outputGuardrailAttachedKey).(bool)
+	return ok && v
+}

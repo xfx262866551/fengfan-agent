@@ -8,6 +8,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/Tencent/WeKnora/internal/utils"
 	"gorm.io/gorm"
 )
@@ -101,6 +102,7 @@ type DatabaseQueryTool struct {
 	BaseTool
 	db            *gorm.DB
 	searchTargets types.SearchTargets
+	aclLister     interfaces.DocumentACLDeniedLister
 }
 
 // NewDatabaseQueryTool creates a new database query tool
@@ -110,6 +112,15 @@ func NewDatabaseQueryTool(db *gorm.DB, searchTargets types.SearchTargets) *Datab
 		db:            db,
 		searchTargets: searchTargets,
 	}
+}
+
+// WithDocumentACLLister attaches per-document ACL filtering so direct SQL queries
+// cannot read restricted documents (`kb_document_acl_rules`, PROD-P0-02).
+func (t *DatabaseQueryTool) WithDocumentACLLister(l interfaces.DocumentACLDeniedLister) *DatabaseQueryTool {
+	if t != nil {
+		t.aclLister = l
+	}
+	return t
 }
 
 // Execute executes the database query tool
@@ -145,7 +156,33 @@ func (t *DatabaseQueryTool) Execute(ctx context.Context, args json.RawMessage) (
 
 	// Validate and secure the SQL query
 	logger.Debugf(ctx, "[Tool][DatabaseQuery] Validating and securing SQL...")
-	securedSQL, err := t.validateAndSecureSQL(input.SQL, tenantID)
+	var deniedKnowledgeIDs []string
+	if t.aclLister != nil {
+		kbIDs := make([]string, 0, len(t.searchTargets))
+		seenKB := make(map[string]struct{}, len(t.searchTargets))
+		for _, target := range t.searchTargets {
+			if target == nil || target.KnowledgeBaseID == "" {
+				continue
+			}
+			if _, ok := seenKB[target.KnowledgeBaseID]; ok {
+				continue
+			}
+			seenKB[target.KnowledgeBaseID] = struct{}{}
+			kbIDs = append(kbIDs, target.KnowledgeBaseID)
+		}
+		if len(kbIDs) > 0 {
+			denied, aclErr := t.aclLister.DeniedKnowledgeIDsForCaller(ctx, kbIDs)
+			if aclErr != nil {
+				logger.Errorf(ctx, "[Tool][DatabaseQuery] Failed to resolve document ACL: %v", aclErr)
+				return &types.ToolResult{
+					Success: false,
+					Error:   fmt.Sprintf("Document ACL verification failed: %v", aclErr),
+				}, aclErr
+			}
+			deniedKnowledgeIDs = denied
+		}
+	}
+	securedSQL, err := t.validateAndSecureSQL(input.SQL, tenantID, deniedKnowledgeIDs...)
 	if err != nil {
 		logger.Errorf(ctx, "[Tool][DatabaseQuery] SQL validation failed: %v", err)
 		return &types.ToolResult{
@@ -248,21 +285,24 @@ func (t *DatabaseQueryTool) Execute(ctx context.Context, args json.RawMessage) (
 	}, nil
 }
 
-// validateAndSecureSQL validates the SQL query and injects tenant_id conditions
-func (t *DatabaseQueryTool) validateAndSecureSQL(sqlQuery string, tenantID uint64) (string, error) {
+// validateAndSecureSQL validates the SQL query and injects tenant_id, scope, and document ACL conditions
+func (t *DatabaseQueryTool) validateAndSecureSQL(sqlQuery string, tenantID uint64, deniedKnowledgeIDs ...string) (string, error) {
 	searchScopes := searchScopesFromTargets(t.searchTargets)
 	if len(searchScopes) == 0 {
 		return "", fmt.Errorf("no effective Agent knowledge scope is available")
 	}
-	securedSQL, validationResult, err := utils.ValidateAndSecureSQL(
-		sqlQuery,
+	opts := []utils.SQLValidationOption{
 		utils.WithSecurityDefaults(tenantID),
 		utils.WithSoftDeleteFilter("knowledge_bases", "knowledges", "chunks"),
 		utils.WithHiddenKBFilter(),
 		utils.WithChunkEnabledFilter(),
 		utils.WithInjectionRiskCheck(),
 		utils.WithSearchScopes(searchScopes),
-	)
+	}
+	if len(deniedKnowledgeIDs) > 0 {
+		opts = append(opts, utils.WithExcludedKnowledgeIDs(deniedKnowledgeIDs))
+	}
+	securedSQL, validationResult, err := utils.ValidateAndSecureSQL(sqlQuery, opts...)
 	if err != nil {
 		return "", err
 	}

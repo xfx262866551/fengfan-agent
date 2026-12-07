@@ -117,12 +117,14 @@ func (ch *IMChannel) BeforeCreate(tx *gorm.DB) error {
 	if err := ch.normalizeAndValidateLocale(); err != nil {
 		return err
 	}
-	ch.BotIdentity = ch.computeBotIdentity()
+	if ch.BotIdentity == "" {
+		ch.BotIdentity = ch.computeBotIdentity()
+	}
 	return nil
 }
 
-// BeforeSave ensures bot_identity is recomputed and session_mode is validated
-// on every save (create + update).
+// BeforeSave ensures bot_identity is recomputed, session_mode is validated,
+// and credentials are encrypted at rest on every save (create + update).
 func (ch *IMChannel) BeforeSave(tx *gorm.DB) error {
 	if ch.SessionMode == "" {
 		ch.SessionMode = string(SessionModeUser)
@@ -133,7 +135,19 @@ func (ch *IMChannel) BeforeSave(tx *gorm.DB) error {
 	if err := ch.normalizeAndValidateLocale(); err != nil {
 		return err
 	}
+	if len(ch.Credentials) > 0 {
+		if plain, err := DecryptChannelCredentials(ch.Credentials); err == nil {
+			ch.Credentials = plain
+		}
+	}
 	ch.BotIdentity = ch.computeBotIdentity()
+	if len(ch.Credentials) > 0 {
+		enc, err := EncryptChannelCredentials(ch.Credentials)
+		if err != nil {
+			return err
+		}
+		ch.Credentials = enc
+	}
 	return nil
 }
 

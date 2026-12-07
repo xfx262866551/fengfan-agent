@@ -143,6 +143,24 @@ func (a *Adapter) VerifyCallback(c *gin.Context) error {
 		return fmt.Errorf("invalid signature")
 	}
 
+	// PROD-P1-12: Enforce ±5 minute replay window on signed msg.Time (supports Unix ms and s).
+	if msg.Time <= 0 {
+		return fmt.Errorf("invalid callback timestamp")
+	}
+	var msgTime time.Time
+	if msg.Time >= 1_000_000_000_000 {
+		msgTime = time.UnixMilli(msg.Time)
+	} else {
+		msgTime = time.Unix(msg.Time, 0)
+	}
+	delta := time.Since(msgTime)
+	if delta < 0 {
+		delta = -delta
+	}
+	if delta > 5*time.Minute {
+		return fmt.Errorf("callback timestamp outside ±5m replay window")
+	}
+
 	return nil
 }
 

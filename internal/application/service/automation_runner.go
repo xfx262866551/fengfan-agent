@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -225,6 +226,9 @@ func (s *AutomationService) ownerContext(ctx context.Context, a *types.Automatio
 	}
 	if tenant == nil {
 		return nil, fmt.Errorf("%w: the workspace is unavailable", errOwnerUnavailable)
+	}
+	if tenant.ParentID != nil && strings.EqualFold(strings.TrimSpace(tenant.Status), types.DepartmentStatusDisabled) {
+		return nil, fmt.Errorf("%w: the department workspace is disabled", errOwnerUnavailable)
 	}
 	ctx = context.WithValue(ctx, types.TenantIDContextKey, a.TenantID)
 	ctx = context.WithValue(ctx, types.UserIDContextKey, a.OwnerUserID)

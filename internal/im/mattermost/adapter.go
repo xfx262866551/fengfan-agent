@@ -3,11 +3,13 @@ package mattermost
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -80,7 +82,7 @@ func (a *Adapter) VerifyCallback(c *gin.Context) error {
 		return fmt.Errorf("parse outgoing payload: %w", err)
 	}
 
-	if a.outgoingToken == "" || payload.Token != a.outgoingToken {
+	if a.outgoingToken == "" || subtle.ConstantTimeCompare([]byte(payload.Token), []byte(a.outgoingToken)) != 1 {
 		return fmt.Errorf("invalid outgoing webhook token")
 	}
 
@@ -243,16 +245,27 @@ func (a *Adapter) SendReply(ctx context.Context, incoming *im.IncomingMessage, r
 }
 
 type mmStreamState struct {
-	mu      sync.Mutex
-	content strings.Builder
-	postID  string
-	channel string
+	mu        sync.Mutex
+	content   strings.Builder
+	postID    string
+	channel   string
+	updatedAt time.Time
 }
+
+const mmStreamOrphanTTL = 5 * time.Minute
 
 var (
 	mmStreamsMu sync.Mutex
 	mmStreams   = map[string]*mmStreamState{}
 )
+
+func reapStaleMMStreamsLocked(now time.Time) {
+	for id, st := range mmStreams {
+		if st == nil || now.Sub(st.updatedAt) > mmStreamOrphanTTL {
+			delete(mmStreams, id)
+		}
+	}
+}
 
 func (a *Adapter) StartStream(ctx context.Context, incoming *im.IncomingMessage) (string, error) {
 	channelID := incoming.ChatID
@@ -269,9 +282,11 @@ func (a *Adapter) StartStream(ctx context.Context, incoming *im.IncomingMessage)
 		return "", err
 	}
 
+	now := time.Now()
 	streamID := channelID + ":" + postID
 	mmStreamsMu.Lock()
-	mmStreams[streamID] = &mmStreamState{postID: postID, channel: channelID}
+	reapStaleMMStreamsLocked(now)
+	mmStreams[streamID] = &mmStreamState{postID: postID, channel: channelID, updatedAt: now}
 	mmStreamsMu.Unlock()
 
 	logger.Infof(ctx, "[Mattermost] Streaming started: stream_id=%s", streamID)
@@ -285,6 +300,9 @@ func (a *Adapter) UpdateStreamContent(ctx context.Context, incoming *im.Incoming
 
 	mmStreamsMu.Lock()
 	state, ok := mmStreams[streamID]
+	if ok && state != nil {
+		state.updatedAt = time.Now()
+	}
 	mmStreamsMu.Unlock()
 	if !ok {
 		return fmt.Errorf("unknown stream ID: %s", streamID)

@@ -149,6 +149,7 @@ type sqlValidator struct {
 	searchScopeKBIDs        []string
 	searchScopeKnowledgeIDs []string
 	searchScopes            []SearchScope
+	excludedKnowledgeIDs    []string
 }
 
 // SearchScope describes one allowed knowledge scope for SQL query injection.
@@ -918,7 +919,7 @@ func ValidateAndSecureSQL(sql string, opts ...SQLValidationOption) (string, *SQL
 
 	// If no SQL rewriting is enabled, return original SQL
 	if !validator.enableTenantInjection && !validator.enableSoftDeleteInjection && !validator.enableHiddenKBFilter &&
-		!validator.enableChunkEnabledFilter && !validator.enableSearchScopeFilter {
+		!validator.enableChunkEnabledFilter && !validator.enableSearchScopeFilter && len(validator.excludedKnowledgeIDs) == 0 {
 		return sql, validationResult, nil
 	}
 
@@ -950,6 +951,7 @@ func ValidateAndSecureSQL(sql string, opts ...SQLValidationOption) (string, *SQL
 				fragment = validator.injectHiddenKBFilter(fragment, tables)
 				fragment = validator.injectChunkEnabledFilter(fragment, tables)
 				fragment = validator.injectSearchScopeConditions(fragment, tables)
+				fragment = validator.injectExcludedKnowledgeConditions(fragment, tables)
 				filters, err := pg_query.Parse(fragment)
 				if err != nil {
 					return fmt.Errorf("failed to build SQL security filter: %w", err)
@@ -1128,6 +1130,47 @@ func (v *sqlValidator) injectChunkEnabledFilter(sql string, tablesInQuery map[st
 		return sql
 	}
 	return InjectAndConditions(sql, fmt.Sprintf("%s.is_enabled = true", alias))
+}
+
+// WithExcludedKnowledgeIDs injects NOT IN predicates on `knowledges.id` and `chunks.knowledge_id`
+// to physically block caller-denied restricted documents in SQL queries (Task 230 / PROD-P0-02).
+func WithExcludedKnowledgeIDs(ids []string) SQLValidationOption {
+	return func(v *sqlValidator) {
+		seen := make(map[string]struct{}, len(ids))
+		cleaned := make([]string, 0, len(ids))
+		for _, id := range ids {
+			trimmed := strings.TrimSpace(id)
+			if trimmed == "" {
+				continue
+			}
+			if _, ok := seen[trimmed]; ok {
+				continue
+			}
+			seen[trimmed] = struct{}{}
+			cleaned = append(cleaned, trimmed)
+		}
+		if len(cleaned) > 0 {
+			v.excludedKnowledgeIDs = cleaned
+		}
+	}
+}
+
+func (v *sqlValidator) injectExcludedKnowledgeConditions(sql string, tablesInQuery map[string]string) string {
+	if len(v.excludedKnowledgeIDs) == 0 {
+		return sql
+	}
+	quoted := strings.Join(quoteStringSlice(v.excludedKnowledgeIDs), ", ")
+	var conditions []string
+	if alias, ok := tablesInQuery["knowledges"]; ok {
+		conditions = append(conditions, fmt.Sprintf("%s.id NOT IN (%s)", alias, quoted))
+	}
+	if alias, ok := tablesInQuery["chunks"]; ok {
+		conditions = append(conditions, fmt.Sprintf("%s.knowledge_id NOT IN (%s)", alias, quoted))
+	}
+	if len(conditions) == 0 {
+		return sql
+	}
+	return InjectAndConditions(sql, strings.Join(conditions, " AND "))
 }
 
 // injectSearchScopeConditions restricts queries to the allowed knowledge bases

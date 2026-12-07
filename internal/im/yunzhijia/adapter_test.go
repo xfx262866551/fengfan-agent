@@ -29,7 +29,7 @@ func TestVerifyCallbackSignature(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	msg := callbackMessage{
 		Type: 2, RobotID: "robot", RobotName: "WeKnora", OperatorOpenid: "user",
-		OperatorName: "User", Time: 123, MsgID: "message", Content: "@WeKnora hello",
+		OperatorName: "User", Time: time.Now().UnixMilli(), MsgID: "message", Content: "@WeKnora hello",
 	}
 	body, err := json.Marshal(msg)
 	if err != nil {

@@ -100,6 +100,16 @@ func (s *sessionService) AgentQA(
 	// bind script execution to a per-session MicroVM instance.
 	ctx = types.WithSessionID(ctx, sessionID)
 	ctx = types.WithRunMode(ctx, req.Mode)
+	// PROD-P0-03: Enforce Stage 1c input/output guardrails centrally at the service layer
+	// so all 10 IM channels, external MCP ask, 3D Office AI directives, and Automations
+	// share the exact same protection as Web chat (idempotent with Web handler markers).
+	if !types.IsInputGuardrailChecked(ctx) {
+		if gErr := CheckAgentInputGuardrail(ctx, s.systemSettings, s.auditService, req.Query, "agent_qa", sessionID); gErr != nil {
+			return gErr
+		}
+		ctx = types.WithInputGuardrailChecked(ctx)
+	}
+	ctx, eventBus = WrapEventBusWithOutputGuardrail(ctx, eventBus, s.systemSettings, s.auditService, sessionID, req.AssistantMessageID)
 	// 任务149/A75：Agent 多轮统一记 chat_agent。
 	//
 	// 用 Ensure 而不是 With：定时自动化任务复用同一条 AgentQA 链路并已在

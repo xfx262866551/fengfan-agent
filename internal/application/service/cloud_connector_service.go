@@ -636,6 +636,18 @@ func (s *CloudConnectorService) SyncConnectorScheduled(
 	if err != nil || fresh == nil || !fresh.Enabled {
 		return err
 	}
+	// PROD-P1-06: Skip scheduled sync for disabled/frozen departments or offboarded creators.
+	if s.tenantService != nil {
+		if tenant, tErr := s.tenantService.GetTenantByID(ctx, fresh.TenantID); tErr == nil && tenant != nil &&
+			tenant.ParentID != nil && strings.EqualFold(strings.TrimSpace(tenant.Status), types.DepartmentStatusDisabled) {
+			return nil
+		}
+	}
+	if fresh.CreatedBy != "" && !types.IsSyntheticUserID(fresh.CreatedBy) {
+		if active, found := s.repo.IsUserActive(ctx, fresh.CreatedBy); found && !active {
+			return nil
+		}
+	}
 	if s.kbRepo != nil {
 		kbs, kbErr := s.kbRepo.GetKnowledgeBaseByIDs(ctx, []string{fresh.KnowledgeBaseID})
 		if kbErr != nil || len(kbs) == 0 || kbs[0] == nil || kbs[0].TenantID != fresh.TenantID {
@@ -699,8 +711,21 @@ func (s *CloudConnectorService) executeConnectorSync(
 	}
 
 	syncedCount := 0
+	failedCount := 0
+	firstDocErr := ""
+	recordDocFailure := func(title string, fErr error) {
+		failedCount++
+		if firstDocErr == "" && fErr != nil {
+			firstDocErr = redactConnectorErrorMessage(fmt.Sprintf("%s: %v", strings.TrimSpace(title), fErr), creds)
+		}
+	}
+
 	for _, doc := range docsToSync {
 		extID := strings.TrimSpace(doc.ExternalDocID)
+		mode := strings.ToLower(strings.TrimSpace(doc.ACLMode))
+		if mode != types.DocumentACLModeRestricted {
+			mode = types.DocumentACLModeInherit
+		}
 		var prevRule *types.KBDocumentACLRule
 		if extID != "" {
 			prevRule, _ = s.repo.GetDocumentACLRuleByExternalDoc(ctx, conn.KnowledgeBaseID, conn.Provider, extID)
@@ -709,6 +734,7 @@ func (s *CloudConnectorService) executeConnectorSync(
 		if prevRule != nil && prevRule.KnowledgeID != "" {
 			knowledgeID = prevRule.KnowledgeID
 		}
+		createdKnowledgeID := ""
 		if s.docWriter != nil && strings.TrimSpace(doc.Content) != "" {
 			passage := doc.Content
 			if strings.TrimSpace(doc.Title) != "" {
@@ -717,14 +743,33 @@ func (s *CloudConnectorService) executeConnectorSync(
 			created, wErr := s.docWriter.CreateKnowledgeFromPassageSync(execCtx, conn.KnowledgeBaseID, []string{passage}, conn.Provider)
 			if wErr != nil {
 				logger.Warnf(ctx, "cloud connector %s failed to ingest doc %q: %v", conn.ID, doc.Title, wErr)
+				// PROD-P0-07: If remote permissions tightened to restricted while re-ingest failed,
+				// immediately tighten the existing copy's ACL in place so stale `inherit` access never survives.
+				if prevRule != nil && prevRule.KnowledgeID != "" && mode == types.DocumentACLModeRestricted {
+					tightened := &types.KBDocumentACLRule{
+						ID:                 prevRule.ID,
+						TenantID:           tenantID,
+						KnowledgeBaseID:    conn.KnowledgeBaseID,
+						KnowledgeID:        prevRule.KnowledgeID,
+						ACLMode:            types.DocumentACLModeRestricted,
+						AllowedUserIDs:     types.StringSliceJSON(doc.AllowedUserIDs),
+						AllowedDeptIDs:     types.Uint64SliceJSON(doc.AllowedDeptIDs),
+						AllowedExternalIDs: types.StringSliceJSON(doc.AllowedExternalIDs),
+						AllowedRoles:       types.StringSliceJSON(doc.AllowedRoles),
+						SourceProvider:     conn.Provider,
+						ExternalDocID:      doc.ExternalDocID,
+					}
+					if tightenErr := s.repo.UpsertDocumentACLRule(ctx, tightened); tightenErr != nil {
+						logger.Warnf(ctx, "cloud connector %s failed to tighten prev ACL for %s, quarantining doc: %v", conn.ID, prevRule.KnowledgeID, tightenErr)
+						_ = s.docWriter.DeleteKnowledge(execCtx, prevRule.KnowledgeID)
+						_ = s.repo.DeleteDocumentACLRule(ctx, conn.KnowledgeBaseID, prevRule.KnowledgeID)
+					}
+				}
+				recordDocFailure(doc.Title, wErr)
 				continue
 			}
 			if created != nil && created.ID != "" {
-				// Retire previous Knowledge copy so an earlier `inherit` version never survives an ACL tightening!
-				if prevRule != nil && prevRule.KnowledgeID != "" && prevRule.KnowledgeID != created.ID {
-					_ = s.docWriter.DeleteKnowledge(execCtx, prevRule.KnowledgeID)
-					_ = s.repo.DeleteDocumentACLRule(ctx, conn.KnowledgeBaseID, prevRule.KnowledgeID)
-				}
+				createdKnowledgeID = created.ID
 				knowledgeID = created.ID
 			}
 		} else if s.kgRepo != nil && knowledgeID != "" {
@@ -735,10 +780,6 @@ func (s *CloudConnectorService) executeConnectorSync(
 		}
 		if knowledgeID == "" {
 			continue
-		}
-		mode := strings.ToLower(strings.TrimSpace(doc.ACLMode))
-		if mode != types.DocumentACLModeRestricted {
-			mode = types.DocumentACLModeInherit
 		}
 		aclRule := &types.KBDocumentACLRule{
 			ID:                 uuid.NewString(),
@@ -754,12 +795,43 @@ func (s *CloudConnectorService) executeConnectorSync(
 			ExternalDocID:      doc.ExternalDocID,
 		}
 		if uErr := s.repo.UpsertDocumentACLRule(ctx, aclRule); uErr != nil {
-			return nil, uErr
+			// PROD-P0-07: Fail-closed compensation — never leave a newly ingested document without its ACL rule.
+			if createdKnowledgeID != "" && s.docWriter != nil {
+				_ = s.docWriter.DeleteKnowledge(execCtx, createdKnowledgeID)
+			}
+			recordDocFailure(doc.Title, uErr)
+			continue
+		}
+		// Retire previous Knowledge copy ONLY after the replacement copy's ACL rule has committed.
+		if createdKnowledgeID != "" && prevRule != nil && prevRule.KnowledgeID != "" && prevRule.KnowledgeID != createdKnowledgeID {
+			if s.docWriter != nil {
+				_ = s.docWriter.DeleteKnowledge(execCtx, prevRule.KnowledgeID)
+			}
+			_ = s.repo.DeleteDocumentACLRule(ctx, conn.KnowledgeBaseID, prevRule.KnowledgeID)
 		}
 		syncedCount++
 	}
 
 	now := time.Now()
+	if failedCount > 0 {
+		// PROD-P0-07: Never advance incremental SyncCursor or mark succeeded when any document failed.
+		if syncedCount > 0 {
+			conn.LastSyncStatus = "partial_failed"
+		} else {
+			conn.LastSyncStatus = "failed"
+		}
+		conn.LastSyncError = secutils.SanitizeForLog(fmt.Sprintf("%d document(s) failed: %s", failedCount, firstDocErr))
+		conn.LastSyncedDocs = syncedCount
+		if err := s.repo.UpdateConnector(ctx, conn); err != nil {
+			return nil, err
+		}
+		conn.HasCredentials = conn.EncryptedConfig != ""
+		s.recordConnectorAudit(ctx, tenantID, actorID, "cloud_connector.synced", conn.ID, map[string]any{
+			"provider": conn.Provider, "synced_docs": syncedCount, "failed_docs": failedCount, "status": conn.LastSyncStatus,
+		})
+		return conn, fmt.Errorf("cloud connector sync had %d failed document(s): %s", failedCount, firstDocErr)
+	}
+
 	conn.SyncCursor = nextCursor
 	conn.LastSyncStatus = "succeeded"
 	conn.LastSyncError = ""

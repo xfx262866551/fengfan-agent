@@ -678,6 +678,14 @@ func (s *knowledgeService) CheckDocumentACL(ctx context.Context, kbID, knowledge
 	return nil
 }
 
+// DeniedKnowledgeIDsForCaller implements interfaces.DocumentACLDeniedLister for SQL & graph tools (PROD-P0-02).
+func (s *knowledgeService) DeniedKnowledgeIDsForCaller(ctx context.Context, kbIDs []string) ([]string, error) {
+	if s == nil || s.docACLChecker == nil || len(kbIDs) == 0 {
+		return nil, nil
+	}
+	return s.docACLChecker.DeniedKnowledgeIDsForCaller(ctx, kbIDs)
+}
+
 func (s *knowledgeService) filterKnowledgeSliceByACL(ctx context.Context, rows []*types.Knowledge) ([]*types.Knowledge, int, error) {
 	if s == nil || s.docACLChecker == nil || len(rows) == 0 || types.IsKBAdminMaintenanceScope(ctx) {
 		return rows, 0, nil

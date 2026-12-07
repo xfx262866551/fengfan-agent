@@ -6,9 +6,11 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Tencent/WeKnora/internal/agent"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -121,6 +123,126 @@ func ApplyAgentOutputGuardrail(
 		}
 	}
 	return out, masked
+}
+
+// WrapEventBusWithOutputGuardrail intercepts streaming final answers and completion summaries
+// at the service layer so all non-Web channels (10 IM adapters, MCP ask, 3D Office AI directives,
+// Automations, and normal KnowledgeQA / Embed) enforce Stage 1c sensitive-output masking & audit
+// uniformly (Task 230 / PROD-P0-03).
+func WrapEventBusWithOutputGuardrail(
+	ctx context.Context,
+	eventBus *event.EventBus,
+	settings interfaces.SystemSettingService,
+	audit interfaces.AuditLogService,
+	sessionID string,
+	messageID string,
+) (context.Context, *event.EventBus) {
+	if eventBus == nil || types.IsOutputGuardrailAttached(ctx) {
+		return ctx, eventBus
+	}
+	if !readGuardrailBool(ctx, settings, "enterprise.agent_output_guard", "ENTERPRISE_AGENT_OUTPUT_GUARD", false) {
+		return ctx, eventBus
+	}
+	mode := ResolveAgentOutputGuardMode(ctx, settings)
+	maskEnabled := mode == "mask"
+
+	var (
+		mu         sync.Mutex
+		sanitizers = make(map[string]*StreamingOutputSanitizer)
+		rawBuffers = make(map[string]*strings.Builder)
+		audited    = false
+	)
+	auditRawOnce := func(emitCtx context.Context, raw string) {
+		if audited || raw == "" {
+			return
+		}
+		_, _ = ApplyAgentOutputGuardrail(emitCtx, settings, audit, raw, sessionID, messageID)
+		audited = true
+	}
+
+	wrapped := eventBus.WrapWithTransform(func(emitCtx context.Context, evt event.Event) (event.Event, bool) {
+		switch evt.Type {
+		case event.EventAgentFinalAnswer:
+			data, ok := evt.Data.(event.AgentFinalAnswerData)
+			if !ok {
+				return evt, true
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			buf := rawBuffers[evt.ID]
+			if buf == nil || data.Replace {
+				buf = &strings.Builder{}
+				rawBuffers[evt.ID] = buf
+			}
+			buf.WriteString(data.Content)
+			if !maskEnabled {
+				if data.Done {
+					raw := buf.String()
+					delete(rawBuffers, evt.ID)
+					auditRawOnce(emitCtx, raw)
+				}
+				return evt, true
+			}
+			var out string
+			if data.Replace {
+				if old := sanitizers[evt.ID]; old != nil {
+					old.Reset()
+					delete(sanitizers, evt.ID)
+				}
+				if data.Done {
+					out = agent.MaskSensitiveOutput(data.Content)
+				} else {
+					san := NewStreamingOutputSanitizer(true)
+					sanitizers[evt.ID] = san
+					out = san.Push(data.Content)
+				}
+			} else {
+				san := sanitizers[evt.ID]
+				if san == nil {
+					san = NewStreamingOutputSanitizer(true)
+					sanitizers[evt.ID] = san
+				}
+				out = san.Push(data.Content)
+				if data.Done {
+					out += san.Flush()
+					delete(sanitizers, evt.ID)
+				}
+			}
+			if data.Done {
+				raw := buf.String()
+				delete(rawBuffers, evt.ID)
+				auditRawOnce(emitCtx, raw)
+			} else if out == "" && !data.Truncated && !data.IsFallback {
+				return evt, false
+			}
+			data.Content = out
+			evt.Data = data
+			return evt, true
+
+		case event.EventAgentComplete:
+			data, ok := evt.Data.(event.AgentCompleteData)
+			if !ok || data.FinalAnswer == "" {
+				return evt, true
+			}
+			mu.Lock()
+			alreadyAudited := audited
+			if !alreadyAudited {
+				audited = true
+			}
+			mu.Unlock()
+			if alreadyAudited {
+				if maskEnabled {
+					data.FinalAnswer = agent.MaskSensitiveOutput(data.FinalAnswer)
+				}
+			} else {
+				data.FinalAnswer, _ = ApplyAgentOutputGuardrail(emitCtx, settings, audit, data.FinalAnswer, sessionID, messageID)
+			}
+			evt.Data = data
+			return evt, true
+		}
+		return evt, true
+	})
+	return types.WithOutputGuardrailAttached(ctx), wrapped
 }
 
 func emitServiceInputFilteredAudit(
