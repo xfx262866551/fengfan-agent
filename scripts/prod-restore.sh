@@ -125,6 +125,7 @@ fi
 
 PG_CONTAINER="${PG_CONTAINER:-fengfan-postgres}"
 APP_CONTAINER="${APP_CONTAINER:-fengfan-app}"
+BUSYBOX_IMAGE="${BUSYBOX_IMAGE:-busybox:1.36}"
 DB_HOST="${DB_HOST:-postgres}"
 DB_PORT="${DB_PORT:-5432}"
 DB_USER="${DB_USER:-postgres}"
@@ -275,18 +276,31 @@ if [[ -n "${FILES_TAR}" && -z "${FILES_DEST}" ]]; then
   fi
 fi
 
+TOC_FILE="$(mktemp)"
+cleanup_restore_tmp() {
+  rm -f "${TOC_FILE:-}"
+  if use_local_pg_container; then
+    docker exec "${PG_CONTAINER}" rm -f /tmp/fengfan_restore.toc >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup_restore_tmp EXIT
+
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] Restoring PostgreSQL dump into database '${DB_NAME}'..."
 if ! {
   if use_local_pg_container; then
+    docker exec -i "${PG_CONTAINER}" pg_restore -l < "${DUMP_FILE}" \
+      | grep -v 'COMMENT - EXTENSION' > "${TOC_FILE}"
+    docker exec -i "${PG_CONTAINER}" sh -c 'cat > /tmp/fengfan_restore.toc' < "${TOC_FILE}"
     docker exec -i -e PGPASSWORD="${DB_PASSWORD:-}" "${PG_CONTAINER}" \
-      pg_restore -U "${DB_USER}" -d "${DB_NAME}" --clean --if-exists --no-owner --no-privileges --exit-on-error < "${DUMP_FILE}"
+      pg_restore -U "${DB_USER}" -d "${DB_NAME}" --clean --if-exists --no-owner --no-privileges --exit-on-error -L /tmp/fengfan_restore.toc < "${DUMP_FILE}"
     SUMMARY="$(docker exec -e PGPASSWORD="${DB_PASSWORD:-}" "${PG_CONTAINER}" \
       psql -U "${DB_USER}" -d "${DB_NAME}" -Atc \
       "SELECT (SELECT COALESCE(MAX(version),0) FROM schema_migrations) || '|' || (SELECT COALESCE(COUNT(*),0) FROM tenants) || '|' || (SELECT COALESCE(COUNT(*),0) FROM users);")"
   else
+    pg_restore -l "${DUMP_FILE}" | grep -v 'COMMENT - EXTENSION' > "${TOC_FILE}"
     PGPASSWORD="${DB_PASSWORD:-}" PGSSLMODE="${DB_SSLMODE}" \
       pg_restore -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" \
-      --clean --if-exists --no-owner --no-privileges --exit-on-error "${DUMP_FILE}"
+      --clean --if-exists --no-owner --no-privileges --exit-on-error -L "${TOC_FILE}" "${DUMP_FILE}"
     SUMMARY="$(PGPASSWORD="${DB_PASSWORD:-}" PGSSLMODE="${DB_SSLMODE}" \
       psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" -Atc \
       "SELECT (SELECT COALESCE(MAX(version),0) FROM schema_migrations) || '|' || (SELECT COALESCE(COUNT(*),0) FROM tenants) || '|' || (SELECT COALESCE(COUNT(*),0) FROM users);")"
@@ -307,9 +321,9 @@ if [[ -n "${FILES_TAR}" ]]; then
       exit 1
     fi
     docker volume inspect "${RESOLVED_RESTORE_VOL}" >/dev/null 2>&1 || docker volume create "${RESOLVED_RESTORE_VOL}" >/dev/null
-    docker run --rm -i -v "${RESOLVED_RESTORE_VOL}:/dst" busybox:1.36 \
-      tar --no-same-owner --no-same-permissions -xzf - -C /dst < "${FILES_TAR}"
-    echo "[OK] Restored file attachments into Docker volume ${RESOLVED_RESTORE_VOL}"
+    docker run --rm -i -v "${RESOLVED_RESTORE_VOL}:/dst" "${BUSYBOX_IMAGE}" \
+      sh -ec 'find /dst -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + && tar --no-same-owner --no-same-permissions -xzf - -C /dst && chown -R 1000:1000 /dst' < "${FILES_TAR}"
+    echo "[OK] Restored file attachments into Docker volume ${RESOLVED_RESTORE_VOL} (owner 1000:1000)"
   fi
 fi
 

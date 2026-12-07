@@ -14,24 +14,24 @@ ai.your-company.com {
     # 开启 Gzip / Zstd 压缩
     encode zstd gzip
 
-    # 按路由分级限制请求体大小（与容器内 frontend/nginx.conf 对齐）：
-    # 默认上限 50MB（对齐 MAX_FILE_SIZE_MB=50），仅技能包集合路由放宽至 256MB（MAX_SKILL_BUNDLE_SIZE_MB=256）
+    # 按路由分级限制请求体大小（与容器内 frontend/nginx.conf 对齐，均按二进制 MiB 预留 +1MiB multipart 开销余量）：
+    # 默认上限 51MiB（对齐 MAX_FILE_SIZE_MB=50），仅技能包集合路由放宽至 257MiB（MAX_SKILL_BUNDLE_SIZE_MB=256）
     @skill_bundle_upload path_regexp skill_bundle ^/api/v1/(?:skills/catalog|sandbox-configs/[^/]+/skills)/?$
     @default_body not path_regexp default_body ^/api/v1/(?:skills/catalog|sandbox-configs/[^/]+/skills)/?$
     request_body @skill_bundle_upload {
-        max_size 256MB
+        max_size 257MiB
     }
     request_body @default_body {
-        max_size 50MB
+        max_size 51MiB
     }
 
-    # 安全响应头（非 /embed/* 路径附加 X-Frame-Options: SAMEORIGIN，/embed/* 交由 frontend 容器按白名单下发 CSP frame-ancestors）
+    # 安全响应头（非 /embed/* 与 /api/v1/embed/* 路径附加 X-Frame-Options: SAMEORIGIN，/embed/* 交由 frontend 容器按白名单下发 CSP frame-ancestors）
     header {
         Strict-Transport-Security "max-age=63072000; includeSubDomains"
         X-Content-Type-Options "nosniff"
         Referrer-Policy "strict-origin-when-cross-origin"
     }
-    @non_embed not path /embed/* /weknora-widget.js
+    @non_embed not path /embed/* /api/v1/embed/* /weknora-widget.js
     header @non_embed X-Frame-Options "SAMEORIGIN"
 
     # 前端 Vite 带哈希静态资源长期强缓存（仅限 /assets/*，防止误缓存业务接口或用户图片路径）

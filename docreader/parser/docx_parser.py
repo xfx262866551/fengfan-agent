@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+import shutil
 import tempfile
 import threading
 import time
@@ -812,22 +813,26 @@ class Docx:
                 doc_contains_images, pages_to_process, cpu_count
             )
 
-        temp_file_path = self._prepare_document_sharing(binary)
+        temp_file_path = None
+        with tempfile.TemporaryDirectory(prefix="docx_img_batch_") as temp_img_root:
+            try:
+                temp_file_path = self._prepare_document_sharing(binary)
 
-        # Prepare multiprocess processing arguments
-        args_list = self._prepare_multiprocess_args(
-            pages_to_process,
-            from_page,
-            to_page,
-            doc_contains_images,
-            temp_file_path,
-        )
+                # Prepare multiprocess processing arguments
+                args_list = self._prepare_multiprocess_args(
+                    pages_to_process,
+                    from_page,
+                    to_page,
+                    doc_contains_images,
+                    temp_file_path,
+                    temp_img_root=temp_img_root,
+                )
 
-        # Execute multiprocess tasks
-        self._execute_multiprocess_tasks(args_list, max_workers)
-
-        # Clean up temporary file
-        self._cleanup_temp_file(temp_file_path)
+                # Execute multiprocess tasks
+                self._execute_multiprocess_tasks(args_list, max_workers)
+            finally:
+                # Clean up temporary file even if worker pool or processing raises
+                self._cleanup_temp_file(temp_file_path)
 
     def _check_document_has_images(self):
         """Check if the document contains images
@@ -876,8 +881,16 @@ class Docx:
 
         temp_file = tempfile.NamedTemporaryFile(delete=False)
         temp_file_path = temp_file.name
-        temp_file.write(binary)
-        temp_file.close()
+        try:
+            temp_file.write(binary)
+            temp_file.close()
+        except BaseException:
+            try:
+                temp_file.close()
+            except OSError:
+                pass
+            self._cleanup_temp_file(temp_file_path)
+            raise
         return temp_file_path
 
     def _prepare_multiprocess_args(
@@ -887,6 +900,7 @@ class Docx:
         to_page,
         doc_contains_images,
         temp_file_path,
+        temp_img_root: Optional[str] = None,
     ):
         """Prepare a list of arguments for multiprocess processing
 
@@ -896,6 +910,7 @@ class Docx:
             to_page: Ending page number
             doc_contains_images: Whether the document contains images
             temp_file_path: Temporary file path
+            temp_img_root: Optional parent temporary directory for worker image files
 
         Returns:
             list: List of arguments
@@ -912,6 +927,7 @@ class Docx:
                     self.max_image_size,
                     temp_file_path,
                     self.enable_multimodal,
+                    temp_img_root,
                 )
             )
 
@@ -966,48 +982,49 @@ class Docx:
         results = []
         temp_img_paths = set()  # Collect all temporary image paths
 
-        for future in as_completed(future_to_idx):
-            idx = future_to_idx[future]
-            page_num = args_list[idx][0]
-            try:
-                page_lines = future.result()
+        try:
+            for future in as_completed(future_to_idx):
+                idx = future_to_idx[future]
+                page_num = args_list[idx][0]
+                try:
+                    page_lines = future.result()
 
-                # Collect temporary image paths for later cleanup
-                for line in page_lines:
-                    for image_data in line.images:
-                        if image_data.local_path and _is_docx_temp_img_dir(
-                            os.path.dirname(image_data.local_path)
-                        ):
-                            temp_img_paths.add(image_data.local_path)
+                    # Collect temporary image paths for later cleanup
+                    for line in page_lines:
+                        for image_data in line.images:
+                            if image_data.local_path and _is_docx_temp_img_dir(
+                                os.path.dirname(image_data.local_path)
+                            ):
+                                temp_img_paths.add(image_data.local_path)
 
-                results.extend(page_lines)
-                completed_count += 1
+                    results.extend(page_lines)
+                    completed_count += 1
 
-                if completed_count % max(
-                    1, len(args_list) // 10
-                ) == 0 or completed_count == len(args_list):
-                    elapsed_ms = int((time.time() - batch_start_time) * 1000)
-                    progress_pct = int((completed_count / len(args_list)) * 100)
-                    logger.info(
-                        f"Progress: {completed_count}/{len(args_list)} pages processed "
-                        f"({progress_pct}%, elapsed: {elapsed_ms}ms)"
+                    if completed_count % max(
+                        1, len(args_list) // 10
+                    ) == 0 or completed_count == len(args_list):
+                        elapsed_ms = int((time.time() - batch_start_time) * 1000)
+                        progress_pct = int((completed_count / len(args_list)) * 100)
+                        logger.info(
+                            f"Progress: {completed_count}/{len(args_list)} pages processed "
+                            f"({progress_pct}%, elapsed: {elapsed_ms}ms)"
+                        )
+
+                except Exception as e:
+                    logger.error(f"Error processing page {page_num}: {str(e)}")
+                    logger.error(
+                        f"Detailed traceback for page {page_num}: {traceback.format_exc()}"
                     )
 
-            except Exception as e:
-                logger.error(f"Error processing page {page_num}: {str(e)}")
-                logger.error(
-                    f"Detailed traceback for page {page_num}: {traceback.format_exc()}"
-                )
+            # Process completion
+            processing_elapsed_ms = int((time.time() - batch_start_time) * 1000)
+            logger.info(f"All processing completed in {processing_elapsed_ms}ms")
 
-        # Process completion
-        processing_elapsed_ms = int((time.time() - batch_start_time) * 1000)
-        logger.info(f"All processing completed in {processing_elapsed_ms}ms")
-
-        # Process results
-        self._process_multiprocess_results(results)
-
-        # Clean up temporary image files
-        self._cleanup_temp_image_files(temp_img_paths)
+            # Process results
+            self._process_multiprocess_results(results)
+        finally:
+            # Always clean up temporary image files even if collection or image processing fails
+            self._cleanup_temp_image_files(temp_img_paths)
 
     def _process_multiprocess_results(self, results: List[LineData]):
         """Process multiprocess results
@@ -1146,16 +1163,14 @@ class Docx:
                 if os.path.exists(path):
                     os.unlink(path)
                     deleted_count += 1
-                    # Delete temporary directory (if empty)
-                    try:
-                        temp_dir = os.path.dirname(path)
-                        if _is_docx_temp_img_dir(temp_dir) and os.path.exists(
-                            temp_dir
-                        ):
-                            os.rmdir(temp_dir)
-                    except OSError:
-                        # If directory is not empty, ignore error
-                        pass
+                # Delete temporary directory (if empty)
+                try:
+                    temp_dir = os.path.dirname(path)
+                    if _is_docx_temp_img_dir(temp_dir) and os.path.exists(temp_dir):
+                        os.rmdir(temp_dir)
+                except OSError:
+                    # If directory is not empty, ignore error
+                    pass
             except Exception as e:
                 logger.error(f"Failed to delete temp file {path}: {str(e)}")
                 error_count += 1
@@ -1271,7 +1286,9 @@ class Docx:
             return images[0]
 
 
-def _save_image_to_temp(logger, image, page_num, img_idx):
+def _save_image_to_temp(
+    logger, image, page_num, img_idx, temp_img_root: Optional[str] = None
+):
     """Save image to a temporary file to pass between processes
 
     Args:
@@ -1279,6 +1296,7 @@ def _save_image_to_temp(logger, image, page_num, img_idx):
         image: PIL image object
         page_num: Page number
         img_idx: Image index
+        temp_img_root: Optional parent temporary directory for guaranteed batch cleanup
 
     Returns:
         str: Temporary file path, or None (if saving fails)
@@ -1286,12 +1304,10 @@ def _save_image_to_temp(logger, image, page_num, img_idx):
     if not image:
         return None
 
-    import os
-    import tempfile
-
+    temp_dir = None
     try:
-        # Create a temporary file
-        temp_dir = tempfile.mkdtemp(prefix="docx_img_")
+        # Create a temporary directory (scoped under temp_img_root when provided)
+        temp_dir = tempfile.mkdtemp(prefix="docx_img_", dir=temp_img_root)
         temp_file_path = os.path.join(temp_dir, f"page_{page_num}_img_{img_idx}.png")
 
         # Save the image
@@ -1302,6 +1318,8 @@ def _save_image_to_temp(logger, image, page_num, img_idx):
 
         return temp_file_path
     except Exception as e:
+        if temp_dir and os.path.exists(temp_dir):
+            shutil.rmtree(temp_dir, ignore_errors=True)
         logger.error(f"[PID:{os.getpid()}] Failed to save image to temp file: {str(e)}")
         return None
 
@@ -1315,6 +1333,7 @@ def process_page_multiprocess(
     max_image_size: int,
     temp_file_path: Optional[str],
     enable_multimodal: bool,
+    temp_img_root: Optional[str] = None,
 ) -> List[LineData]:
     """Page processing function specifically designed for multiprocessing
 
@@ -1328,10 +1347,12 @@ def process_page_multiprocess(
         doc_binary: Document binary content
         temp_file_path: Temporary file path, if using
         enable_multimodal: Whether to enable multimodal processing
+        temp_img_root: Optional parent temporary directory for worker image files
 
     Returns:
         list: List of processed result lines
     """
+    created_img_dirs: List[str] = []
     try:
         # Set process-level logging
         process_logger = logging.getLogger(__name__)
@@ -1382,9 +1403,14 @@ def process_page_multiprocess(
             # First pass: save all images to temporary files
             for i, image_object in enumerate(image_objects):
                 img_path = _save_image_to_temp(
-                    process_logger, image_object, page_num, i
+                    process_logger,
+                    image_object,
+                    page_num,
+                    i,
+                    temp_img_root=temp_img_root,
                 )
                 if img_path:
+                    created_img_dirs.append(os.path.dirname(img_path))
                     # Create ImageData object
                     image_data = ImageData()
                     image_data.local_path = img_path
@@ -1423,6 +1449,9 @@ def process_page_multiprocess(
         return page_lines
 
     except Exception as e:
+        for img_dir in created_img_dirs:
+            if _is_docx_temp_img_dir(img_dir) and os.path.exists(img_dir):
+                shutil.rmtree(img_dir, ignore_errors=True)
         process_logger = logging.getLogger(__name__)
         process_logger.error(
             f"[PID:{os.getpid()}] Error processing page {page_num}: {str(e)}"

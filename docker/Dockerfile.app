@@ -70,8 +70,9 @@ RUN MIRROR_RAW="${APK_MIRROR_ARG:-${APT_MIRROR:-${DEBIAN_MIRROR:-}}}"; \
     apt-get install -y git build-essential libsqlite3-dev curl && \
     rm -rf /var/lib/apt/lists/*
 
-# Install migrate tool
-RUN go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@latest
+# Install migrate tool (pinned to match go.mod version for reproducible builds)
+ARG MIGRATE_VERSION=v4.19.1
+RUN go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@${MIGRATE_VERSION}
 
 # Copy go mod files. go.mod replace-points anydoc at ./third_party/anydoc-go,
 # so that module's go.mod must exist before `go mod download`.
@@ -170,9 +171,9 @@ RUN MIRROR_RAW="${APK_MIRROR_ARG:-${APT_MIRROR:-${DEBIAN_MIRROR:-}}}"; \
     fi && \
     apt-get -o Acquire::Retries=3 -o Acquire::http::Pipeline-Depth=0 update && \
     apt-get -o Acquire::Retries=3 -o Acquire::http::Pipeline-Depth=0 install -y --fix-missing --no-install-recommends \
-        ca-certificates build-essential postgresql-client default-mysql-client tzdata sed curl bash vim wget \
+        ca-certificates libssl3 libffi8 postgresql-client default-mysql-client tzdata sed curl bash wget \
         libsqlite3-0 \
-        python3 python3-pip python3-dev libffi-dev libssl-dev \
+        python3 python3-pip \
         nodejs npm \
         gosu \
         ffmpeg qpdf && \
@@ -203,17 +204,17 @@ COPY --from=builder /go/bin/migrate /usr/local/bin/
 COPY --from=builder /app/yanyiwu/ /go/pkg/mod/github.com/yanyiwu/
 
 # Copy the binary from the builder stage
-COPY --from=builder /app/config ./config
-COPY --from=builder /app/scripts ./scripts
-COPY --from=builder /app/migrations ./migrations
-RUN mkdir -p ./dataset/samples
-COPY --from=builder /root/.duckdb /home/appuser/.duckdb
-COPY --from=builder /app/fengfan .
-RUN ln -sf /app/fengfan /app/WeKnora
-COPY --from=builder /license-bundle/ ./
+COPY --from=builder --chown=appuser:appuser /app/config ./config
+COPY --from=builder --chown=appuser:appuser /app/scripts ./scripts
+COPY --from=builder --chown=appuser:appuser /app/migrations ./migrations
+RUN mkdir -p ./dataset/samples && chown -R appuser:appuser ./dataset
+COPY --from=builder --chown=appuser:appuser /root/.duckdb /home/appuser/.duckdb
+COPY --from=builder --chown=appuser:appuser /app/fengfan .
+RUN ln -sf /app/fengfan /app/WeKnora && chown -h appuser:appuser /app/WeKnora
+COPY --from=builder --chown=appuser:appuser /license-bundle/ ./
 
 # Copy and make entrypoint script executable
-COPY --from=builder /app/scripts/docker-entrypoint.sh ./scripts/docker-entrypoint.sh
+COPY --from=builder --chown=appuser:appuser /app/scripts/docker-entrypoint.sh ./scripts/docker-entrypoint.sh
 
 # Make scripts executable
 RUN chmod +x ./scripts/*.sh

@@ -13,9 +13,9 @@ help:
 	@echo "  clean             清理构建文件"
 	@echo ""
 	@echo "Docker 命令:"
-	@echo "  docker-build-app       构建应用 Docker 镜像 (wechatopenai/weknora-app)"
-	@echo "  docker-build-docreader 构建文档读取器镜像 (wechatopenai/weknora-docreader)"
-	@echo "  docker-build-frontend  构建前端镜像 (wechatopenai/weknora-ui)"
+	@echo "  docker-build-app       构建应用 Docker 镜像 (fengfan-app)"
+	@echo "  docker-build-docreader 构建文档读取器镜像 (fengfan-docreader)"
+	@echo "  docker-build-frontend  构建前端镜像 (fengfan-ui)"
 	@echo "  docker-build-all       构建所有 Docker 镜像"
 	@echo "  docker-run            运行 Docker 容器"
 	@echo "  docker-stop           停止 Docker 容器"
@@ -77,8 +77,9 @@ BINARY_NAME=fengfan
 MAIN_PATH=./cmd/server
 
 # Docker related variables
-DOCKER_IMAGE=wechatopenai/weknora-app
-DOCKER_TAG=latest
+DOCKER_IMAGE ?= fengfan-app
+FENGFAN_VERSION ?= latest
+DOCKER_TAG ?= $(FENGFAN_VERSION)
 
 # Platform detection
 ifeq ($(shell uname -m),x86_64)
@@ -148,7 +149,7 @@ docker-build-app:
 		--build-arg GOPROXY_ARG="$${GOPROXY_ARG:-$${GOPROXY:-}}" \
 		--build-arg PIP_INDEX_URL="$${PIP_INDEX_URL:-$${PYPI_MIRROR:-}}" \
 		--build-arg NPM_REGISTRY="$${NPM_REGISTRY:-}" \
-		-f docker/Dockerfile.app -t $(DOCKER_IMAGE):$(DOCKER_TAG) .
+		-f docker/Dockerfile.app -t $(DOCKER_IMAGE):$${FENGFAN_VERSION:-$(DOCKER_TAG)} .
 
 # Build docreader Docker image
 docker-build-docreader:
@@ -161,7 +162,7 @@ docker-build-docreader:
 		--build-arg UV_INDEX_URL="$${UV_INDEX_URL:-$${PYPI_MIRROR:-}}" \
 		--build-arg PROTOC_URL="$${PROTOC_URL:-}" \
 		--build-arg ONNX_PROVIDER="$${ONNX_PROVIDER:-cpu}" \
-		-f docker/Dockerfile.docreader -t wechatopenai/weknora-docreader:latest .
+		-f docker/Dockerfile.docreader -t fengfan-docreader:$${FENGFAN_VERSION:-latest} .
 
 # Build frontend Docker image (multi-stage: npm runs inside the builder stage)
 docker-build-frontend:
@@ -183,7 +184,7 @@ docker-build-all: docker-build-app docker-build-docreader docker-build-frontend
 # direct path needs its own guard.
 docker-run:
 	@[ -f .env ] || ([ -f .env.example ] && cp .env.example .env || touch .env)
-	docker-compose up
+	docker compose up
 
 # 使用新脚本启动所有服务
 start-all:
@@ -203,7 +204,7 @@ stop-all:
 
 # Stop Docker container (传统方式)
 docker-stop:
-	docker-compose down
+	docker compose down
 
 # 从源码构建镜像相关命令
 build-images:
@@ -224,8 +225,8 @@ clean-images:
 # Restart Docker container (stop, start)
 docker-restart:
 	@[ -f .env ] || ([ -f .env.example ] && cp .env.example .env || touch .env)
-	docker-compose stop -t 60
-	docker-compose up
+	docker compose stop -t 60
+	docker compose up
 
 # Database migrations
 migrate-up:

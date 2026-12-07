@@ -36,19 +36,25 @@ def _path_within_root(resolved_path: str, root: str) -> bool:
     return common == root
 
 
-def _allowed_upload_roots() -> List[str]:
-    """Return directories local files may be read from for upload tools."""
-    raw = os.getenv("MCP_ALLOWED_UPLOAD_DIRS", "").strip()
-    if raw:
-        roots = [os.path.realpath(part.strip()) for part in raw.split(",") if part.strip()]
-        if not roots:
-            raise ValueError("allowed upload directories must not be empty")
-        return roots
+_UPLOAD_DISABLED_MSG = (
+    "local file upload is disabled: configure MCP_ALLOWED_UPLOAD_DIRS to enable create_knowledge_from_file"
+)
 
-    root = os.path.realpath(os.getcwd())
-    if os.path.dirname(root) == root:
-        raise ValueError("configure upload directories when working directory is the filesystem root")
-    return [root]
+
+def _allowed_upload_roots() -> List[str]:
+    """Return directories local files may be read from for upload tools.
+
+    Fail closed when MCP_ALLOWED_UPLOAD_DIRS is unset or empty instead of
+    falling back to os.getcwd() (which would expose /app source and config inside containers).
+    """
+    raw = os.getenv("MCP_ALLOWED_UPLOAD_DIRS", "").strip()
+    if not raw:
+        raise ValueError(_UPLOAD_DISABLED_MSG)
+
+    roots = [os.path.realpath(part.strip()) for part in raw.split(",") if part.strip()]
+    if not roots:
+        raise ValueError(_UPLOAD_DISABLED_MSG)
+    return roots
 
 
 def resolve_upload_file_path(file_path: str) -> str:
@@ -59,11 +65,10 @@ def resolve_upload_file_path(file_path: str) -> str:
     if "\x00" in raw:
         raise ValueError("file path contains invalid characters")
 
+    roots = _allowed_upload_roots()
     resolved = os.path.realpath(raw)
+    if not any(_path_within_root(resolved, root) for root in roots):
+        raise ValueError("file path is outside allowed upload directories")
     if not os.path.isfile(resolved):
         raise ValueError(f"file not found: {file_path}")
-
-    roots = _allowed_upload_roots()
-    if roots and not any(_path_within_root(resolved, root) for root in roots):
-        raise ValueError("file path is outside allowed upload directories")
     return resolved

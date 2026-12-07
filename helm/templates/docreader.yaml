@@ -70,20 +70,68 @@ spec:
               value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "DOCREADER_MAX_OOXML_UNCOMPRESSED_MB" "default" "256") }}
             - name: DOCREADER_ONNX_PROVIDER
               value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "DOCREADER_ONNX_PROVIDER" "default" "auto") }}
+            - name: SSRF_WHITELIST_EXTRA
+              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "SSRF_WHITELIST_EXTRA" "default" "*.svc.cluster.local,*.svc") }}
+            - name: GRPC_TLS_ENABLED
+              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "GRPC_TLS_ENABLED" "default" "false") }}
+            {{- $docEnv := .Values.docreader.env | default dict }}
+            {{- $renderedDocKeys := list
+              "STORAGE_TYPE" "MAX_FILE_SIZE_MB" "DOCREADER_GRPC_MAX_FILE_SIZE_MB"
+              "DOCREADER_IMAGE_OUTPUT_DIR" "DOCREADER_GRPC_MAX_WORKERS"
+              "DOCREADER_PREPROCESS_MAX_WORKERS" "DOCREADER_PREPROCESS_TIMEOUT_SECONDS"
+              "DOCREADER_PREPROCESS_THREADS" "DOCREADER_PREPROCESS_MEMORY_MB"
+              "DOCREADER_SCANNED_OCR_MAX_WORKERS" "DOCREADER_MAX_OOXML_UNCOMPRESSED_MB"
+              "DOCREADER_ONNX_PROVIDER" "SSRF_WHITELIST_EXTRA" "GRPC_TLS_ENABLED"
+            }}
+            {{- range .Values.docreader.extraEnv }}
+            {{- if .name }}
+            {{- $renderedDocKeys = append $renderedDocKeys .name }}
+            {{- end }}
+            {{- end }}
+            {{- range $k := (keys $docEnv | sortAlpha) }}
+            {{- if and (not (has $k $renderedDocKeys)) (not (kindIs "invalid" (index $docEnv $k))) }}
+            - name: {{ $k }}
+              value: {{ index $docEnv $k | toString | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.docreader.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
           volumeMounts:
             - name: docreader-tmp
               mountPath: /tmp/docreader
+            {{- with .Values.docreader.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           resources:
             {{- toYaml .Values.docreader.resources | nindent 12 }}
-          # gRPC health check using grpc_health_probe
+          {{- $grpcTls := eq (lower (toString (index $docEnv "GRPC_TLS_ENABLED" | default "false"))) "true" }}
+          {{- range .Values.docreader.extraEnv }}
+          {{- if and (eq .name "GRPC_TLS_ENABLED") (eq (lower (toString .value)) "true") }}
+          {{- $grpcTls = true }}
+          {{- end }}
+          {{- end }}
+          # gRPC health check using grpc_health_probe (automatically switches to -tls when GRPC_TLS_ENABLED=true)
           livenessProbe:
             exec:
               command:
                 - grpc_health_probe
                 - -addr=localhost:50051
+                {{- if $grpcTls }}
+                - -tls
+                {{- if index $docEnv "GRPC_TLS_CA" }}
+                - {{ printf "-tls-ca-cert=%s" (toString (index $docEnv "GRPC_TLS_CA")) | quote }}
+                {{- else }}
+                - -tls-no-verify
+                {{- end }}
+                {{- if index $docEnv "GRPC_TLS_SERVER_NAME" }}
+                - {{ printf "-tls-server-name=%s" (toString (index $docEnv "GRPC_TLS_SERVER_NAME")) | quote }}
+                {{- end }}
+                {{- if and (eq (lower (toString (index $docEnv "GRPC_MTLS_REQUIRE_CLIENT_CERT" | default "false"))) "true") (index $docEnv "GRPC_TLS_CERT") (index $docEnv "GRPC_TLS_KEY") }}
+                - {{ printf "-tls-client-cert=%s" (toString (index $docEnv "GRPC_TLS_CERT")) | quote }}
+                - {{ printf "-tls-client-key=%s" (toString (index $docEnv "GRPC_TLS_KEY")) | quote }}
+                {{- end }}
+                {{- end }}
             initialDelaySeconds: 30
             periodSeconds: 10
             timeoutSeconds: 5
@@ -93,6 +141,21 @@ spec:
               command:
                 - grpc_health_probe
                 - -addr=localhost:50051
+                {{- if $grpcTls }}
+                - -tls
+                {{- if index $docEnv "GRPC_TLS_CA" }}
+                - {{ printf "-tls-ca-cert=%s" (toString (index $docEnv "GRPC_TLS_CA")) | quote }}
+                {{- else }}
+                - -tls-no-verify
+                {{- end }}
+                {{- if index $docEnv "GRPC_TLS_SERVER_NAME" }}
+                - {{ printf "-tls-server-name=%s" (toString (index $docEnv "GRPC_TLS_SERVER_NAME")) | quote }}
+                {{- end }}
+                {{- if and (eq (lower (toString (index $docEnv "GRPC_MTLS_REQUIRE_CLIENT_CERT" | default "false"))) "true") (index $docEnv "GRPC_TLS_CERT") (index $docEnv "GRPC_TLS_KEY") }}
+                - {{ printf "-tls-client-cert=%s" (toString (index $docEnv "GRPC_TLS_CERT")) | quote }}
+                - {{ printf "-tls-client-key=%s" (toString (index $docEnv "GRPC_TLS_KEY")) | quote }}
+                {{- end }}
+                {{- end }}
             initialDelaySeconds: 10
             periodSeconds: 5
             timeoutSeconds: 3
@@ -100,6 +163,9 @@ spec:
       volumes:
         - name: docreader-tmp
           emptyDir: {}
+        {{- with .Values.docreader.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- with .Values.docreader.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

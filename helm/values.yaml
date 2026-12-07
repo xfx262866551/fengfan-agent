@@ -151,6 +151,17 @@ app:
     ENTERPRISE_EVAL_CONSOLE: "true"
     ENTERPRISE_EVAL_RELEASE_GATE: "false"
     ENTERPRISE_EVAL_RELEASE_GATE_MODE: enforce
+    # -- Public URLs, CORS & cluster-local SSRF baseline
+    CORS_ALLOWED_ORIGINS: ""
+    APP_EXTERNAL_URL: ""
+    FRONTEND_BASE_URL: ""
+    WEKNORA_PUBLIC_BASE_URL: ""
+    # Leave WEKNORA_TRUSTED_PROXIES commented to use Go's built-in loopback + RFC1918 private CIDRs;
+    # set explicitly (e.g. "10.0.0.0/8,172.16.0.0/12") or "" to disable proxy header trust.
+    # WEKNORA_TRUSTED_PROXIES: ""
+    SSRF_WHITELIST_EXTRA: "*.svc.cluster.local,*.svc"
+    REDIS_USE_TLS: "false"
+    WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL: ""
 
   # -- Additional environment variables
   extraEnv: []
@@ -305,9 +316,15 @@ docreader:
     DOCREADER_SCANNED_OCR_MAX_WORKERS: "2"
     DOCREADER_MAX_OOXML_UNCOMPRESSED_MB: "256"
     DOCREADER_ONNX_PROVIDER: auto
+    SSRF_WHITELIST_EXTRA: "*.svc.cluster.local,*.svc"
+    GRPC_TLS_ENABLED: "false"
 
   # -- Additional environment variables for docreader
   extraEnv: []
+
+  # -- Extra volumes and volume mounts for docreader (e.g. gRPC TLS certs)
+  extraVolumes: []
+  extraVolumeMounts: []
 
   # -- Service configuration
   service:
@@ -464,11 +481,12 @@ ingress:
     secretName: ""
 
   # -- Additional annotations (SSE streaming unbuffered + 3600s long-stream timeout)
+  # Note: nginx.ingress.kubernetes.io/proxy-body-size is derived automatically as
+  # max(global.maxSkillBundleSizeMB, global.maxFileSizeMB) + 1m multipart slack unless explicitly set below.
   # Ref: https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/annotations/
   annotations:
     nginx.ingress.kubernetes.io/proxy-buffering: "off"
     nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
-    nginx.ingress.kubernetes.io/proxy-body-size: "256m"
     nginx.ingress.kubernetes.io/proxy-connect-timeout: "60"
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
@@ -507,6 +525,8 @@ secrets:
   # renders require setting `secrets.systemAesKey` or `secrets.existingSecret` explicitly so
   # SYSTEM_AES_KEY is never rotated randomly across syncs.
   systemAesKey: ""
+  # -- Optional password for bootstrapping initial system admin user when WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL is set
+  bootstrapAdminPassword: ""
 
   # -- Use existing secret instead of creating one
   # The secret must contain keys: DB_USER, DB_PASSWORD, DB_NAME, REDIS_USERNAME, REDIS_PASSWORD, JWT_SECRET, SYSTEM_AES_KEY
@@ -572,3 +592,33 @@ neo4j:
 
   # -- Affinity rules
   affinity: {}
+
+# -----------------------------------------------------------------------------
+# Production Hardening: NetworkPolicy, PodDisruptionBudget & Pre-Upgrade Migration Job
+# -----------------------------------------------------------------------------
+networkPolicy:
+  # -- Enable Kubernetes NetworkPolicies isolating Postgres, Redis, DocReader & Neo4j to App pods
+  enabled: false
+  # -- Optional namespace selector for external Ingress controller pods allowed to reach app/frontend
+  ingressNamespaceSelector: {}
+
+podDisruptionBudget:
+  # -- Enable PodDisruptionBudgets for stateless components (app, frontend, docreader)
+  enabled: false
+  minAvailable: 1
+  # maxUnavailable: 1
+
+migrationJob:
+  # -- Run a Helm pre-install/pre-upgrade Job (`./scripts/migrate.sh up`) before rolling out App pods
+  enabled: false
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 300
+  annotations: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

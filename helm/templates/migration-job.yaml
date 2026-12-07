@@ -1,0 +1,82 @@
+{{/*
+Copyright 2025 Tencent
+SPDX-License-Identifier: MIT
+
+Optional Helm pre-install / pre-upgrade database migration Job so multi-replica
+App deployments execute schema migrations cleanly before rolling out new Pods.
+*/}}
+{{- if (.Values.migrationJob).enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "weknora.fullname" . }}-migrate
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "weknora.componentLabels" (dict "component" "migration" "context" .) | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-5"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+    {{- with .Values.migrationJob.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  backoffLimit: {{ .Values.migrationJob.backoffLimit | default 3 }}
+  {{- if .Values.migrationJob.activeDeadlineSeconds }}
+  activeDeadlineSeconds: {{ .Values.migrationJob.activeDeadlineSeconds }}
+  {{- end }}
+  {{- if .Values.migrationJob.ttlSecondsAfterFinished }}
+  ttlSecondsAfterFinished: {{ .Values.migrationJob.ttlSecondsAfterFinished }}
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "weknora.componentSelectorLabels" (dict "component" "migration" "context" .) | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- include "weknora.imagePullSecrets" . | nindent 6 }}
+      serviceAccountName: {{ include "weknora.serviceAccountName" . }}
+      {{- with .Values.app.podSecurityContext | default .Values.global.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: migrate
+          image: {{ include "weknora.app.image" . }}
+          imagePullPolicy: {{ .Values.app.image.pullPolicy }}
+          {{- with .Values.app.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          command:
+            - ./scripts/migrate.sh
+            - up
+          env:
+            - name: DB_HOST
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "DB_HOST" "default" (include "weknora.serviceName" (dict "component" "postgresql" "context" .))) }}
+            - name: DB_PORT
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "DB_PORT" "default" "5432") }}
+            - name: DB_SSLMODE
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "DB_SSLMODE" "default" "disable") }}
+            - name: RETRIEVE_DRIVER
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "RETRIEVE_DRIVER" "default" "postgres") }}
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "weknora.secretName" . }}
+                  key: DB_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "weknora.secretName" . }}
+                  key: DB_PASSWORD
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "weknora.secretName" . }}
+                  key: DB_NAME
+          {{- with .Values.migrationJob.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}

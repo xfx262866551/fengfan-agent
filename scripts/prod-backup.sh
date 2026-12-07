@@ -64,6 +64,7 @@ RETENTION_DAYS="${RETENTION_DAYS:-14}"
 PG_CONTAINER="${PG_CONTAINER:-fengfan-postgres}"
 APP_CONTAINER="${APP_CONTAINER:-fengfan-app}"
 MINIO_CONTAINER="${MINIO_CONTAINER:-fengfan-minio}"
+BUSYBOX_IMAGE="${BUSYBOX_IMAGE:-busybox:1.36}"
 DB_HOST="${DB_HOST:-postgres}"
 DB_PORT="${DB_PORT:-5432}"
 DB_USER="${DB_USER:-postgres}"
@@ -228,7 +229,7 @@ if [[ "${SKIP_FILES_BACKUP}" != "true" ]]; then
           exit 1
         fi
         FILES_TAR="${FILES_BACKUP_DIR}/fengfan_vol_${vol_name}_${TIMESTAMP}.tar.gz"
-        if docker run --rm -v "${vol_name}:/src:ro" -v "${FILES_BACKUP_DIR}:/dst" busybox:1.36 \
+        if docker run --rm -v "${vol_name}:/src:ro" -v "${FILES_BACKUP_DIR}:/dst" "${BUSYBOX_IMAGE}" \
           tar -czf "/dst/$(basename "${FILES_TAR}")" -C /src .; then
           FILES_ARCHIVE_NOTE="${FILES_ARCHIVE_NOTE} + volume:${vol_name}($(du -h "${FILES_TAR}" | awk '{print $1}'))"
         else
@@ -244,6 +245,48 @@ if [[ "${SKIP_FILES_BACKUP}" != "true" ]]; then
     fi
   fi
 fi
+
+warn_external_store_snapshots() {
+  local running_containers=""
+  if command -v docker >/dev/null 2>&1; then
+    running_containers="$(docker ps --format '{{.Names}}' 2>/dev/null || true)"
+  fi
+
+  local neo4j_enabled_lc="${NEO4J_ENABLE:-}"
+  neo4j_enabled_lc="${neo4j_enabled_lc,,}"
+  if [[ "${neo4j_enabled_lc}" == "true" || "${neo4j_enabled_lc}" == "1" ]] || \
+     printf '%s\n' "${running_containers}" | grep -qx 'fengfan-neo4j'; then
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] WARNING: NEO4J_ENABLE / fengfan-neo4j is active. This script backs up PostgreSQL and file volumes only; configure Neo4j native dump or neo4j-data volume snapshots separately." >&2
+  fi
+
+  local external_vectors=()
+  local drv_raw="${RETRIEVE_DRIVER:-postgres}"
+  local drv_item drv_lc
+  IFS=',' read -r -a _drv_items <<< "${drv_raw}"
+  for drv_item in "${_drv_items[@]}"; do
+    drv_item="${drv_item#"${drv_item%%[![:space:]]*}"}"
+    drv_item="${drv_item%"${drv_item##*[![:space:]]}"}"
+    drv_lc="${drv_item,,}"
+    case "${drv_lc}" in
+      qdrant|milvus|weaviate)
+        external_vectors+=("${drv_lc}")
+        ;;
+    esac
+  done
+  local svc_name
+  for svc_name in qdrant milvus weaviate; do
+    if printf '%s\n' "${running_containers}" | grep -qx "fengfan-${svc_name}"; then
+      if [[ " ${external_vectors[*]+"${external_vectors[*]}"} " != *" ${svc_name} "* ]]; then
+        external_vectors+=("${svc_name}")
+      fi
+    fi
+  done
+  if (( ${#external_vectors[@]} > 0 )); then
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] WARNING: Externalized vector store(s) detected (${external_vectors[*]}). This script does not snapshot qdrant_data / milvus_data / weaviate_data; configure vector store native snapshots or plan a full re-index after restore." >&2
+  fi
+}
+
+warn_external_store_snapshots
 
 # 清理超过 RETENTION_DAYS 的旧备份
 DELETED_COUNT="$(find "${BACKUP_DIR}" -maxdepth 1 -type f -name "fengfan_${DB_NAME}_*.dump" -mtime +"${RETENTION_DAYS}" -print -delete | wc -l | tr -d ' ')"

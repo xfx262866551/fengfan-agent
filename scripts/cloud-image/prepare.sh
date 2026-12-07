@@ -20,14 +20,15 @@
 #   DOCKER_REGISTRY_MIRROR   Docker Hub 加速器, 默认空。腾讯云内网可设
 #                            https://mirror.ccs.tencentyun.com
 #                            (会写入 /etc/docker/daemon.json 并重启 docker)
-#   PRUNE_OLD_IMAGES         升级场景下是否清理 dangling / 旧版本 tag 镜像,
-#                            默认 false。设为 true 时在拉新镜像之后执行
-#                            `docker image prune -af`, 把没有容器引用的镜像
-#                            (含旧 WEKNORA_VERSION 的 wechatopenai/weknora-*)
-#                            一次性删掉, 减少要打进云镜像的体积。
+#   FENGFAN_VERSION          自有镜像版本标签 (fengfan-app/ui/docreader), 默认跟随 WEKNORA_REF
+#   PRUNE_OLD_IMAGES         升级场景下是否清理旧版本 tag 镜像,
+#                            默认 false。设为 true 时在拉新镜像之后清理
+#                            旧 FENGFAN_VERSION 的 fengfan-* / wechatopenai/weknora-(app|ui|docreader)
+#                            镜像, 减少要打进云镜像的体积。
 set -euo pipefail
 
 WEKNORA_REF="${WEKNORA_REF:-main}"
+FENGFAN_VERSION="${FENGFAN_VERSION:-${WEKNORA_REF}}"
 WEKNORA_DIR="${WEKNORA_DIR:-/opt/WeKnora}"
 WEKNORA_REPO="${WEKNORA_REPO:-https://github.com/Tencent/WeKnora}"
 WEKNORA_GH_PROXY="${WEKNORA_GH_PROXY:-}"
@@ -149,6 +150,7 @@ cp    "${src}/config/config.yaml" "${WEKNORA_DIR}/config/"
 # 记录元信息, 供 firstboot / 升级时参考
 cat >"${WEKNORA_DIR}/.cloud-image-meta" <<EOF
 WEKNORA_REF=${WEKNORA_REF}
+FENGFAN_VERSION=${FENGFAN_VERSION}
 WEKNORA_REPO=${WEKNORA_REPO}
 PREPARED_AT=$(date -Iseconds)
 EOF
@@ -158,23 +160,20 @@ cd "${WEKNORA_DIR}"
 [[ -f .env ]] || cp .env.example .env
 sed -i 's/^GIN_MODE=.*/GIN_MODE=release/' .env || true
 
-# 把 WEKNORA_VERSION 与 WEKNORA_REF 对齐, 让 docker compose 拉取与 ref 一致的
-# 镜像 tag。无条件覆盖, 避免 .env 残留上一次 prepare 留下的旧版本号。
-# Docker Hub 上 wechatopenai/weknora-* 的 tag 命名约定：
-#   - 浮动 tag：main（持续指向最新构建）
-#   - 固定 release tag：v 前缀 + semver（如 v0.7.2、v0.5.2）
-# 因此这里不剥 v、也不映射到 latest。
-WEKNORA_VERSION_VAL="${WEKNORA_REF}"
-if grep -qE '^WEKNORA_VERSION=' .env; then
-  sed -i "s|^WEKNORA_VERSION=.*|WEKNORA_VERSION=${WEKNORA_VERSION_VAL}|" .env
+# 把 FENGFAN_VERSION 对齐到目标版本, 避免 .env 残留上一次 prepare 留下的旧版本号。
+FENGFAN_VERSION_VAL="${FENGFAN_VERSION}"
+if grep -qE '^FENGFAN_VERSION=' .env; then
+  sed -i "s|^FENGFAN_VERSION=.*|FENGFAN_VERSION=${FENGFAN_VERSION_VAL}|" .env
 else
-  echo "WEKNORA_VERSION=${WEKNORA_VERSION_VAL}" >>.env
+  echo "FENGFAN_VERSION=${FENGFAN_VERSION_VAL}" >>.env
 fi
-echo "[prepare]   -> WEKNORA_VERSION=${WEKNORA_VERSION_VAL}"
+echo "[prepare]   -> FENGFAN_VERSION=${FENGFAN_VERSION_VAL}"
 
-echo "[prepare] 4/6 拉取并启动默认 5 个常驻容器 (frontend/app/docreader/postgres/redis)"
-docker compose pull
-docker compose up -d
+echo "[prepare] 4/6 拉取基础设施镜像并启动默认常驻容器 (frontend/app/docreader/postgres/redis)"
+# 本地构建的 fengfan-ui/app/docreader 带有 build 段且不发布至 Docker Hub，
+# 使用 --ignore-buildable 仅拉取基础设施镜像，并用 --pull missing 避免对本地镜像执行远程 pull 失败。
+docker compose pull --ignore-buildable
+docker compose up -d --pull missing
 
 # 提前 pull sandbox 镜像 (Agent Skills 运行时由 app 按需 docker run, 非常驻)
 # 不预拉的话, 用户首次跑 Skill 会卡在下载
@@ -185,20 +184,14 @@ docker compose --profile full pull sandbox || true
 # 不预拉, 体积可省 5-15GB. 用户如需启用:
 #   cd /opt/WeKnora && docker compose --profile <name> up -d
 
-# 升级场景: 清理旧版本 tag 的 wechatopenai/weknora-* 镜像。
+# 升级场景: 清理旧版本 tag 的 fengfan-* / 旧版 wechatopenai/weknora-(app|ui|docreader) 镜像。
 # 默认关闭, 保留回滚路径; 制作镜像前显式打开以减小体积。
-#
-# 注意: 不用 `docker image prune -af`!
-# sandbox 镜像在 compose 里只 pull 不 up (Agent Skills 由 app 按需 docker run),
-# 没有任何容器引用它, 一旦 `prune -a` 会把当前版本的 sandbox 一起删掉,
-# 反而违背 prepare.sh 4.5 步预拉 sandbox 的目的。
-# 这里精确按 tag 比对, 只删 wechatopenai/weknora-* 仓库下、tag 不等于当前
-# WEKNORA_VERSION 的镜像, 基础设施镜像 (paradedb / redis) 不动。
+# 注意: 不用 `docker image prune -af`, 避免误删未挂载容器的 sandbox 镜像。
 if [[ "${PRUNE_OLD_IMAGES,,}" == "true" || "${PRUNE_OLD_IMAGES}" == "1" ]]; then
-  echo "[prepare] 4.6/6 清理 wechatopenai/weknora-* 仓库下旧版本镜像 (PRUNE_OLD_IMAGES=true, keep=${WEKNORA_VERSION_VAL})"
+  echo "[prepare] 4.6/6 清理旧版本 fengfan-* 镜像 (PRUNE_OLD_IMAGES=true, keep=${FENGFAN_VERSION_VAL})"
   docker image ls --format '{{.Repository}}:{{.Tag}}' \
-    | grep -E '^wechatopenai/weknora-' \
-    | grep -vE ":${WEKNORA_VERSION_VAL}\$" \
+    | grep -E '^(fengfan-|wechatopenai/weknora-(app|ui|docreader))' \
+    | grep -vE ":${FENGFAN_VERSION_VAL}\$" \
     | xargs -r docker rmi -f 2>/dev/null || true
 fi
 

@@ -80,9 +80,9 @@ spec:
             - name: DB_DRIVER
               value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "DB_DRIVER" "default" "postgres") }}
             - name: DB_HOST
-              value: {{ include "weknora.serviceName" (dict "component" "postgresql" "context" .) | quote }}
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "DB_HOST" "default" (include "weknora.serviceName" (dict "component" "postgresql" "context" .))) }}
             - name: DB_PORT
-              value: "5432"
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "DB_PORT" "default" "5432") }}
             - name: DB_SSLMODE
               value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "DB_SSLMODE" "default" "disable") }}
             - name: DB_USER
@@ -102,7 +102,7 @@ spec:
                   key: DB_NAME
             # Redis configuration
             - name: REDIS_ADDR
-              value: {{ printf "%s:6379" (include "weknora.serviceName" (dict "component" "redis" "context" .)) | quote }}
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "REDIS_ADDR" "default" (printf "%s:6379" (include "weknora.serviceName" (dict "component" "redis" "context" .)))) }}
             - name: REDIS_USERNAME
               valueFrom:
                 secretKeyRef:
@@ -115,9 +115,11 @@ spec:
                   name: {{ include "weknora.secretName" . }}
                   key: REDIS_PASSWORD
             - name: REDIS_DB
-              value: "0"
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "REDIS_DB" "default" "0") }}
             - name: REDIS_PREFIX
-              value: "stream:"
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "REDIS_PREFIX" "default" "stream:") }}
+            - name: REDIS_USE_TLS
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "REDIS_USE_TLS" "default" "false") }}
             - name: STREAM_MANAGER_TYPE
               value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "STREAM_MANAGER_TYPE" "default" "redis") }}
             # Security & Auth Baseline
@@ -145,8 +147,36 @@ spec:
               value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "WEKNORA_TENANT_SELF_SERVICE_CREATION_ENABLED" "default" "false") }}
             - name: WEKNORA_AUDIT_RETENTION_DAYS
               value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "WEKNORA_AUDIT_RETENTION_DAYS" "default" "180") }}
+            - name: WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL" "default" "") }}
+            {{- if or .Values.secrets.bootstrapAdminPassword .Values.secrets.existingSecret }}
+            - name: WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "weknora.secretName" . }}
+                  key: WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD
+                  optional: true
+            {{- else if hasKey (.Values.app.env | default dict) "WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD" }}
+            - name: WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD
+              value: {{ index .Values.app.env "WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD" | toString | quote }}
+            {{- end }}
             - name: ENABLE_DEMO_SEED
               value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENABLE_DEMO_SEED" "default" "false") }}
+            # Public URLs, CORS, Proxy Trust & Cluster-Local SSRF Baseline
+            - name: CORS_ALLOWED_ORIGINS
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "CORS_ALLOWED_ORIGINS" "default" "") }}
+            - name: APP_EXTERNAL_URL
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "APP_EXTERNAL_URL" "default" "") }}
+            - name: FRONTEND_BASE_URL
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "FRONTEND_BASE_URL" "default" "") }}
+            - name: WEKNORA_PUBLIC_BASE_URL
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "WEKNORA_PUBLIC_BASE_URL" "default" "") }}
+            {{- if hasKey (.Values.app.env | default dict) "WEKNORA_TRUSTED_PROXIES" }}
+            - name: WEKNORA_TRUSTED_PROXIES
+              value: {{ index .Values.app.env "WEKNORA_TRUSTED_PROXIES" | toString | quote }}
+            {{- end }}
+            - name: SSRF_WHITELIST_EXTRA
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "SSRF_WHITELIST_EXTRA" "default" "*.svc.cluster.local,*.svc") }}
             # Enterprise Organization, Zero-Trust IM & Guardrails Baseline
             - name: ENTERPRISE_ORG_STRUCTURE
               value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_ORG_STRUCTURE" "default" "true") }}
@@ -218,6 +248,41 @@ spec:
                 secretKeyRef:
                   name: {{ include "weknora.secretName" . }}
                   key: NEO4J_PASSWORD
+            {{- end }}
+            {{- $appEnv := .Values.app.env | default dict }}
+            {{- $renderedAppKeys := list
+              "GIN_MODE" "LOG_LEVEL" "TZ" "MAX_FILE_SIZE_MB" "MAX_SKILL_BUNDLE_SIZE_MB"
+              "AUTO_MIGRATE" "AUTO_MIGRATE_STRICT"
+              "DB_DRIVER" "DB_HOST" "DB_PORT" "DB_SSLMODE" "DB_USER" "DB_PASSWORD" "DB_NAME"
+              "REDIS_ADDR" "REDIS_USERNAME" "REDIS_PASSWORD" "REDIS_DB" "REDIS_PREFIX" "REDIS_USE_TLS" "STREAM_MANAGER_TYPE"
+              "JWT_SECRET" "SYSTEM_AES_KEY"
+              "DISABLE_REGISTRATION" "WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED" "WEKNORA_AUTH_DEFAULT_TENANT_MODE"
+              "WEKNORA_TENANT_ENABLE_RBAC" "WEKNORA_TENANT_ENABLE_CROSS_TENANT_ACCESS" "WEKNORA_TENANT_SELF_SERVICE_CREATION_ENABLED"
+              "WEKNORA_AUDIT_RETENTION_DAYS" "WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL" "WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD"
+              "ENABLE_DEMO_SEED"
+              "CORS_ALLOWED_ORIGINS" "APP_EXTERNAL_URL" "FRONTEND_BASE_URL" "WEKNORA_PUBLIC_BASE_URL" "WEKNORA_TRUSTED_PROXIES" "SSRF_WHITELIST_EXTRA"
+              "ENTERPRISE_ORG_STRUCTURE" "ENTERPRISE_ORG_STRUCTURE_ENABLED" "ENTERPRISE_TIER_WRITE_GATE"
+              "ENTERPRISE_AGENT_SCOPE_BY_PERMISSION" "ENTERPRISE_IM_ZERO_TRUST" "ENTERPRISE_GRAPH_HYBRID_RETRIEVAL"
+              "ENTERPRISE_AGENT_INPUT_FILTER" "ENTERPRISE_AGENT_INPUT_FILTER_MODE"
+              "ENTERPRISE_AGENT_OUTPUT_GUARD" "ENTERPRISE_AGENT_OUTPUT_GUARD_MODE"
+              "ENTERPRISE_AGENT_TOOL_WHITELIST" "ENTERPRISE_AGENT_TOOL_WHITELIST_MODE"
+              "ENTERPRISE_AGENT_CONFIRM_RISKY" "ENTERPRISE_EVAL_CONSOLE" "ENTERPRISE_EVAL_RELEASE_GATE" "ENTERPRISE_EVAL_RELEASE_GATE_MODE"
+              "RETRIEVE_DRIVER" "STORAGE_TYPE" "LOCAL_STORAGE_BASE_DIR" "DOCREADER_ADDR"
+              "AUTO_RECOVER_DIRTY" "CONCURRENCY_POOL_SIZE" "WEKNORA_SANDBOX_DOCKER_ENABLED"
+            }}
+            {{- if .Values.neo4j.enabled }}
+            {{- $renderedAppKeys = concat $renderedAppKeys (list "NEO4J_ENABLE" "NEO4J_URI" "NEO4J_USERNAME" "NEO4J_PASSWORD") }}
+            {{- end }}
+            {{- range .Values.app.extraEnv }}
+            {{- if .name }}
+            {{- $renderedAppKeys = append $renderedAppKeys .name }}
+            {{- end }}
+            {{- end }}
+            {{- range $k := (keys $appEnv | sortAlpha) }}
+            {{- if and (not (has $k $renderedAppKeys)) (not (kindIs "invalid" (index $appEnv $k))) }}
+            - name: {{ $k }}
+              value: {{ index $appEnv $k | toString | quote }}
+            {{- end }}
             {{- end }}
             {{- with .Values.app.extraEnv }}
             # Additional environment variables

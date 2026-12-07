@@ -24,14 +24,20 @@ show_help() {
     echo -e "${GREEN}WeKnora 镜像构建脚本 v${VERSION}${NC}"
     echo -e "${GREEN}用法:${NC} $0 [选项]"
     echo "选项:"
-    echo "  -h, --help     显示帮助信息"
-    echo "  -a, --all      构建所有镜像（默认）"
-    echo "  -p, --app      仅构建应用镜像"
-    echo "  -d, --docreader 仅构建文档读取器镜像"
-    echo "  -f, --frontend 仅构建前端镜像"
-    echo "  -s, --sandbox  仅构建沙箱镜像"
-    echo "  -c, --clean    清理所有本地镜像"
-    echo "  -v, --version  显示版本信息"
+    echo "  -h, --help        显示帮助信息"
+    echo "  -a, --all         构建所有核心镜像（默认：app/docreader/frontend/sandbox）"
+    echo "  -p, --app         仅构建应用镜像 (fengfan-app)"
+    echo "  -d, --docreader   仅构建文档读取器镜像 (fengfan-docreader)"
+    echo "  -f, --frontend    仅构建前端镜像 (fengfan-ui)"
+    echo "  -s, --sandbox     仅构建沙箱镜像 (weknora-sandbox)"
+    echo "  --mcp-erp         构建 ERP MCP 镜像 (fengfan-mcp-erp)"
+    echo "  --mcp-oa          构建 OA MCP 镜像 (fengfan-mcp-oa)"
+    echo "  --eval-ragas      构建 RAGAS 评测镜像 (fengfan-eval-ragas)"
+    echo "  --mcp             构建主 MCP Server 镜像 (fengfan-mcp)"
+    echo "  --odl-hybrid      构建 OpenDataLoader Hybrid 镜像 (weknora-odl-hybrid)"
+    echo "  --sidecars        构建全部附属镜像 (mcp-erp/mcp-oa/eval-ragas/mcp/odl-hybrid)"
+    echo "  -c, --clean       清理所有本地镜像"
+    echo "  -v, --version     显示版本信息"
     exit 0
 }
 
@@ -348,6 +354,167 @@ build_sandbox_image() {
     fi
 }
 
+# 构建 ERP MCP Server 镜像
+build_mcp_erp_image() {
+    log_info "构建 ERP MCP Server 镜像 (fengfan-mcp-erp)..."
+    cd "$PROJECT_ROOT"
+
+    local tags=(-t "fengfan-mcp-erp:${FENGFAN_VERSION:-latest}")
+    if [ -n "${REGISTRY_PREFIX:-}" ]; then
+        tags+=(-t "${REGISTRY_PREFIX%/}/fengfan-mcp-erp:${FENGFAN_VERSION:-latest}")
+    fi
+
+    docker build \
+        --platform "$PLATFORM" \
+        --build-arg APT_MIRROR="${APT_MIRROR:-${DEBIAN_MIRROR:-}}" \
+        --build-arg PIP_INDEX_URL="${PIP_INDEX_URL:-${PYPI_MIRROR:-}}" \
+        ${MCP_BASE_IMAGE:+--build-arg BASE_IMAGE="$MCP_BASE_IMAGE"} \
+        -f examples/mcp-erp-server/Dockerfile \
+        "${tags[@]}" \
+        examples/mcp-erp-server
+
+    if [ $? -eq 0 ]; then
+        log_success "ERP MCP Server 镜像构建成功"
+        return 0
+    else
+        log_error "ERP MCP Server 镜像构建失败"
+        return 1
+    fi
+}
+
+# 构建 OA MCP Server 镜像
+build_mcp_oa_image() {
+    log_info "构建 OA MCP Server 镜像 (fengfan-mcp-oa)..."
+    cd "$PROJECT_ROOT"
+
+    local tags=(-t "fengfan-mcp-oa:${FENGFAN_VERSION:-latest}")
+    if [ -n "${REGISTRY_PREFIX:-}" ]; then
+        tags+=(-t "${REGISTRY_PREFIX%/}/fengfan-mcp-oa:${FENGFAN_VERSION:-latest}")
+    fi
+
+    docker build \
+        --platform "$PLATFORM" \
+        --build-arg APT_MIRROR="${APT_MIRROR:-${DEBIAN_MIRROR:-}}" \
+        --build-arg PIP_INDEX_URL="${PIP_INDEX_URL:-${PYPI_MIRROR:-}}" \
+        ${MCP_BASE_IMAGE:+--build-arg BASE_IMAGE="$MCP_BASE_IMAGE"} \
+        -f examples/mcp-oa-server/Dockerfile \
+        "${tags[@]}" \
+        examples/mcp-oa-server
+
+    if [ $? -eq 0 ]; then
+        log_success "OA MCP Server 镜像构建成功"
+        return 0
+    else
+        log_error "OA MCP Server 镜像构建失败"
+        return 1
+    fi
+}
+
+# 构建 RAGAS 评测微服务镜像
+build_eval_ragas_image() {
+    log_info "构建 RAGAS 评测微服务镜像 (fengfan-eval-ragas)..."
+    cd "$PROJECT_ROOT"
+
+    local tags=(-t "fengfan-eval-ragas:${FENGFAN_VERSION:-latest}")
+    if [ -n "${REGISTRY_PREFIX:-}" ]; then
+        tags+=(-t "${REGISTRY_PREFIX%/}/fengfan-eval-ragas:${FENGFAN_VERSION:-latest}")
+    fi
+
+    docker build \
+        --platform "$PLATFORM" \
+        --build-arg APT_MIRROR="${APT_MIRROR:-${DEBIAN_MIRROR:-}}" \
+        --build-arg PIP_INDEX_URL="${PIP_INDEX_URL:-${PYPI_MIRROR:-}}" \
+        ${EVAL_RAGAS_BASE_IMAGE:+--build-arg BASE_IMAGE="$EVAL_RAGAS_BASE_IMAGE"} \
+        -f services/eval-ragas/Dockerfile \
+        "${tags[@]}" \
+        services/eval-ragas
+
+    if [ $? -eq 0 ]; then
+        log_success "RAGAS 评测微服务镜像构建成功"
+        return 0
+    else
+        log_error "RAGAS 评测微服务镜像构建失败"
+        return 1
+    fi
+}
+
+# 构建主 MCP Server 镜像
+build_mcp_image() {
+    log_info "构建主 MCP Server 镜像 (fengfan-mcp)..."
+    cd "$PROJECT_ROOT"
+
+    local tags=(-t "fengfan-mcp:${FENGFAN_VERSION:-latest}")
+    if [ -n "${REGISTRY_PREFIX:-}" ]; then
+        tags+=(-t "${REGISTRY_PREFIX%/}/fengfan-mcp:${FENGFAN_VERSION:-latest}")
+    fi
+
+    docker build \
+        --platform "$PLATFORM" \
+        --build-arg APT_MIRROR="${APT_MIRROR:-${DEBIAN_MIRROR:-}}" \
+        --build-arg PIP_INDEX_URL="${PIP_INDEX_URL:-${PYPI_MIRROR:-}}" \
+        ${MCP_BASE_IMAGE:+--build-arg BASE_IMAGE="$MCP_BASE_IMAGE"} \
+        -f mcp-server/Dockerfile \
+        "${tags[@]}" \
+        mcp-server
+
+    if [ $? -eq 0 ]; then
+        log_success "主 MCP Server 镜像构建成功"
+        return 0
+    else
+        log_error "主 MCP Server 镜像构建失败"
+        return 1
+    fi
+}
+
+# 构建 OpenDataLoader Hybrid 镜像
+build_odl_hybrid_image() {
+    log_info "构建 OpenDataLoader Hybrid 镜像 (weknora-odl-hybrid)..."
+    cd "$PROJECT_ROOT"
+
+    local odl_py_image="${DOCREADER_PYTHON_IMAGE:-${PYTHON_IMAGE:-}}"
+    local tags=(
+        -t "weknora-odl-hybrid:local"
+        -t "fengfan-odl-hybrid:${FENGFAN_VERSION:-latest}"
+    )
+    if [ -n "${REGISTRY_PREFIX:-}" ]; then
+        tags+=(-t "${REGISTRY_PREFIX%/}/fengfan-odl-hybrid:${FENGFAN_VERSION:-latest}")
+    fi
+
+    docker build \
+        --platform "$PLATFORM" \
+        --build-arg APT_MIRROR="${APT_MIRROR:-${DEBIAN_MIRROR:-}}" \
+        --build-arg PIP_INDEX_URL="${PIP_INDEX_URL:-${PYPI_MIRROR:-}}" \
+        ${odl_py_image:+--build-arg PYTHON_IMAGE="$odl_py_image"} \
+        -f docker/Dockerfile.odl-hybrid \
+        "${tags[@]}" \
+        .
+
+    if [ $? -eq 0 ]; then
+        log_success "OpenDataLoader Hybrid 镜像构建成功"
+        return 0
+    else
+        log_error "OpenDataLoader Hybrid 镜像构建失败"
+        return 1
+    fi
+}
+
+# 构建全部附属镜像
+build_sidecar_images() {
+    log_info "开始构建所有附属镜像 (mcp-erp/mcp-oa/eval-ragas/mcp/odl-hybrid)..."
+    local rc=0
+    build_mcp_erp_image || rc=1
+    build_mcp_oa_image || rc=1
+    build_eval_ragas_image || rc=1
+    build_mcp_image || rc=1
+    build_odl_hybrid_image || rc=1
+    if [ $rc -eq 0 ]; then
+        log_success "所有附属镜像构建完成！"
+    else
+        log_error "部分附属镜像构建失败"
+    fi
+    return $rc
+}
+
 # 构建所有镜像
 build_all_images() {
     log_info "开始构建所有镜像..."
@@ -411,33 +578,59 @@ build_all_images() {
 
 # 清理本地镜像
 clean_images() {
-    log_info "清理本地WeKnora镜像..."
-    
-    # 停止相关容器
-    log_info "停止相关容器..."
-    docker stop $(docker ps -q --filter "ancestor=wechatopenai/weknora-app:latest" 2>/dev/null) 2>/dev/null || true
-    docker stop $(docker ps -q --filter "ancestor=wechatopenai/weknora-docreader:latest" 2>/dev/null) 2>/dev/null || true
-    docker stop $(docker ps -q --filter "ancestor=wechatopenai/weknora-ui:latest" 2>/dev/null) 2>/dev/null || true
-    
-    # 删除相关容器
-    log_info "删除相关容器..."
-    docker rm $(docker ps -aq --filter "ancestor=wechatopenai/weknora-app:latest" 2>/dev/null) 2>/dev/null || true
-    docker rm $(docker ps -aq --filter "ancestor=wechatopenai/weknora-docreader:latest" 2>/dev/null) 2>/dev/null || true
-    docker rm $(docker ps -aq --filter "ancestor=wechatopenai/weknora-ui:latest" 2>/dev/null) 2>/dev/null || true
-    
+    log_info "清理本地风帆 / WeKnora 镜像..."
+    local ff_ver="${FENGFAN_VERSION:-latest}"
+    local fengfan_repos=(
+        "fengfan-app"
+        "fengfan-docreader"
+        "fengfan-ui"
+        "fengfan-mcp-erp"
+        "fengfan-mcp-oa"
+        "fengfan-eval-ragas"
+        "fengfan-mcp"
+        "fengfan-odl-hybrid"
+    )
+    local legacy_images=(
+        "wechatopenai/weknora-app:latest"
+        "wechatopenai/weknora-docreader:latest"
+        "wechatopenai/weknora-ui:latest"
+        "wechatopenai/weknora-sandbox:latest"
+        "wechatopenai/weknora-sandbox:latest-cube"
+        "wechatopenai/weknora-sandbox:latest-desktop"
+        "wechatopenai/weknora-sandbox:latest-desktop-cube"
+        "wechatopenai/weknora-sandbox:main"
+        "wechatopenai/weknora-sandbox:main-cube"
+        "wechatopenai/weknora-sandbox:main-desktop"
+        "wechatopenai/weknora-sandbox:main-desktop-cube"
+        "weknora-odl-hybrid:local"
+    )
+    local targets=("${legacy_images[@]}")
+    local repo
+    for repo in "${fengfan_repos[@]}"; do
+        targets+=("${repo}:${ff_ver}")
+        if [ "${ff_ver}" != "latest" ]; then
+            targets+=("${repo}:latest")
+        fi
+        if [ -n "${REGISTRY_PREFIX:-}" ]; then
+            targets+=("${REGISTRY_PREFIX%/}/${repo}:${ff_ver}")
+        fi
+    done
+
+    # 停止并删除相关容器
+    log_info "停止并删除相关容器..."
+    local img cids
+    for img in "${targets[@]}"; do
+        cids=$(docker ps -q --filter "ancestor=${img}" 2>/dev/null || true)
+        [ -n "$cids" ] && docker stop $cids 2>/dev/null || true
+        cids=$(docker ps -aq --filter "ancestor=${img}" 2>/dev/null || true)
+        [ -n "$cids" ] && docker rm $cids 2>/dev/null || true
+    done
+
     # 删除镜像
     log_info "删除本地镜像..."
-    docker rmi wechatopenai/weknora-app:latest 2>/dev/null || true
-    docker rmi wechatopenai/weknora-docreader:latest 2>/dev/null || true
-    docker rmi wechatopenai/weknora-ui:latest 2>/dev/null || true
-    docker rmi wechatopenai/weknora-sandbox:latest 2>/dev/null || true
-    docker rmi wechatopenai/weknora-sandbox:latest-cube 2>/dev/null || true
-    docker rmi wechatopenai/weknora-sandbox:latest-desktop 2>/dev/null || true
-    docker rmi wechatopenai/weknora-sandbox:latest-desktop-cube 2>/dev/null || true
-    docker rmi wechatopenai/weknora-sandbox:main 2>/dev/null || true
-    docker rmi wechatopenai/weknora-sandbox:main-cube 2>/dev/null || true
-    docker rmi wechatopenai/weknora-sandbox:main-desktop 2>/dev/null || true
-    docker rmi wechatopenai/weknora-sandbox:main-desktop-cube 2>/dev/null || true
+    for img in "${targets[@]}"; do
+        docker rmi "$img" 2>/dev/null || true
+    done
     
     docker image prune -f
     
@@ -451,9 +644,15 @@ BUILD_APP=false
 BUILD_DOCREADER=false
 BUILD_FRONTEND=false
 BUILD_SANDBOX=false
+BUILD_MCP_ERP=false
+BUILD_MCP_OA=false
+BUILD_EVAL_RAGAS=false
+BUILD_MCP=false
+BUILD_ODL_HYBRID=false
+BUILD_SIDECARS=false
 CLEAN_IMAGES=false
 
-# 没有参数时默认构建所有镜像
+# 没有参数时默认构建所有核心镜像
 if [ $# -eq 0 ]; then
     BUILD_ALL=true
 fi
@@ -471,6 +670,18 @@ while [ "$1" != "" ]; do
         -f | --frontend )   BUILD_FRONTEND=true
                             ;;
         -s | --sandbox )    BUILD_SANDBOX=true
+                            ;;
+        --mcp-erp )         BUILD_MCP_ERP=true
+                            ;;
+        --mcp-oa )          BUILD_MCP_OA=true
+                            ;;
+        --eval-ragas )      BUILD_EVAL_RAGAS=true
+                            ;;
+        --mcp )             BUILD_MCP=true
+                            ;;
+        --odl-hybrid )      BUILD_ODL_HYBRID=true
+                            ;;
+        --sidecars )        BUILD_SIDECARS=true
                             ;;
         -c | --clean )      CLEAN_IMAGES=true
                             ;;
@@ -499,29 +710,49 @@ if [ "$CLEAN_IMAGES" = true ]; then
 fi
 
 # 执行构建操作
+rc=0
 if [ "$BUILD_ALL" = true ]; then
-    build_all_images
-    exit $?
+    build_all_images || rc=1
 fi
 
 if [ "$BUILD_APP" = true ]; then
-    build_app_image
-    exit $?
+    build_app_image || rc=1
 fi
 
 if [ "$BUILD_DOCREADER" = true ]; then
-    build_docreader_image
-    exit $?
+    build_docreader_image || rc=1
 fi
 
 if [ "$BUILD_FRONTEND" = true ]; then
-    build_frontend_image
-    exit $?
+    build_frontend_image || rc=1
 fi
 
 if [ "$BUILD_SANDBOX" = true ]; then
-    build_sandbox_image
-    exit $?
+    build_sandbox_image || rc=1
 fi
 
-exit 0
+if [ "$BUILD_SIDECARS" = true ]; then
+    build_sidecar_images || rc=1
+fi
+
+if [ "$BUILD_MCP_ERP" = true ]; then
+    build_mcp_erp_image || rc=1
+fi
+
+if [ "$BUILD_MCP_OA" = true ]; then
+    build_mcp_oa_image || rc=1
+fi
+
+if [ "$BUILD_EVAL_RAGAS" = true ]; then
+    build_eval_ragas_image || rc=1
+fi
+
+if [ "$BUILD_MCP" = true ]; then
+    build_mcp_image || rc=1
+fi
+
+if [ "$BUILD_ODL_HYBRID" = true ]; then
+    build_odl_hybrid_image || rc=1
+fi
+
+exit $rc

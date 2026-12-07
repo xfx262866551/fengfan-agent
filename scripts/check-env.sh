@@ -28,9 +28,48 @@ log_warning() {
     printf "%b\n" "${YELLOW}[!]${NC} $1"
 }
 
+# 安全逐行解析 .env（禁止裸 source .env 执行任意命令或被未转义特殊字符截断）
+load_env_safely() {
+    local env_file="$1"
+    local line key val
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        line="${line%$'\r'}"
+        [[ -z "${line}" || "${line}" =~ ^[[:space:]]*# ]] && continue
+        if [[ "${line}" =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+            key="${BASH_REMATCH[2]}"
+            val="${BASH_REMATCH[3]}"
+            if [[ -z "${!key+x}" ]]; then
+                if [[ "${val}" =~ ^\"(.*)\"$ ]]; then
+                    val="${BASH_REMATCH[1]}"
+                elif [[ "${val}" =~ ^\'(.*)\'$ ]]; then
+                    val="${BASH_REMATCH[1]}"
+                else
+                    if [[ "${val}" =~ ^([^#]*[^[:space:]])[[:space:]]+#.*$ ]]; then
+                        val="${BASH_REMATCH[1]}"
+                    elif [[ "${val}" =~ ^[[:space:]]*#.*$ ]]; then
+                        val=""
+                    fi
+                    val="${val#"${val%%[![:space:]]*}"}"
+                    val="${val%"${val##*[![:space:]]}"}"
+                fi
+                export "${key}=${val}"
+            fi
+        fi
+    done < "${env_file}"
+}
+
+PROD_CHECK="false"
+for arg in "$@"; do
+    case "$arg" in
+        --prod|--release)
+            PROD_CHECK="true"
+            ;;
+    esac
+done
+
 echo ""
 printf "%b\n" "${GREEN}========================================${NC}"
-printf "%b\n" "${GREEN}  WeKnora 开发环境配置检查${NC}"
+printf "%b\n" "${GREEN}  风帆企业智能助手环境配置检查${NC}"
 printf "%b\n" "${GREEN}========================================${NC}"
 echo ""
 
@@ -52,13 +91,23 @@ fi
 echo ""
 log_info "检查必要的环境变量..."
 
-# 加载 .env 文件
-set -a
-source .env
-set +a
+# 安全加载 .env 文件（禁止裸 source 执行任意命令或展开特殊字符）
+load_env_safely ".env"
 
 # 检查必要的环境变量
 errors=0
+
+is_sensitive_var() {
+    case "$1" in
+        *PASSWORD*|*SECRET*|*KEY*|*TOKEN*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+byte_length() {
+    local val="$1"
+    ( LC_ALL=C; printf '%s' "${#val}" )
+}
 
 check_var() {
     local var_name=$1
@@ -67,6 +116,8 @@ check_var() {
     if [ -z "$var_value" ]; then
         log_error "$var_name 未设置"
         errors=$((errors + 1))
+    elif is_sensitive_var "$var_name"; then
+        log_success "$var_name = ****** (已设置)"
     else
         log_success "$var_name = $var_value"
     fi
@@ -100,6 +151,46 @@ fi
 if [ "$STORAGE_TYPE" = "s3" ]; then
     check_var "S3_REGION"
     check_var "S3_BUCKET_NAME"
+fi
+
+echo ""
+log_info "安全密钥配置 (GIN_MODE=${GIN_MODE:-debug}):"
+if [ "${GIN_MODE:-}" = "release" ] || [ "$PROD_CHECK" = "true" ]; then
+    jwt_len="$(byte_length "${JWT_SECRET:-}")"
+    if [ -z "${JWT_SECRET:-}" ]; then
+        log_error "JWT_SECRET 未设置（生产模式必填且长度 >= 16 字节）"
+        errors=$((errors + 1))
+    elif [ "$jwt_len" -lt 16 ]; then
+        log_error "JWT_SECRET 长度不足 16 字节（当前 ${jwt_len} 字节）"
+        errors=$((errors + 1))
+    else
+        log_success "JWT_SECRET = ****** (${jwt_len} 字节，满足 >= 16 字节)"
+    fi
+
+    aes_len="$(byte_length "${SYSTEM_AES_KEY:-}")"
+    if [ -z "${SYSTEM_AES_KEY:-}" ]; then
+        log_error "SYSTEM_AES_KEY 未设置（生产模式必填且严格 32 字节）"
+        errors=$((errors + 1))
+    elif [ "$aes_len" -ne 32 ]; then
+        log_error "SYSTEM_AES_KEY 必须严格等于 32 字节（当前 ${aes_len} 字节）"
+        errors=$((errors + 1))
+    else
+        log_success "SYSTEM_AES_KEY = ****** (32 字节，满足 AES-256 要求)"
+    fi
+else
+    jwt_len="$(byte_length "${JWT_SECRET:-}")"
+    if [ -z "${JWT_SECRET:-}" ] || [ "$jwt_len" -lt 16 ]; then
+        log_warning "JWT_SECRET 未设置或长度 < 16 字节（切至 GIN_MODE=release 前必须配置强随机密钥）"
+    else
+        log_success "JWT_SECRET = ****** (${jwt_len} 字节)"
+    fi
+
+    aes_len="$(byte_length "${SYSTEM_AES_KEY:-}")"
+    if [ -z "${SYSTEM_AES_KEY:-}" ] || [ "$aes_len" -ne 32 ]; then
+        log_warning "SYSTEM_AES_KEY 未设置或长度 != 32 字节（切至 GIN_MODE=release 前必须配置 32 字节密钥）"
+    else
+        log_success "SYSTEM_AES_KEY = ****** (32 字节)"
+    fi
 fi
 
 echo ""

@@ -55,11 +55,24 @@ fi
 gen32() ( set +o pipefail; LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 32 )
 # 通用密码: 24 字符, 不含 / + = (避免出现在 URL / sed 替换时出问题)
 genpw() ( set +o pipefail; LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24 )
+# 初始系统管理员密码: 20 字符，强制包含大小写字母 + 数字 + 特殊字符（满足复杂密码策略且不含 sed/shell 敏感字符）
+gen_admin_pw() (
+  set +o pipefail
+  local u l d s body
+  u="$(LC_ALL=C tr -dc 'A-Z' </dev/urandom | head -c 2)"
+  l="$(LC_ALL=C tr -dc 'a-z' </dev/urandom | head -c 2)"
+  d="$(LC_ALL=C tr -dc '0-9' </dev/urandom | head -c 2)"
+  s="$(LC_ALL=C tr -dc '!@#%^*_+=' </dev/urandom | head -c 2)"
+  body="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 12)"
+  printf '%s%s%s%s%s' "${u}" "${l}" "${d}" "${s}" "${body}"
+)
 
 DB_PWD=$(genpw)
 REDIS_PWD=$(genpw)
 JWT=$(genpw)$(genpw)
 SYS_AES=$(gen32)
+BOOTSTRAP_ADMIN_EMAIL="${WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL:-admin@fengfan.local}"
+BOOTSTRAP_ADMIN_PWD=$(gen_admin_pw)
 
 # 用 | 作 sed 分隔符避免冲突; 仅替换以 KEY= 开头的行
 replace() {
@@ -76,16 +89,20 @@ replace REDIS_PASSWORD  "${REDIS_PWD}"
 replace JWT_SECRET      "${JWT}"
 replace SYSTEM_AES_KEY  "${SYS_AES}"
 replace GIN_MODE        "release"
+replace WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL    "${BOOTSTRAP_ADMIN_EMAIL}"
+replace WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD "${BOOTSTRAP_ADMIN_PWD}"
 
-# 把 prepare.sh 阶段记录在 .cloud-image-meta 里的 WEKNORA_REF 还原为 .env 的
-# WEKNORA_VERSION, 否则 docker compose 会落回 :latest 默认值, 导致镜像版本
-# 与 prepare 时拉取的版本不一致。
+# 把 prepare.sh 阶段记录在 .cloud-image-meta 里的 FENGFAN_VERSION（兼容回退 WEKNORA_REF）
+# 还原为 .env 的 FENGFAN_VERSION, 否则 docker compose 会落回 :latest 默认值。
 META_FILE="${WEKNORA_DIR}/.cloud-image-meta"
 if [[ -f "${META_FILE}" ]]; then
-  META_REF=$(grep -E '^WEKNORA_REF=' "${META_FILE}" | tail -1 | cut -d= -f2- || true)
-  if [[ -n "${META_REF}" ]]; then
-    replace WEKNORA_VERSION "${META_REF}"
-    echo "restored WEKNORA_VERSION=${META_REF} from ${META_FILE}"
+  META_VER=$(grep -E '^FENGFAN_VERSION=' "${META_FILE}" | tail -1 | cut -d= -f2- || true)
+  if [[ -z "${META_VER}" ]]; then
+    META_VER=$(grep -E '^WEKNORA_REF=' "${META_FILE}" | tail -1 | cut -d= -f2- || true)
+  fi
+  if [[ -n "${META_VER}" ]]; then
+    replace FENGFAN_VERSION "${META_VER}"
+    echo "restored FENGFAN_VERSION=${META_VER} from ${META_FILE}"
   fi
 fi
 
@@ -98,7 +115,7 @@ chmod 0600 "${MARKER}"
 
 echo "env updated, marker written, starting docker compose..."
 cd "${WEKNORA_DIR}"
-"${DOCKER_BIN}" compose up -d
+"${DOCKER_BIN}" compose up -d --pull missing
 
 # 尝试拿公网 IP, 失败就用内网
 PUB_IP=$(curl -fsS --max-time 5 https://ifconfig.me 2>/dev/null \
@@ -107,15 +124,19 @@ PUB_IP=$(curl -fsS --max-time 5 https://ifconfig.me 2>/dev/null \
 
 cat >"${CRED_FILE}" <<INFO
 ========================================
-  WeKnora 实例初始化完成
+  风帆企业智能助手 实例初始化完成
   生成时间: $(date -Iseconds)
 ========================================
 
 访问地址 : http://${PUB_IP}
 
-注册后如需关闭后续注册, 编辑 ${ENV_FILE}:
+初始系统管理员账号（首次启动自动自举，请登录后立即修改密码）:
+  ADMIN_EMAIL     = ${BOOTSTRAP_ADMIN_EMAIL}
+  ADMIN_PASSWORD  = ${BOOTSTRAP_ADMIN_PWD}
+
+如需在开放注册后关闭后续注册, 编辑 ${ENV_FILE}:
     DISABLE_REGISTRATION=true
-然后执行:  cd ${WEKNORA_DIR} && docker compose up -d
+然后执行:  cd ${WEKNORA_DIR} && docker compose up -d --pull missing
 
 下列随机凭证已写入 ${ENV_FILE}, 请妥善保存(仅 root 可读):
   DB_PASSWORD     = ${DB_PWD}

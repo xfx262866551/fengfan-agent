@@ -1,13 +1,20 @@
-# 风帆企业智能助手平台 · 生产公网叠加编排（任务137 / A17 / D10）
+# 风帆企业智能助手平台 · 生产公网叠加编排（任务137 / 233 / A17 / D10）
 #
 # 用法：
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 #
 # 作用：
-#   1. 锁定自有镜像名 fengfan-ui / fengfan-app 并禁用 pull 官方上游镜像（pull_policy: build）；
-#   2. 前端与后端端口仅绑定宿主机回环 127.0.0.1，统一由宿主机 Nginx / Caddy 终结公网 HTTPS(443)；
+#   1. 锁定自有镜像名 fengfan-ui / fengfan-app / fengfan-docreader 并禁用 pull 官方上游镜像（pull_policy: build）；
+#   2. 所有宿主映射端口（前端、后端、中间件与可选附属服务）默认仅绑定回环 127.0.0.1，统一由宿主机 Nginx / Caddy 终结公网 HTTPS(443)；
 #   3. 强制生产安全基线：GIN_MODE=release、LOG_LEVEL=info、DISABLE_REGISTRATION=true、
-#      WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED=true、ENABLE_DEMO_SEED=false。
+#      WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED=true、ENABLE_DEMO_SEED=false，清除所有开发态默认口令与全零密钥；
+#   4. 统一启用 json-file 日志滚动上限（50m × 5）与容器内存 / 进程数（mem_limit / pids_limit）防失控基线。
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
 
 services:
   frontend:
@@ -15,12 +22,18 @@ services:
     pull_policy: build
     ports: !override
       - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_PORT:-8081}:80"
+    logging: *default-logging
+    mem_limit: ${FRONTEND_MEM_LIMIT:-512m}
+    pids_limit: ${FRONTEND_PIDS_LIMIT:-256}
 
   app:
     image: fengfan-app:${FENGFAN_VERSION:-latest}
     pull_policy: build
     ports: !override
       - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:8080"
+    logging: *default-logging
+    mem_limit: ${APP_MEM_LIMIT:-4g}
+    pids_limit: ${APP_PIDS_LIMIT:-512}
     environment:
       - GIN_MODE=release
       - LOG_LEVEL=${LOG_LEVEL:-info}
@@ -48,13 +61,51 @@ services:
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
       - MODEL_POOL_ALERT_CHANNEL=${MODEL_POOL_ALERT_CHANNEL:-}
       - MODEL_POOL_ALERT_WEBHOOK=${MODEL_POOL_ALERT_WEBHOOK:-}
-      # 覆盖基础编排中的 minioadmin 默认值：若启用 STORAGE_TYPE=minio 必须在 .env 配置非默认凭据，否则后端启动 fail-fast 拒绝
+      - FINOPS_ALERT_CHANNEL=${FINOPS_ALERT_CHANNEL:-}
+      - FINOPS_ALERT_WEBHOOK=${FINOPS_ALERT_WEBHOOK:-}
+      - KNOWLEDGE_EXPIRY_ALERT_CHANNEL=${KNOWLEDGE_EXPIRY_ALERT_CHANNEL:-}
+      - KNOWLEDGE_EXPIRY_ALERT_WEBHOOK=${KNOWLEDGE_EXPIRY_ALERT_WEBHOOK:-}
+      # 覆盖基础编排中的开发态默认口令：启用对应组件时必须在 .env 配置高强度凭据，否则启动 fail-fast 拒绝
       - MINIO_ACCESS_KEY_ID=${MINIO_ACCESS_KEY_ID:-}
       - MINIO_SECRET_ACCESS_KEY=${MINIO_SECRET_ACCESS_KEY:-}
+      - NEO4J_PASSWORD=${NEO4J_PASSWORD:-}
+
+  docreader-init:
+    logging: *default-logging
 
   docreader:
     image: fengfan-docreader:${FENGFAN_VERSION:-latest}
     pull_policy: build
+    logging: *default-logging
+    mem_limit: ${DOCREADER_MEM_LIMIT:-4g}
+    pids_limit: ${DOCREADER_PIDS_LIMIT:-512}
+
+  odl-hybrid:
+    logging: *default-logging
+    mem_limit: ${ODL_HYBRID_MEM_LIMIT:-4g}
+    pids_limit: ${ODL_HYBRID_PIDS_LIMIT:-512}
+
+  postgres:
+    logging: *default-logging
+    mem_limit: ${POSTGRES_MEM_LIMIT:-4g}
+    pids_limit: ${POSTGRES_PIDS_LIMIT:-512}
+
+  redis:
+    logging: *default-logging
+    mem_limit: ${REDIS_MEM_LIMIT:-1g}
+    pids_limit: ${REDIS_PIDS_LIMIT:-256}
+
+  searxng-init:
+    logging: *default-logging
+
+  searxng:
+    ports: !override
+      - "${SEARXNG_BIND:-127.0.0.1}:${SEARXNG_PORT:-8888}:8080"
+    environment:
+      - SEARXNG_SECRET=${SEARXNG_SECRET:-}
+    logging: *default-logging
+    mem_limit: ${SEARXNG_MEM_LIMIT:-1g}
+    pids_limit: ${SEARXNG_PIDS_LIMIT:-256}
 
   minio:
     ports: !override
@@ -63,3 +114,146 @@ services:
     environment:
       - MINIO_ROOT_USER=${MINIO_ACCESS_KEY_ID:-}
       - MINIO_ROOT_PASSWORD=${MINIO_SECRET_ACCESS_KEY:-}
+    logging: *default-logging
+    mem_limit: ${MINIO_MEM_LIMIT:-2g}
+    pids_limit: ${MINIO_PIDS_LIMIT:-512}
+
+  neo4j:
+    ports: !override
+      - "${NEO4J_BIND:-127.0.0.1}:${NEO4J_HTTP_PORT:-7474}:7474"
+      - "${NEO4J_BIND:-127.0.0.1}:${NEO4J_BOLT_PORT:-7687}:7687"
+    environment:
+      - NEO4J_AUTH=${NEO4J_USERNAME:-neo4j}/${NEO4J_PASSWORD:-}
+    logging: *default-logging
+    mem_limit: ${NEO4J_MEM_LIMIT:-4g}
+    pids_limit: ${NEO4J_PIDS_LIMIT:-512}
+
+  qdrant:
+    ports: !override
+      - "${QDRANT_BIND:-127.0.0.1}:${QDRANT_REST_PORT:-6333}:6333"
+      - "${QDRANT_BIND:-127.0.0.1}:${QDRANT_PORT:-6334}:6334"
+    logging: *default-logging
+    mem_limit: ${QDRANT_MEM_LIMIT:-4g}
+    pids_limit: ${QDRANT_PIDS_LIMIT:-512}
+
+  milvus:
+    ports: !override
+      - "${MILVUS_BIND:-127.0.0.1}:${MILVUS_PORT:-19530}:19530"
+      - "${MILVUS_BIND:-127.0.0.1}:${MILVUS_METRICS_PORT:-9091}:9091"
+    logging: *default-logging
+    mem_limit: ${MILVUS_MEM_LIMIT:-8g}
+    pids_limit: ${MILVUS_PIDS_LIMIT:-1024}
+
+  weaviate:
+    ports: !override
+      - "${WEAVIATE_BIND:-127.0.0.1}:${WEAVIATE_HTTP_PORT:-9035}:8080"
+      - "${WEAVIATE_BIND:-127.0.0.1}:${WEAVIATE_GRPC_PORT:-50052}:50051"
+    logging: *default-logging
+    mem_limit: ${WEAVIATE_MEM_LIMIT:-4g}
+    pids_limit: ${WEAVIATE_PIDS_LIMIT:-512}
+
+  doris-fe:
+    ports: !override
+      - "${DORIS_BIND:-127.0.0.1}:${DORIS_FE_HTTP_PORT:-8030}:8030"
+      - "${DORIS_BIND:-127.0.0.1}:${DORIS_FE_MYSQL_PORT:-9030}:9030"
+    logging: *default-logging
+    mem_limit: ${DORIS_FE_MEM_LIMIT:-4g}
+    pids_limit: ${DORIS_FE_PIDS_LIMIT:-1024}
+
+  doris-be:
+    ports: !override
+      - "${DORIS_BIND:-127.0.0.1}:${DORIS_BE_HTTP_PORT:-8040}:8040"
+    logging: *default-logging
+    mem_limit: ${DORIS_BE_MEM_LIMIT:-8g}
+    pids_limit: ${DORIS_BE_PIDS_LIMIT:-2048}
+
+  dex:
+    ports: !override
+      - "${DEX_BIND:-127.0.0.1}:${DEX_PORT:-5556}:5556"
+    logging: *default-logging
+    mem_limit: ${DEX_MEM_LIMIT:-512m}
+    pids_limit: ${DEX_PIDS_LIMIT:-128}
+
+  langfuse-db-init:
+    logging: *default-logging
+
+  langfuse-clickhouse:
+    environment:
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-}
+    logging: *default-logging
+    mem_limit: ${LANGFUSE_CLICKHOUSE_MEM_LIMIT:-4g}
+    pids_limit: ${LANGFUSE_CLICKHOUSE_PIDS_LIMIT:-1024}
+
+  langfuse-minio:
+    ports: !override
+      - "${LANGFUSE_BIND:-127.0.0.1}:${LANGFUSE_MINIO_S3_PORT:-9100}:9000"
+      - "${LANGFUSE_BIND:-127.0.0.1}:${LANGFUSE_MINIO_CONSOLE_PORT:-9101}:9001"
+    environment:
+      MINIO_ROOT_USER: ${LANGFUSE_MINIO_USER:-}
+      MINIO_ROOT_PASSWORD: ${LANGFUSE_MINIO_PASSWORD:-}
+    logging: *default-logging
+    mem_limit: ${LANGFUSE_MINIO_MEM_LIMIT:-1g}
+    pids_limit: ${LANGFUSE_MINIO_PIDS_LIMIT:-256}
+
+  langfuse-worker:
+    environment: &langfuse-prod-env
+      SALT: ${LANGFUSE_SALT:-}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-}
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-}
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-}
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_MINIO_USER:-}
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_PASSWORD:-}
+      LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_MINIO_USER:-}
+      LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_PASSWORD:-}
+    logging: *default-logging
+    mem_limit: ${LANGFUSE_WORKER_MEM_LIMIT:-2g}
+    pids_limit: ${LANGFUSE_WORKER_PIDS_LIMIT:-512}
+
+  langfuse-web:
+    ports: !override
+      - "${LANGFUSE_BIND:-127.0.0.1}:${LANGFUSE_WEB_PORT:-3000}:3000"
+    environment:
+      <<: *langfuse-prod-env
+    logging: *default-logging
+    mem_limit: ${LANGFUSE_WEB_MEM_LIMIT:-2g}
+    pids_limit: ${LANGFUSE_WEB_PIDS_LIMIT:-512}
+
+  mcp:
+    ports: !override
+      - "${MCP_BIND:-127.0.0.1}:${MCP_PORT:-8082}:8000"
+    logging: *default-logging
+    mem_limit: ${MCP_MEM_LIMIT:-512m}
+    pids_limit: ${MCP_PIDS_LIMIT:-256}
+
+  mcp-erp-server:
+    image: fengfan-mcp-erp:${FENGFAN_VERSION:-latest}
+    pull_policy: build
+    ports: !override
+      - "${ERP_MCP_BIND:-127.0.0.1}:${ERP_MCP_PORT:-8021}:8021"
+    environment:
+      - ERP_MCP_API_KEY=${ERP_MCP_API_KEY:-${MCP_SERVER_AUTH_TOKEN:-}}
+      - MCP_SERVER_AUTH_TOKEN=${ERP_MCP_API_KEY:-${MCP_SERVER_AUTH_TOKEN:-}}
+    logging: *default-logging
+    mem_limit: ${ERP_MCP_MEM_LIMIT:-512m}
+    pids_limit: ${ERP_MCP_PIDS_LIMIT:-256}
+
+  mcp-oa-server:
+    image: fengfan-mcp-oa:${FENGFAN_VERSION:-latest}
+    pull_policy: build
+    ports: !override
+      - "${OA_MCP_BIND:-127.0.0.1}:${OA_MCP_PORT:-8020}:8020"
+    environment:
+      - OA_MCP_API_KEY=${OA_MCP_API_KEY:-${MCP_SERVER_AUTH_TOKEN:-}}
+      - MCP_SERVER_AUTH_TOKEN=${OA_MCP_API_KEY:-${MCP_SERVER_AUTH_TOKEN:-}}
+    logging: *default-logging
+    mem_limit: ${OA_MCP_MEM_LIMIT:-512m}
+    pids_limit: ${OA_MCP_PIDS_LIMIT:-256}
+
+  eval-ragas:
+    image: fengfan-eval-ragas:${FENGFAN_VERSION:-latest}
+    pull_policy: build
+    ports: !override
+      - "${EVAL_RAGAS_BIND:-127.0.0.1}:${EVAL_RAGAS_PORT:-8022}:8022"
+    logging: *default-logging
+    mem_limit: ${EVAL_RAGAS_MEM_LIMIT:-2g}
+    pids_limit: ${EVAL_RAGAS_PIDS_LIMIT:-512}

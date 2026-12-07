@@ -7,12 +7,14 @@ import io
 import logging
 import os
 import re
-import subprocess
+import shutil
 import tempfile
 import uuid
 import zipfile
 from collections import deque
 from typing import Dict, List, Tuple
+
+from docreader.utils.sandbox_executor import SandboxExecutor
 
 logger = logging.getLogger(__name__)
 
@@ -25,15 +27,12 @@ def _find_convert() -> str | None:
     for path in ("/usr/bin/convert", "/usr/local/bin/convert"):
         if os.path.isfile(path):
             return path
-    try:
-        result = subprocess.run(
-            ["which", "convert"], capture_output=True, text=True, check=False
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.strip()
-    except OSError:
-        pass
-    return None
+    found = shutil.which("convert")
+    if found and os.name == "nt" and os.path.normcase(found).endswith(
+        os.path.normcase(r"\system32\convert.exe")
+    ):
+        return None
+    return found
 
 
 def _rasterize_with_imagemagick(data: bytes, suffix: str) -> bytes | None:
@@ -45,18 +44,17 @@ def _rasterize_with_imagemagick(data: bytes, suffix: str) -> bytes | None:
         dst = os.path.join(temp_dir, "output.png")
         with open(src, "wb") as handle:
             handle.write(data)
+        executor = SandboxExecutor(default_timeout=60)
         try:
-            result = subprocess.run(
-                [convert, src, dst],
-                capture_output=True,
-                timeout=60,
+            _, stderr_bytes, returncode = executor.execute_in_sandbox(
+                [convert, src, dst]
             )
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except (OSError, RuntimeError) as exc:
             logger.warning("ImageMagick convert failed: %s", exc)
             return None
-        if result.returncode != 0 or not os.path.isfile(dst):
-            stderr = (result.stderr or b"").decode("utf-8", errors="ignore")
-            logger.warning("ImageMagick convert exit %s: %s", result.returncode, stderr)
+        if returncode != 0 or not os.path.isfile(dst):
+            stderr = (stderr_bytes or b"").decode("utf-8", errors="ignore")
+            logger.warning("ImageMagick convert exit %s: %s", returncode, stderr)
             return None
         with open(dst, "rb") as handle:
             return handle.read()

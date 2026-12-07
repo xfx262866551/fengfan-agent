@@ -36,11 +36,18 @@ RUN PIP_MIRROR_URL="${PIP_INDEX_URL:-$PYPI_MIRROR}"; \
         pip install --no-cache-dir -e .; \
     fi
 
+RUN groupadd -g 10001 mcpuser && \
+    useradd -u 10001 -g mcpuser -m -d /home/mcpuser -s /usr/sbin/nologin mcpuser && \
+    chown -R 10001:10001 /app /home/mcpuser
+
+ENV HOME=/home/mcpuser
 ENV MCP_HOST=0.0.0.0
 ENV MCP_PORT=8000
 ENV WEKNORA_BASE_URL=http://app:8080/api/v1
 # Set MCP_SERVER_AUTH_TOKEN at runtime; HTTP transport refuses to start without it.
 
 EXPOSE 8000
+
+USER 10001:10001
 
 CMD ["weknora-mcp-server", "--transport", "http", "--host", "0.0.0.0", "--port", "8000"]

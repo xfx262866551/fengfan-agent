@@ -41,9 +41,16 @@ RUN PIP_MIRROR_URL="${PIP_INDEX_URL:-$PYPI_MIRROR}"; \
     fi && \
     pip install --no-cache-dir $PIP_OPT "opendataloader-pdf[hybrid]>=2.4.7"
 
+RUN groupadd -g 10001 odluser && \
+    useradd -u 10001 -g odluser -m -d /home/odluser -s /usr/sbin/nologin odluser && \
+    chown -R 10001:10001 /home/odluser
+
+ENV HOME=/home/odluser
+ENV ODL_HYBRID_EXTRA_ARGS="--no-ocr"
+
 EXPOSE 5002
 
-ENV ODL_HYBRID_EXTRA_ARGS="--no-ocr"
+USER 10001:10001
 
 HEALTHCHECK --interval=30s --timeout=10s --retries=5 --start-period=120s \
     CMD curl -f http://localhost:5002/health || exit 1

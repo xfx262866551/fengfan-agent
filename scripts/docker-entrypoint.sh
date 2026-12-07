@@ -62,22 +62,29 @@ grant_docker_sock_to_appuser() {
 }
 
 main() {
-    local dir
-    for dir in "${MOUNT_DIRS[@]}"; do
-        if [ -d "$dir" ]; then
-            chown -R appuser:appuser "$dir" 2>/dev/null || true
+    if [ "$(id -u)" = "0" ]; then
+        local dir
+        for dir in "${MOUNT_DIRS[@]}"; do
+            if [ -d "$dir" ]; then
+                chown -R appuser:appuser "$dir" 2>/dev/null || true
+            fi
+        done
+
+        grant_docker_sock_to_appuser /var/run/docker.sock
+        case "${DOCKER_HOST:-}" in
+            unix://*)
+                grant_docker_sock_to_appuser "${DOCKER_HOST#unix://}"
+                ;;
+        esac
+
+        # ─── Drop privileges and exec the main process ───
+        exec gosu appuser "$@"
+    else
+        if [ "${HOME:-/}" = "/" ] && [ -d /home/appuser ]; then
+            export HOME=/home/appuser
         fi
-    done
-
-    grant_docker_sock_to_appuser /var/run/docker.sock
-    case "${DOCKER_HOST:-}" in
-        unix://*)
-            grant_docker_sock_to_appuser "${DOCKER_HOST#unix://}"
-            ;;
-    esac
-
-    # ─── Drop privileges and exec the main process ───
-    exec gosu appuser "$@"
+        exec "$@"
+    fi
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

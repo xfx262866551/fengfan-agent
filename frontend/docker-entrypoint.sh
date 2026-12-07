@@ -32,7 +32,7 @@ EOF
 # 前端按文件本身大小校验。上限若恰等于 FILE_MB，正好 FILE_MB 的文件会被
 # nginx 以 413 拒绝，所以给 multipart 开销留 1M 余量。
 export MAX_FILE_SIZE=$((FILE_MB + 1))M
-export MAX_SKILL_BUNDLE_SIZE=${SKILL_MB}M
+export MAX_SKILL_BUNDLE_SIZE=$((SKILL_MB + 1))M
 export APP_HOST=${APP_HOST:-app}
 export APP_PORT=${APP_PORT:-8080}
 export APP_SCHEME=${APP_SCHEME:-http}

@@ -94,6 +94,10 @@ class EnterpriseBaselineStaticTests(unittest.TestCase):
         self.assertNotIn("$(POSTGRES_DB)", pg_tpl)
         self.assertIn('pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"', pg_tpl)
 
+        redis_tpl = (CHART / "templates" / "redis.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("redis-cli -a", redis_tpl)
+        self.assertIn('REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping | grep -q PONG', redis_tpl)
+
 
 @unittest.skipUnless(HELM_BIN, "helm CLI not installed on PATH")
 class EnterpriseBaselineRenderTests(unittest.TestCase):
@@ -122,6 +126,8 @@ class EnterpriseBaselineRenderTests(unittest.TestCase):
         app_dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "audit-weknora-app")
         app_container = app_dep["spec"]["template"]["spec"]["containers"][0]
         self.assertTrue(app_container["image"].startswith("fengfan-app:"))
+        env_names = [e["name"] for e in app_container["env"]]
+        self.assertEqual(len(env_names), len(set(env_names)), f"duplicate app env keys: {env_names}")
         env_map = {e["name"]: e.get("value") for e in app_container["env"] if "value" in e}
         self.assertEqual(env_map["DISABLE_REGISTRATION"], "true")
         self.assertEqual(env_map["ENTERPRISE_AGENT_OUTPUT_GUARD_MODE"], "mask")
@@ -129,14 +135,53 @@ class EnterpriseBaselineRenderTests(unittest.TestCase):
         self.assertEqual(env_map["ENTERPRISE_IM_ZERO_TRUST"], "true")
         self.assertEqual(env_map["ENTERPRISE_GRAPH_HYBRID_RETRIEVAL"], "true")
         self.assertEqual(env_map["ENTERPRISE_EVAL_CONSOLE"], "true")
+        self.assertEqual(env_map["SSRF_WHITELIST_EXTRA"], "*.svc.cluster.local,*.svc")
+        self.assertEqual(env_map["REDIS_USE_TLS"], "false")
 
         ing = next(d for d in docs if d["kind"] == "Ingress")
         self.assertEqual(ing["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-buffering"], "off")
         self.assertEqual(ing["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-read-timeout"], "3600")
+        self.assertEqual(ing["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-body-size"], "257m")
         paths = ing["spec"]["rules"][0]["http"]["paths"]
         internal_rule = next(p for p in paths if p["path"] == "/api/v1/local-browser/internal")
         self.assertEqual(internal_rule["pathType"], "Exact")
         self.assertEqual(internal_rule["backend"]["service"]["name"], "frontend")
+
+    def test_extra_env_passthrough_tls_probes_body_size_and_optional_prod_resources(self) -> None:
+        docs = self.render_docs(
+            "--set", "ingress.enabled=true",
+            "--set", "global.maxSkillBundleSizeMB=320",
+            "--set", "app.env.CUSTOM_FINOPS_WEBHOOK=https://hooks.example.com/1",
+            "--set", "app.env.WEKNORA_TRUSTED_PROXIES=10.0.0.0/8",
+            "--set", "docreader.env.GRPC_TLS_ENABLED=true",
+            "--set", "docreader.env.CUSTOM_DOC_FLAG=enabled",
+            "--set", "networkPolicy.enabled=true",
+            "--set", "podDisruptionBudget.enabled=true",
+            "--set", "migrationJob.enabled=true",
+        )
+        app_dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "audit-weknora-app")
+        app_env = app_dep["spec"]["template"]["spec"]["containers"][0]["env"]
+        app_names = [e["name"] for e in app_env]
+        self.assertEqual(len(app_names), len(set(app_names)))
+        app_vals = {e["name"]: e.get("value") for e in app_env if "value" in e}
+        self.assertEqual(app_vals["CUSTOM_FINOPS_WEBHOOK"], "https://hooks.example.com/1")
+        self.assertEqual(app_vals["WEKNORA_TRUSTED_PROXIES"], "10.0.0.0/8")
+
+        doc_dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "audit-weknora-docreader")
+        doc_container = doc_dep["spec"]["template"]["spec"]["containers"][0]
+        doc_names = [e["name"] for e in doc_container["env"]]
+        self.assertEqual(len(doc_names), len(set(doc_names)))
+        doc_vals = {e["name"]: e.get("value") for e in doc_container["env"] if "value" in e}
+        self.assertEqual(doc_vals["CUSTOM_DOC_FLAG"], "enabled")
+        self.assertIn("-tls", doc_container["livenessProbe"]["exec"]["command"])
+
+        ing = next(d for d in docs if d["kind"] == "Ingress")
+        self.assertEqual(ing["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-body-size"], "321m")
+
+        self.assertTrue(any(d["kind"] == "NetworkPolicy" for d in docs))
+        self.assertTrue(any(d["kind"] == "PodDisruptionBudget" for d in docs))
+        mig_job = next(d for d in docs if d["kind"] == "Job" and d["metadata"]["name"] == "audit-weknora-migrate")
+        self.assertEqual(mig_job["metadata"]["annotations"]["helm.sh/hook"], "pre-install,pre-upgrade")
 
 
 if __name__ == "__main__":

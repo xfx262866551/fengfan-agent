@@ -1,0 +1,31 @@
+{{/*
+Copyright 2025 Tencent
+SPDX-License-Identifier: MIT
+
+Optional PodDisruptionBudgets for stateless components (app, frontend, docreader).
+*/}}
+{{- if (.Values.podDisruptionBudget).enabled }}
+{{- $pdb := .Values.podDisruptionBudget }}
+{{- range $comp := list "app" "frontend" "docreader" }}
+{{- $compVals := index $.Values $comp }}
+{{- if $compVals.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "weknora.fullname" $ }}-{{ $comp }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "weknora.componentLabels" (dict "component" $comp "context" $) | nindent 4 }}
+spec:
+  {{- if hasKey $pdb "maxUnavailable" }}
+  maxUnavailable: {{ $pdb.maxUnavailable }}
+  {{- else }}
+  minAvailable: {{ $pdb.minAvailable | default 1 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "weknora.componentSelectorLabels" (dict "component" $comp "context" $) | nindent 6 }}
+{{- end }}
+{{- end }}
+{{- end }}

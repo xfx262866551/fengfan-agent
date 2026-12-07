@@ -30,7 +30,7 @@ show_help() {
     echo "  -r, --restart  重新构建并重启指定容器"
     echo "  -l, --list     列出所有正在运行的容器"
     echo "  -p, --pull     拉取最新的Docker镜像"
-    echo "  --no-pull      启动时不拉取镜像（默认会拉取）"
+    echo "  --no-pull      启动时不拉取镜像（默认仅拉取缺失镜像 --pull missing）"
     echo "  -v, --version  显示版本信息"
     exit 0
 }
@@ -100,6 +100,36 @@ detect_compose_cmd() {
 	return 1
 }
 
+# 安全逐行解析 .env（禁止裸 source .env 执行任意命令或被未转义特殊字符截断）
+load_env_safely() {
+    local env_file="$1"
+    local line key val
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        line="${line%$'\r'}"
+        [[ -z "${line}" || "${line}" =~ ^[[:space:]]*# ]] && continue
+        if [[ "${line}" =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+            key="${BASH_REMATCH[2]}"
+            val="${BASH_REMATCH[3]}"
+            if [[ -z "${!key+x}" ]]; then
+                if [[ "${val}" =~ ^\"(.*)\"$ ]]; then
+                    val="${BASH_REMATCH[1]}"
+                elif [[ "${val}" =~ ^\'(.*)\'$ ]]; then
+                    val="${BASH_REMATCH[1]}"
+                else
+                    if [[ "${val}" =~ ^([^#]*[^[:space:]])[[:space:]]+#.*$ ]]; then
+                        val="${BASH_REMATCH[1]}"
+                    elif [[ "${val}" =~ ^[[:space:]]*#.*$ ]]; then
+                        val=""
+                    fi
+                    val="${val#"${val%%[![:space:]]*}"}"
+                    val="${val%"${val##*[![:space:]]}"}"
+                fi
+                export "${key}=${val}"
+            fi
+        fi
+    done < "${env_file}"
+}
+
 # 检查并创建.env文件
 check_env_file() {
     log_info "检查环境变量配置..."
@@ -116,8 +146,8 @@ check_env_file() {
         log_info ".env 文件已存在"
     fi
     
-    # 检查必要的环境变量是否已设置
-    source "$PROJECT_ROOT/.env"
+    # 安全加载环境变量（避免密码含 $ 或反引号被展开/执行）
+    load_env_safely "$PROJECT_ROOT/.env"
     local missing_vars=()
     
     # 检查基础变量
@@ -329,7 +359,7 @@ check_platform() {
 
 # 预拉取沙箱镜像（Agent Skills 执行所需，仅拉取不启动）
 ensure_sandbox_image() {
-    local sandbox_image="wechatopenai/weknora-sandbox:${WEKNORA_VERSION:-latest}"
+    local sandbox_image="wechatopenai/weknora-sandbox:${UPSTREAM_WEKNORA_VERSION:-${WEKNORA_VERSION:-latest}}"
 
     # 检查本地是否已存在沙箱镜像
     if docker image inspect "$sandbox_image" &> /dev/null; then
@@ -342,11 +372,11 @@ ensure_sandbox_image() {
 
     # 后台拉取，不阻塞主流程
     (
-        if PLATFORM=$PLATFORM "$DOCKER_COMPOSE_BIN" $DOCKER_COMPOSE_SUBCMD --profile sandbox pull sandbox 2>/dev/null; then
+        if PLATFORM=$PLATFORM "$DOCKER_COMPOSE_BIN" $DOCKER_COMPOSE_SUBCMD --profile full pull sandbox 2>/dev/null; then
             log_success "沙箱镜像拉取完成: $sandbox_image"
         else
             log_warning "沙箱镜像拉取失败，Agent Skills 功能可能不可用"
-            log_warning "可稍后手动拉取: $DOCKER_COMPOSE_BIN $DOCKER_COMPOSE_SUBCMD --profile sandbox pull sandbox"
+            log_warning "可稍后手动拉取: $DOCKER_COMPOSE_BIN $DOCKER_COMPOSE_SUBCMD --profile full pull sandbox"
         fi
     ) &
 
@@ -366,8 +396,8 @@ start_docker() {
     # 检查.env文件
     check_env_file
     
-    # 读取.env文件
-    source "$PROJECT_ROOT/.env"
+    # 安全读取.env文件
+    load_env_safely "$PROJECT_ROOT/.env"
     storage_type=${STORAGE_TYPE:-local}
     
     check_platform
@@ -385,9 +415,9 @@ start_docker() {
 		log_info "跳过镜像拉取，使用本地镜像..."
 		PLATFORM=$PLATFORM "$DOCKER_COMPOSE_BIN" $DOCKER_COMPOSE_SUBCMD up --build -d
 	else
-		# 拉取最新镜像
-		log_info "拉取最新镜像..."
-		PLATFORM=$PLATFORM "$DOCKER_COMPOSE_BIN" $DOCKER_COMPOSE_SUBCMD up --pull always -d
+		# 仅在本地缺失镜像时拉取，避免对本地构建的 fengfan-* 镜像执行远程 pull 失败
+		log_info "启动服务（仅拉取缺失镜像）..."
+		PLATFORM=$PLATFORM "$DOCKER_COMPOSE_BIN" $DOCKER_COMPOSE_SUBCMD up --pull missing -d
 	fi
     if [ $? -ne 0 ]; then
         log_error "Docker容器启动失败"
@@ -464,8 +494,8 @@ pull_images() {
     # 检查.env文件
     check_env_file
     
-    # 读取.env文件
-    source "$PROJECT_ROOT/.env"
+    # 安全读取.env文件
+    load_env_safely "$PROJECT_ROOT/.env"
     storage_type=${STORAGE_TYPE:-local}
     
     check_platform
@@ -481,9 +511,9 @@ pull_images() {
         return 1
     fi
 
-    # 拉取 sandbox 镜像（sandbox 在 profile 中，需要单独拉取）
+    # 拉取 sandbox 镜像（sandbox 在 full profile 中，需要单独拉取）
     log_info "拉取沙箱镜像..."
-    PLATFORM=$PLATFORM "$DOCKER_COMPOSE_BIN" $DOCKER_COMPOSE_SUBCMD --profile sandbox pull sandbox 2>/dev/null || \
+    PLATFORM=$PLATFORM "$DOCKER_COMPOSE_BIN" $DOCKER_COMPOSE_SUBCMD --profile full pull sandbox 2>/dev/null || \
         log_warning "沙箱镜像拉取失败（非必需，跳过）"
 
     log_success "所有镜像已成功拉取到最新版本"
@@ -588,7 +618,7 @@ check_environment() {
     
     # 检查沙箱镜像
     log_info "检查沙箱镜像..."
-    local sandbox_image="wechatopenai/weknora-sandbox:${WEKNORA_VERSION:-latest}"
+    local sandbox_image="wechatopenai/weknora-sandbox:${UPSTREAM_WEKNORA_VERSION:-${WEKNORA_VERSION:-latest}}"
     if docker image inspect "$sandbox_image" &> /dev/null; then
         log_success "沙箱镜像已就绪: $sandbox_image"
     else

@@ -68,7 +68,7 @@ spec:
               command:
                 - sh
                 - -c
-                - redis-cli -a $REDIS_PASSWORD ping | grep PONG
+                - 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping | grep -q PONG'
             initialDelaySeconds: 10
             periodSeconds: 10
             timeoutSeconds: 5
@@ -78,7 +78,7 @@ spec:
               command:
                 - sh
                 - -c
-                - redis-cli -a $REDIS_PASSWORD ping | grep PONG
+                - 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping | grep -q PONG'
             initialDelaySeconds: 5
             periodSeconds: 5
             timeoutSeconds: 3

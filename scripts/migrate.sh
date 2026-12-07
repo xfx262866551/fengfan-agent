@@ -87,6 +87,25 @@ redact_db_url() {
     printf '%s' "$1" | sed -E 's#(postgres(ql)?://[^:/@]+):[^@]*@#\1:******@#'
 }
 
+# Mirror internal/container/container.go: skip pgvector/pg_search embedding migrations
+# when RETRIEVE_DRIVER is configured without postgres (e.g. qdrant, milvus, weaviate).
+SKIP_EMBEDDING="false"
+if [[ -n "${RETRIEVE_DRIVER:-}" ]]; then
+    IFS=',' read -r -a _retrieve_drivers <<< "${RETRIEVE_DRIVER}"
+    _has_postgres_driver="false"
+    for _drv in "${_retrieve_drivers[@]}"; do
+        _drv="${_drv#"${_drv%%[![:space:]]*}"}"
+        _drv="${_drv%"${_drv##*[![:space:]]}"}"
+        if [[ "${_drv}" == "postgres" ]]; then
+            _has_postgres_driver="true"
+            break
+        fi
+    done
+    if [[ "${_has_postgres_driver}" != "true" ]]; then
+        SKIP_EMBEDDING="true"
+    fi
+fi
+
 # Construct the database URL while respecting explicit sslmode / DB_SSLMODE
 if [[ -n "${DB_URL:-}" ]]; then
     if [[ "${DB_URL}" != *"sslmode="* ]]; then
@@ -105,6 +124,14 @@ else
     DB_URL="postgres://${ENCODED_USER}:${ENCODED_PASSWORD}@${DB_HOST}:${DB_PORT}/${ENCODED_NAME}?sslmode=${ENCODED_SSLMODE}"
 fi
 
+if [[ "${SKIP_EMBEDDING}" == "true" && "${DB_URL}" != *"app.skip_embedding="* ]]; then
+    if [[ "${DB_URL}" == *"?"* ]]; then
+        DB_URL="${DB_URL}&options=-c%20app.skip_embedding=true"
+    else
+        DB_URL="${DB_URL}?options=-c%20app.skip_embedding=true"
+    fi
+fi
+
 REDACTED_DB_URL="$(redact_db_url "${DB_URL}")"
 
 # Execute migration based on command
@@ -118,6 +145,7 @@ case "${1:-}" in
         echo "DB_PORT: ${DB_PORT}"
         echo "DB_NAME: ${DB_NAME}"
         echo "DB_SSLMODE: ${DB_SSLMODE}"
+        echo "RETRIEVE_DRIVER: ${RETRIEVE_DRIVER:-postgres} (skip_embedding=${SKIP_EMBEDDING})"
         echo "MIGRATIONS_DIR: ${MIGRATIONS_DIR}"
         migrate -path "${MIGRATIONS_DIR}" -database "${DB_URL}" up
         ;;
