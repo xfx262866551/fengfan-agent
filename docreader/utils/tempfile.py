@@ -25,7 +25,8 @@ class TempFileContext:
         if not temp_file:
             return
         try:
-            temp_file.close()
+            if not getattr(temp_file, "closed", False):
+                temp_file.close()
         except OSError:
             pass
         try:
@@ -38,12 +39,15 @@ class TempFileContext:
         Create file when entering context
         """
         self.temp_file = tempfile.NamedTemporaryFile(suffix=self.suffix, delete=False)
-        # If write/flush fails (e.g. ENOSPC), __exit__ is never called because
+        # If write/flush/close fails (e.g. ENOSPC), __exit__ is never called because
         # the exception escapes __enter__, so clean up here or the file leaks
         # permanently (delete=False means GC will not remove it either).
+        # Close the descriptor immediately so child processes / zipfile / fitz on
+        # Windows never hit PermissionError exclusive file locks (P1-22).
         try:
             self.temp_file.write(self.file_content)
             self.temp_file.flush()
+            self.temp_file.close()
         except BaseException:
             self._cleanup()
             raise

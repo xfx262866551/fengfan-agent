@@ -8,6 +8,7 @@ import traceback
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from io import BytesIO
+import multiprocessing
 from multiprocessing import Manager
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -60,7 +61,16 @@ _W_SDT_PR = qn("w:sdtPr")
 _W_SDT_CONTENT = qn("w:sdtContent")
 _W_CUSTOM_XML = qn("w:customXml")
 
-# Inline wrappers whose runs Word shows as part of the paragraph. python-docx's
+def _is_docx_temp_img_dir(dir_path: str) -> bool:
+    if not dir_path:
+        return False
+    base_name = os.path.basename(os.path.normpath(dir_path))
+    if not base_name.startswith("docx_img_"):
+        return False
+    norm_dir = os.path.normcase(os.path.abspath(dir_path))
+    sys_tmp = os.path.normcase(os.path.abspath(tempfile.gettempdir()))
+    posix_tmp = os.path.normcase(os.path.abspath("/tmp"))
+    return norm_dir.startswith(sys_tmp + os.sep) or norm_dir.startswith(posix_tmp + os.sep)
 # Paragraph.text reads only w:r and w:hyperlink children, so the text of a
 # tracked insertion (w:ins) or move destination (w:moveTo), a smart tag,
 # custom XML markup or a simple field was dropped, and that of an inline
@@ -908,39 +918,37 @@ class Docx:
         return args_list
 
     def _execute_multiprocess_tasks(self, args_list, max_workers):
-        """Execute multiprocess tasks
+        """Execute multiprocess tasks using 'spawn' to avoid fork deadlocks in gRPC."""
+        self.all_lines = []
 
-        Args:
-            args_list: List of arguments
-            max_workers: Maximum number of workers
-        """
-        # Use a shared manager to share data
-        with Manager() as manager:
-            # Create shared data structures
-            self.all_lines = manager.list()
+        logger.info(
+            f"Processing {len(args_list)} pages using {max_workers} processes"
+        )
 
+        mp_ctx = multiprocessing.get_context("spawn")
+        batch_start_time = time.time()
+        try:
+            pool_cm = ProcessPoolExecutor(
+                max_workers=max_workers, mp_context=mp_ctx
+            )
+        except TypeError:
+            pool_cm = ProcessPoolExecutor(max_workers=max_workers)
+        with pool_cm as executor:
             logger.info(
-                f"Processing {len(args_list)} pages using {max_workers} processes"
+                f"Started ProcessPoolExecutor (spawn) with {max_workers} workers"
             )
 
-            # Use ProcessPoolExecutor to truly implement multi-core parallelization
-            batch_start_time = time.time()
-            with ProcessPoolExecutor(max_workers=max_workers) as executor:
-                logger.info(f"Started ProcessPoolExecutor with {max_workers} workers")
+            future_to_idx = {
+                executor.submit(process_page_multiprocess, *args): i
+                for i, args in enumerate(args_list)
+            }
+            logger.info(
+                f"Submitted {len(future_to_idx)} processing tasks to process pool"
+            )
 
-                # Submit all tasks
-                future_to_idx = {
-                    executor.submit(process_page_multiprocess, *args): i
-                    for i, args in enumerate(args_list)
-                }
-                logger.info(
-                    f"Submitted {len(future_to_idx)} processing tasks to process pool"
-                )
-
-                # Collect results
-                self._collect_process_results(
-                    future_to_idx, args_list, batch_start_time
-                )
+            self._collect_process_results(
+                future_to_idx, args_list, batch_start_time
+            )
 
     def _collect_process_results(self, future_to_idx, args_list, batch_start_time):
         """Collect multiprocess processing results
@@ -967,8 +975,8 @@ class Docx:
                 # Collect temporary image paths for later cleanup
                 for line in page_lines:
                     for image_data in line.images:
-                        if image_data.local_path and image_data.local_path.startswith(
-                            "/tmp/docx_img_"
+                        if image_data.local_path and _is_docx_temp_img_dir(
+                            os.path.dirname(image_data.local_path)
                         ):
                             temp_img_paths.add(image_data.local_path)
 
@@ -1141,7 +1149,7 @@ class Docx:
                     # Delete temporary directory (if empty)
                     try:
                         temp_dir = os.path.dirname(path)
-                        if temp_dir.startswith("/tmp/docx_img_") and os.path.exists(
+                        if _is_docx_temp_img_dir(temp_dir) and os.path.exists(
                             temp_dir
                         ):
                             os.rmdir(temp_dir)

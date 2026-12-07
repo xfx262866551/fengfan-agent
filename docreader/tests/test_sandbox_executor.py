@@ -40,6 +40,9 @@ class TestSandboxExecutorProcessGroup(unittest.TestCase):
             while True:
                 try:
                     os.kill(child_pid, 0)
+                    stat_file = Path(f"/proc/{child_pid}/stat")
+                    if stat_file.exists() and ") Z " in stat_file.read_text(encoding="ascii", errors="ignore"):
+                        break
                 except ProcessLookupError:
                     break
                 if time.monotonic() >= deadline:
@@ -101,15 +104,15 @@ class TestSandboxExecutorMock(unittest.TestCase):
         ]
 
         with (
-            patch("docreader.parser.doc_parser.os.name", "posix"),
+            patch("docreader.utils.sandbox_executor.os.name", "posix"),
             patch(
-                "docreader.parser.doc_parser.subprocess.Popen", return_value=process
+                "docreader.utils.sandbox_executor.subprocess.Popen", return_value=process
             ) as popen,
-            patch("docreader.parser.doc_parser.os.killpg") as killpg,
+            patch("docreader.utils.sandbox_executor.os.killpg") as killpg,
             patch(
-                "docreader.parser.doc_parser.time.monotonic", side_effect=[0, 0.5]
+                "docreader.utils.sandbox_executor.time.monotonic", side_effect=[0, 0.5]
             ),
-            patch("docreader.parser.doc_parser.time.sleep") as sleep,
+            patch("docreader.utils.sandbox_executor.time.sleep") as sleep,
         ):
             with self.assertRaisesRegex(RuntimeError, "timeout after 1"):
                 SandboxExecutor(default_timeout=1)._execute_with_proxy(["soffice"])
@@ -143,15 +146,15 @@ class TestSandboxExecutorMock(unittest.TestCase):
         process.wait.side_effect = [0, 0]
 
         with (
-            patch("docreader.parser.doc_parser.os.name", "posix"),
+            patch("docreader.utils.sandbox_executor.os.name", "posix"),
             patch(
-                "docreader.parser.doc_parser.subprocess.Popen", return_value=process
+                "docreader.utils.sandbox_executor.subprocess.Popen", return_value=process
             ),
-            patch("docreader.parser.doc_parser.os.killpg") as killpg,
+            patch("docreader.utils.sandbox_executor.os.killpg") as killpg,
             patch(
-                "docreader.parser.doc_parser.time.monotonic", side_effect=[10, 10.2]
+                "docreader.utils.sandbox_executor.time.monotonic", side_effect=[10, 10.2]
             ),
-            patch("docreader.parser.doc_parser.time.sleep") as sleep,
+            patch("docreader.utils.sandbox_executor.time.sleep") as sleep,
         ):
             with self.assertRaisesRegex(RuntimeError, "timeout after 1"):
                 SandboxExecutor(default_timeout=1)._execute_with_proxy(["soffice"])
@@ -179,18 +182,18 @@ class TestSandboxExecutorMock(unittest.TestCase):
         ]
 
         with (
-            patch("docreader.parser.doc_parser.os.name", "posix"),
+            patch("docreader.utils.sandbox_executor.os.name", "posix"),
             patch(
-                "docreader.parser.doc_parser.subprocess.Popen", return_value=process
+                "docreader.utils.sandbox_executor.subprocess.Popen", return_value=process
             ),
             patch(
-                "docreader.parser.doc_parser.os.killpg",
+                "docreader.utils.sandbox_executor.os.killpg",
                 side_effect=ProcessLookupError,
             ) as killpg,
             patch(
-                "docreader.parser.doc_parser.time.monotonic", side_effect=[0, 0.5]
+                "docreader.utils.sandbox_executor.time.monotonic", side_effect=[0, 0.5]
             ),
-            patch("docreader.parser.doc_parser.time.sleep") as sleep,
+            patch("docreader.utils.sandbox_executor.time.sleep") as sleep,
         ):
             with self.assertRaisesRegex(RuntimeError, "timeout after 1"):
                 SandboxExecutor(default_timeout=1)._execute_with_proxy(["soffice"])
@@ -209,18 +212,18 @@ class TestSandboxExecutorMock(unittest.TestCase):
         ]
 
         with (
-            patch("docreader.parser.doc_parser.os.name", "posix"),
+            patch("docreader.utils.sandbox_executor.os.name", "posix"),
             patch(
-                "docreader.parser.doc_parser.subprocess.Popen", return_value=process
+                "docreader.utils.sandbox_executor.subprocess.Popen", return_value=process
             ),
             patch(
-                "docreader.parser.doc_parser.os.killpg",
+                "docreader.utils.sandbox_executor.os.killpg",
                 side_effect=PermissionError,
             ) as killpg,
             patch(
-                "docreader.parser.doc_parser.time.monotonic", side_effect=[0, 0.5]
+                "docreader.utils.sandbox_executor.time.monotonic", side_effect=[0, 0.5]
             ),
-            patch("docreader.parser.doc_parser.time.sleep") as sleep,
+            patch("docreader.utils.sandbox_executor.time.sleep") as sleep,
         ):
             with self.assertRaisesRegex(RuntimeError, "timeout after 1"):
                 SandboxExecutor(default_timeout=1)._execute_with_proxy(["soffice"])
@@ -241,15 +244,15 @@ class TestSandboxExecutorMock(unittest.TestCase):
         ]
 
         with (
-            patch("docreader.parser.doc_parser.os.name", "posix"),
+            patch("docreader.utils.sandbox_executor.os.name", "posix"),
             patch(
-                "docreader.parser.doc_parser.subprocess.Popen", return_value=process
+                "docreader.utils.sandbox_executor.subprocess.Popen", return_value=process
             ),
-            patch("docreader.parser.doc_parser.os.killpg"),
+            patch("docreader.utils.sandbox_executor.os.killpg"),
             patch(
-                "docreader.parser.doc_parser.time.monotonic", side_effect=[0, 0.5]
+                "docreader.utils.sandbox_executor.time.monotonic", side_effect=[0, 0.5]
             ),
-            patch("docreader.parser.doc_parser.time.sleep"),
+            patch("docreader.utils.sandbox_executor.time.sleep"),
         ):
             with self.assertRaisesRegex(RuntimeError, "timeout after 1"):
                 SandboxExecutor(default_timeout=1)._execute_with_proxy(["soffice"])
@@ -264,11 +267,11 @@ class TestSandboxExecutorMock(unittest.TestCase):
         process.wait.return_value = 0
 
         with (
-            patch("docreader.parser.doc_parser.os.name", "nt"),
+            patch("docreader.utils.sandbox_executor.os.name", "nt"),
             patch(
-                "docreader.parser.doc_parser.subprocess.Popen", return_value=process
+                "docreader.utils.sandbox_executor.subprocess.Popen", return_value=process
             ) as popen,
-            patch("docreader.parser.doc_parser.os.killpg", create=True) as killpg,
+            patch("docreader.utils.sandbox_executor.os.killpg", create=True) as killpg,
         ):
             with self.assertRaisesRegex(RuntimeError, "timeout after 1"):
                 SandboxExecutor(default_timeout=1)._execute_with_proxy(["soffice"])

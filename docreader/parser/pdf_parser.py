@@ -1602,8 +1602,10 @@ def _reconstruct_pdf_markdown_tables(page, raw) -> tuple[str | None, list[dict]]
         _close_pdfium_resource(textpage)
 
 
-def _propagate_cross_page_table_headers(texts: list[str], classes: list[str]) -> list[str]:
-    """Propagate a page-ending Markdown pipe table's header onto the next page's continuation table (任务206/A112)."""
+def _propagate_cross_page_table_headers(
+    texts: list[str], classes: list[str] | None = None
+) -> list[str]:
+    """Propagate a page-ending Markdown pipe table's header onto the next page's continuation table (任务206/A112 + P1-13)."""
     if len(texts) < 2:
         return texts
     sep_re = re.compile(r"^\|\s*(?::?-{2,}:?\s*\|\s*)+$")
@@ -1617,8 +1619,9 @@ def _propagate_cross_page_table_headers(texts: list[str], classes: list[str]) ->
     active_header: tuple[int, str, str, list[str]] | None = None
     out = list(texts)
 
-    for i, (txt, cls) in enumerate(zip(out, classes)):
-        if cls != "text" or not txt.strip():
+    for i, txt in enumerate(out):
+        cls = classes[i] if classes and i < len(classes) else "text"
+        if cls not in ("text", "scanned") or not txt.strip():
             active_header = None
             continue
         lines = txt.splitlines()
@@ -1683,6 +1686,67 @@ def _propagate_cross_page_table_headers(texts: list[str], classes: list[str]) ->
         active_header = None
 
     return out
+
+
+def _apply_propagated_headers_to_ocr_items(
+    orig_items: list[dict], propagated_text: str
+) -> list[dict]:
+    """Rebuild scanned OCR line items after cross-page table header propagation while preserving exact bboxes."""
+    if not orig_items:
+        return orig_items
+    from collections import defaultdict
+
+    default_bbox = [0.0, 0.0, 1.0, 0.05]
+    first_pipe_bbox = None
+    bbox_queues: dict[str, deque] = defaultdict(deque)
+    for it in orig_items:
+        t = it.get("text") or ""
+        bb = it.get("bbox")
+        if bb and default_bbox == [0.0, 0.0, 1.0, 0.05]:
+            default_bbox = bb
+        if first_pipe_bbox is None and t.strip().startswith("|") and t.strip().endswith("|") and bb:
+            first_pipe_bbox = bb
+        bbox_queues[t].append((bb or default_bbox, bool(it.get("is_blank_sep"))))
+
+    header_bbox = first_pipe_bbox or default_bbox
+    rebuilt: list[dict] = []
+    for ln in propagated_text.split("\n"):
+        if bbox_queues[ln]:
+            bb, is_sep = bbox_queues[ln].popleft()
+            entry = {"text": ln, "bbox": bb}
+            if is_sep:
+                entry["is_blank_sep"] = True
+            rebuilt.append(entry)
+        else:
+            entry = {"text": ln, "bbox": header_bbox}
+            if ln == "":
+                entry["is_blank_sep"] = True
+            rebuilt.append(entry)
+    return rebuilt
+
+
+def _is_chart_figure_candidate(width: int, height: int) -> bool:
+    if width < 180 or height < 120:
+        return False
+    aspect = float(width) / float(height)
+    return 0.25 <= aspect <= 4.5
+
+
+def _classify_pdf_figure_source_type(b64_data: str) -> str:
+    """Tag qualifying embedded/vector figures as 'pdf_chart_figure' for specialized VLM indexing (P1-13)."""
+    if not b64_data:
+        return "pdf_text_layer"
+    try:
+        from PIL import Image
+
+        raw = base64.b64decode(b64_data) if isinstance(b64_data, str) else bytes(b64_data)
+        with Image.open(io.BytesIO(raw)) as img:
+            w, h = img.size
+        if _is_chart_figure_candidate(w, h):
+            return "pdf_chart_figure"
+    except Exception:
+        pass
+    return "pdf_text_layer"
 
 
 def _render_page_jpeg_for_ocr(page, scale: float, max_edge: int) -> bytes | None:
@@ -2501,141 +2565,166 @@ def _strip_repeating_lines(texts: list, classes: list) -> list:
     return cleaned
 
 
-class PDFScannedParser(BaseParser):
-    """Render every PDF page to a JPEG image.
+def _last_resort_scanned_document(file_name: str, content: bytes) -> Document:
+    """Crash-recovery fallback that renders every page to JPEG without stage routing."""
+    import pypdfium2 as pdfium
 
-    Used as a robust last-resort fallback and for image-only PDFs. The Go App
-    performs OCR on the extracted page images.
-    """
-
-    def parse_into_text(self, content: bytes) -> Document:
-        import pypdfium2 as pdfium
-
-        images = {}
-        markdown_lines = []
-        base_name = os.path.splitext(self.file_name or "document")[0]
-
-        logger.info(
-            "PDFScannedParser: Rendering PDF pages to JPEG images for %s",
-            self.file_name,
-        )
-
+    images = {}
+    markdown_lines = []
+    base_name = os.path.splitext(file_name or "document")[0]
+    logger.info(
+        "PDF last-resort fallback: rendering PDF pages to JPEG images for %s",
+        file_name,
+    )
+    with _PDFIUM_LOCK:
+        pdf = pdfium.PdfDocument(content)
         try:
-            with _PDFIUM_LOCK:
-                pdf = pdfium.PdfDocument(content)
-                try:
-                    page_count = len(pdf)
-                finally:
-                    _close_pdfium_resource(pdf)
+            page_count = len(pdf)
+        finally:
+            _close_pdfium_resource(pdf)
 
-            scale = max(1, CONFIG.pdf_render_dpi) / 72
-            quality = _normalize_image_quality(CONFIG.pdf_jpeg_quality)
-            source_blocks = []
-            offset = 0
-            if page_count > 0:
-                pdf_path = _write_pdf_temp_file(content)
-                try:
-                    for img_chunk in _iter_scanned_pages_from_path(
-                        pdf_path,
-                        list(range(page_count)),
-                        base_name,
-                        scale,
-                        quality,
-                        CONFIG.pdf_render_max_edge,
-                        CONFIG.pdf_render_parallelism,
-                    ):
-                        images[img_chunk.ref_path] = base64.b64encode(img_chunk.image_data).decode("ascii")
-                finally:
-                    _unlink_pdf_temp_file(pdf_path)
-            for i in range(page_count):
-                page_filename = f"{base_name}_page_{i+1}.jpg"
-                ref_path = f"images/{page_filename}"
-                line = f"![{page_filename}]({ref_path})"
-                if markdown_lines:
-                    offset += 2
-                markdown_lines.append(line)
-                source_blocks.append(
-                    {
-                        "start": offset,
-                        "end": offset + len(line),
-                        "locator": {"type": "pdf", "page": i + 1, "mapping": "exact"},
-                    }
-                )
-                offset += len(line)
-
-            text = "\n\n".join(markdown_lines)
-            return Document(
-                content=text,
-                images=images,
-                metadata={
-                    "image_source_type": "scanned_pdf",
-                    "page_count": page_count,
-                },
-                source_blocks=source_blocks,
-            )
-        except Exception as e:
-            logger.exception("PDFScannedParser failed to parse PDF: %s", e)
-            raise e
-
-    def parse_stream(self, content: bytes) -> ParsedDocumentStream:
-        """Return metadata first and lazily render each scanned page."""
-        import pypdfium2 as pdfium
-
-        base_name = os.path.splitext(self.file_name or "document")[0]
-        with _PDFIUM_LOCK:
-            pdf = pdfium.PdfDocument(content)
-            try:
-                page_count = len(pdf)
-            finally:
-                _close_pdfium_resource(pdf)
-
-        markdown_lines = []
-        source_blocks = []
-        offset = 0
-        for index in range(page_count):
-            page_filename = f"{base_name}_page_{index + 1}.jpg"
-            ref_path = f"images/{page_filename}"
-            line = f"![{page_filename}]({ref_path})"
-            if markdown_lines:
-                offset += 2
-            markdown_lines.append(line)
-            source_blocks.append(
-                {
-                    "start": offset,
-                    "end": offset + len(line),
-                    "locator": {"type": "pdf", "page": index + 1, "mapping": "exact"},
-                }
-            )
-            offset += len(line)
-
-        document = Document(
-            content="\n\n".join(markdown_lines),
-            metadata={"image_source_type": "scanned_pdf", "page_count": page_count},
-            source_blocks=source_blocks,
-        )
-        image_count = page_count
-        if page_count == 0:
-            return ParsedDocumentStream(document=document, image_count=0)
-
-        scale = max(1, CONFIG.pdf_render_dpi) / 72
-        quality = _normalize_image_quality(CONFIG.pdf_jpeg_quality)
-        indices = list(range(page_count))
-
+    scale = max(1, CONFIG.pdf_render_dpi) / 72
+    quality = _normalize_image_quality(CONFIG.pdf_jpeg_quality)
+    source_blocks = []
+    offset = 0
+    if page_count > 0:
         pdf_path = _write_pdf_temp_file(content)
-        return ParsedDocumentStream(
-            document=document,
-            image_count=image_count,
-            images=_iter_scanned_pages_from_path(
+        try:
+            for img_chunk in _iter_scanned_pages_from_path(
                 pdf_path,
-                indices,
+                list(range(page_count)),
                 base_name,
                 scale,
                 quality,
                 CONFIG.pdf_render_max_edge,
                 CONFIG.pdf_render_parallelism,
-            ),
-            _cleanup=lambda: _unlink_pdf_temp_file(pdf_path),
+            ):
+                images[img_chunk.ref_path] = base64.b64encode(img_chunk.image_data).decode("ascii")
+        finally:
+            _unlink_pdf_temp_file(pdf_path)
+    for i in range(page_count):
+        page_filename = f"{base_name}_page_{i+1}.jpg"
+        ref_path = f"images/{page_filename}"
+        line = f"![{page_filename}]({ref_path})"
+        if markdown_lines:
+            offset += 2
+        markdown_lines.append(line)
+        source_blocks.append(
+            {
+                "start": offset,
+                "end": offset + len(line),
+                "locator": {"type": "pdf", "page": i + 1, "mapping": "exact"},
+            }
         )
+        offset += len(line)
+
+    return Document(
+        content="\n\n".join(markdown_lines),
+        images=images,
+        metadata={
+            "image_source_type": "scanned_pdf",
+            "page_count": page_count,
+            "scanned_page_count": page_count,
+            "text_page_count": 0,
+            "embedded_image_count": 0,
+            "vector_figure_count": 0,
+        },
+        source_blocks=source_blocks,
+    )
+
+
+def _last_resort_scanned_stream(file_name: str, content: bytes) -> ParsedDocumentStream:
+    """Crash-recovery streaming fallback that lazily renders every page to JPEG."""
+    import pypdfium2 as pdfium
+
+    base_name = os.path.splitext(file_name or "document")[0]
+    with _PDFIUM_LOCK:
+        pdf = pdfium.PdfDocument(content)
+        try:
+            page_count = len(pdf)
+        finally:
+            _close_pdfium_resource(pdf)
+
+    markdown_lines = []
+    source_blocks = []
+    offset = 0
+    for index in range(page_count):
+        page_filename = f"{base_name}_page_{index + 1}.jpg"
+        ref_path = f"images/{page_filename}"
+        line = f"![{page_filename}]({ref_path})"
+        if markdown_lines:
+            offset += 2
+        markdown_lines.append(line)
+        source_blocks.append(
+            {
+                "start": offset,
+                "end": offset + len(line),
+                "locator": {"type": "pdf", "page": index + 1, "mapping": "exact"},
+            }
+        )
+        offset += len(line)
+
+    document = Document(
+        content="\n\n".join(markdown_lines),
+        metadata={
+            "image_source_type": "scanned_pdf",
+            "page_count": page_count,
+            "scanned_page_count": page_count,
+            "text_page_count": 0,
+            "embedded_image_count": 0,
+            "vector_figure_count": 0,
+        },
+        source_blocks=source_blocks,
+    )
+    if page_count == 0:
+        return ParsedDocumentStream(document=document, image_count=0)
+
+    scale = max(1, CONFIG.pdf_render_dpi) / 72
+    quality = _normalize_image_quality(CONFIG.pdf_jpeg_quality)
+    pdf_path = _write_pdf_temp_file(content)
+    return ParsedDocumentStream(
+        document=document,
+        image_count=page_count,
+        images=_iter_scanned_pages_from_path(
+            pdf_path,
+            list(range(page_count)),
+            base_name,
+            scale,
+            quality,
+            CONFIG.pdf_render_max_edge,
+            CONFIG.pdf_render_parallelism,
+        ),
+        _cleanup=lambda: _unlink_pdf_temp_file(pdf_path),
+    )
+
+
+class PDFScannedParser(BaseParser):
+    """Unified scanned PDF parser delegating into PDFParser(pdf_force_scanned=True)
+    so forced/direct scanned PDFs always receive Stage B/C RapidOCR, red-seal
+    suppression, XY-Cut reading order, and table reconstruction (P0-08).
+    """
+
+    def parse_into_text(self, content: bytes) -> Document:
+        try:
+            return PDFParser(
+                file_name=self.file_name,
+                file_type=self.file_type,
+                pdf_force_scanned=True,
+            ).parse_into_text(content)
+        except Exception as e:
+            logger.exception("PDFScannedParser failed to parse PDF: %s", e)
+            raise e
+
+    def parse_stream(self, content: bytes) -> ParsedDocumentStream:
+        try:
+            return PDFParser(
+                file_name=self.file_name,
+                file_type=self.file_type,
+                pdf_force_scanned=True,
+            ).parse_stream(content)
+        except Exception as e:
+            logger.exception("PDFScannedParser failed to parse PDF: %s", e)
+            raise e
 
 
 class PDFParser(BaseParser):
@@ -2667,26 +2756,11 @@ class PDFParser(BaseParser):
             self._force_scanned = FORCE_SCANNED_PDF
 
     def parse_into_text(self, content: bytes) -> Document:
-        # Force-scanned short-circuit: render every page as an image.
         if self._force_scanned:
             logger.info(
-                "PDFParser: force scanned mode enabled for %s",
+                "PDFParser: force scanned mode enabled for %s (routing via Stage B/C pipeline)",
                 self.file_name,
             )
-            doc = PDFScannedParser(
-                file_name=self.file_name, file_type=self.file_type
-            ).parse_into_text(content)
-
-            # Align metadata fields with automatic scanned route
-            page_count = doc.metadata.get("page_count", 0)
-            doc.metadata.update({
-                "scanned_page_count": page_count,
-                "text_page_count": 0,
-                "embedded_image_count": 0,
-                "vector_figure_count": 0,
-            })
-            return doc
-
         try:
             return self._route(content)
         except Exception:
@@ -2695,47 +2769,41 @@ class PDFParser(BaseParser):
                 "falling back to full image rendering",
                 self.file_name,
             )
-            return PDFScannedParser(
-                file_name=self.file_name, file_type=self.file_type
-            ).parse_into_text(content)
+            return _last_resort_scanned_document(self.file_name, content)
 
     def parse_stream(self, content: bytes) -> ParsedDocumentStream:
         """Prepare PDF metadata, then render scanned pages only as consumed."""
         if self._force_scanned:
-            stream = PDFScannedParser(
-                file_name=self.file_name, file_type=self.file_type
-            ).parse_stream(content)
-            page_count = stream.document.metadata.get("page_count", 0)
-            stream.document.metadata.update(
-                {
-                    "scanned_page_count": page_count,
-                    "text_page_count": 0,
-                    "embedded_image_count": 0,
-                    "vector_figure_count": 0,
-                }
+            logger.info(
+                "PDFParser: force scanned stream mode enabled for %s (routing via Stage B/C pipeline)",
+                self.file_name,
             )
-            return stream
-
         import tempfile as _tempfile
 
         spool_dir = _tempfile.mkdtemp(prefix="docreader_ocr_spool_")
+        pdf_path: str | None = None
         try:
-            document, scanned_indices = self._prepare_routed_pdf(
-                content, include_scanned_images=False, stream_spool_dir=spool_dir
+            document, scanned_indices, pdf_path = self._prepare_routed_pdf(
+                content,
+                include_scanned_images=False,
+                stream_spool_dir=spool_dir,
+                retain_temp_pdf=True,
             )
         except Exception:
+            if pdf_path is not None:
+                _unlink_pdf_temp_file(pdf_path)
             shutil.rmtree(spool_dir, ignore_errors=True)
             logger.exception(
                 "PDFParser: per-page streaming preparation failed for %s; "
                 "falling back to full image rendering",
                 self.file_name,
             )
-            return PDFScannedParser(
-                file_name=self.file_name, file_type=self.file_type
-            ).parse_stream(content)
+            return _last_resort_scanned_stream(self.file_name, content)
 
         image_count = len(document.images or {}) + len(scanned_indices)
         if not scanned_indices:
+            if pdf_path is not None:
+                _unlink_pdf_temp_file(pdf_path)
             shutil.rmtree(spool_dir, ignore_errors=True)
             return ParsedDocumentStream(document=document, image_count=image_count)
 
@@ -2743,7 +2811,8 @@ class PDFParser(BaseParser):
         quality = _normalize_image_quality(CONFIG.pdf_jpeg_quality)
         base_name = os.path.splitext(self.file_name or "document")[0]
 
-        pdf_path = _write_pdf_temp_file(content)
+        if pdf_path is None:
+            pdf_path = _write_pdf_temp_file(content)
 
         def _iter_spooled_or_render():
             missing = []
@@ -2762,7 +2831,7 @@ class PDFParser(BaseParser):
                     except OSError:
                         pass
                 missing.append(idx)
-            if missing:
+            if missing and pdf_path is not None:
                 yield from _iter_scanned_pages_from_path(
                     pdf_path,
                     missing,
@@ -2774,7 +2843,8 @@ class PDFParser(BaseParser):
                 )
 
         def _cleanup_all():
-            _unlink_pdf_temp_file(pdf_path)
+            if pdf_path is not None:
+                _unlink_pdf_temp_file(pdf_path)
             shutil.rmtree(spool_dir, ignore_errors=True)
 
         return ParsedDocumentStream(
@@ -2785,8 +2855,8 @@ class PDFParser(BaseParser):
         )
 
     def _route(self, content: bytes) -> Document:
-        document, _scanned_indices = self._prepare_routed_pdf(
-            content, include_scanned_images=True
+        document, _scanned_indices, _pdf_path = self._prepare_routed_pdf(
+            content, include_scanned_images=True, retain_temp_pdf=False
         )
         return document
 
@@ -2796,10 +2866,11 @@ class PDFParser(BaseParser):
         *,
         include_scanned_images: bool = True,
         stream_spool_dir: str | None = None,
-    ) -> tuple[Document, list[int]]:
+        retain_temp_pdf: bool = False,
+    ) -> tuple[Document, list[int], str | None]:
         # Hold _PDFIUM_LOCK strictly for fast metadata/text classification (zero scanned-page
         # rasterization inside the global lock). Scanned pages are rendered in 16-page batches
-        # outside the lock and reused once for BOTH local RapidOCR and output images (Task 215 / A121).
+        # so `pdf_render` semaphore is released BEFORE concurrent ScannedOCRRunner execution (P1-21).
         with _PDFIUM_LOCK:
             state = self._extract_pdf_locked(content)
 
@@ -2809,54 +2880,107 @@ class PDFParser(BaseParser):
         need_render_indices = (
             scanned_indices if include_scanned_images else sorted(ocr_candidate_set)
         )
+        pdf_path: str | None = None
+        keep_pdf = False
 
         if need_render_indices:
+            from concurrent.futures import ThreadPoolExecutor
+
             scale = max(1, CONFIG.pdf_render_dpi) / 72
             quality = _normalize_image_quality(CONFIG.pdf_jpeg_quality)
             base_name = state["base_name"]
             pdf_path = _write_pdf_temp_file(content)
             try:
                 ocr_fn = None
+                ocr_workers = max(1, CONFIG.scanned_ocr_max_workers)
                 if ocr_candidate_set:
                     from docreader.scanned_ocr_worker import ocr_scanned_jpeg_isolated
 
                     ocr_fn = ocr_scanned_jpeg_isolated
 
-                idx_iter = iter(need_render_indices)
-                for streamed in _iter_scanned_pages_from_path(
-                    pdf_path,
-                    need_render_indices,
-                    base_name,
-                    scale,
-                    quality,
-                    CONFIG.pdf_render_max_edge,
-                    CONFIG.pdf_render_parallelism,
+                for b_start in range(
+                    0, len(need_render_indices), PDF_STREAM_RENDER_BATCH_PAGES
                 ):
-                    page_idx = next(idx_iter)
-                    jpeg_bytes = streamed.image_data
+                    batch_indices = need_render_indices[
+                        b_start : b_start + PDF_STREAM_RENDER_BATCH_PAGES
+                    ]
+                    # Step 1: Fast PDFium rasterization ONLY (acquires & immediately releases pdf_render semaphore)
+                    batch_streamed = list(
+                        _iter_scanned_pages_from_path(
+                            pdf_path,
+                            batch_indices,
+                            base_name,
+                            scale,
+                            quality,
+                            CONFIG.pdf_render_max_edge,
+                            CONFIG.pdf_render_parallelism,
+                        )
+                    )
                     try:
-                        if ocr_fn is not None and page_idx in ocr_candidate_set:
-                            lines = ocr_fn(jpeg_bytes, page_index=page_idx)
-                            if lines:
-                                scanned_ocr_lines[page_idx] = lines
-                        if include_scanned_images:
-                            state["images"][streamed.ref_path] = base64.b64encode(
-                                jpeg_bytes
-                            ).decode("utf-8")
-                        elif stream_spool_dir is not None:
-                            spool_file = os.path.join(stream_spool_dir, f"p_{page_idx}.jpg")
+                        # Step 2: Concurrent RapidOCR worker dispatch OUTSIDE pdf_render semaphore
+                        if ocr_fn is not None:
+                            ocr_tasks = [
+                                (pidx, st.image_data)
+                                for pidx, st in zip(batch_indices, batch_streamed)
+                                if pidx in ocr_candidate_set
+                            ]
+                            if len(ocr_tasks) > 1 and ocr_workers > 1:
+                                pool_size = min(len(ocr_tasks), ocr_workers)
+                                with ThreadPoolExecutor(
+                                    max_workers=pool_size,
+                                    thread_name_prefix="scanned-ocr-dispatch",
+                                ) as ocr_pool:
+                                    fut_to_page = {
+                                        ocr_pool.submit(
+                                            ocr_fn, jpeg, page_index=pidx
+                                        ): pidx
+                                        for pidx, jpeg in ocr_tasks
+                                    }
+                                    for fut, pidx in fut_to_page.items():
+                                        lines = fut.result()
+                                        if lines:
+                                            scanned_ocr_lines[pidx] = lines
+                            elif len(ocr_tasks) == 1:
+                                pidx, jpeg = ocr_tasks[0]
+                                lines = ocr_fn(jpeg, page_index=pidx)
+                                if lines:
+                                    scanned_ocr_lines[pidx] = lines
+
+                        # Step 3: Encode/spool batch JPEGs and release raw bytes immediately
+                        for pidx in batch_indices:
+                            streamed = batch_streamed.pop(0)
+                            jpeg_bytes = streamed.image_data
                             try:
-                                with open(spool_file, "wb") as fh:
-                                    fh.write(jpeg_bytes)
-                            except OSError:
-                                pass
+                                if include_scanned_images:
+                                    state["images"][streamed.ref_path] = (
+                                        base64.b64encode(jpeg_bytes).decode("utf-8")
+                                    )
+                                elif stream_spool_dir is not None:
+                                    spool_file = os.path.join(
+                                        stream_spool_dir, f"p_{pidx}.jpg"
+                                    )
+                                    try:
+                                        with open(spool_file, "wb") as fh:
+                                            fh.write(jpeg_bytes)
+                                    except OSError:
+                                        pass
+                            finally:
+                                del jpeg_bytes
                     finally:
-                        del jpeg_bytes
+                        batch_streamed.clear()
+                keep_pdf = retain_temp_pdf
             finally:
-                _unlink_pdf_temp_file(pdf_path)
+                if not keep_pdf and pdf_path is not None:
+                    _unlink_pdf_temp_file(pdf_path)
+                    pdf_path = None
 
         try:
-            return self._assemble_routed_document(state, scanned_ocr_lines)
+            doc, out_scanned = self._assemble_routed_document(state, scanned_ocr_lines)
+            return doc, out_scanned, pdf_path
+        except Exception:
+            if pdf_path is not None:
+                _unlink_pdf_temp_file(pdf_path)
+            raise
         finally:
             state.clear()
 
@@ -2884,14 +3008,20 @@ class PDFParser(BaseParser):
                 page = pdf[i]
                 try:
                     geometries[i] = _page_geometry(page)
-                    plain = _extract_page_text(page)
-                    ratio = _page_image_area_ratio(page, pdfium_r)
-                    cls = _classify_page(ratio, len(plain.strip()))
-                    table_md, table_boxes = (None, [])
-                    if cls == "text" and LAYOUT_ORDERING:
-                        table_md, table_boxes = _reconstruct_pdf_markdown_tables(
-                            page, pdfium_r
-                        )
+                    if self._force_scanned:
+                        plain = ""
+                        cls = "scanned"
+                        text = ""
+                        table_md, table_boxes = (None, [])
+                    else:
+                        plain = _extract_page_text(page)
+                        ratio = _page_image_area_ratio(page, pdfium_r)
+                        cls = _classify_page(ratio, len(plain.strip()))
+                        table_md, table_boxes = (None, [])
+                        if cls == "text" and LAYOUT_ORDERING:
+                            table_md, table_boxes = _reconstruct_pdf_markdown_tables(
+                                page, pdfium_r
+                            )
                     # Layout reconstruction only pays off (and is only spent) on
                     # native text pages; scanned pages are rendered, not read.
                     if cls == "text" and table_md is not None:
@@ -2955,7 +3085,6 @@ class PDFParser(BaseParser):
                 classes.append(cls)
 
             texts = _strip_repeating_lines(texts, classes)
-            texts = _propagate_cross_page_table_headers(texts, classes)
             scanned_indices = [i for i, c in enumerate(classes) if c == "scanned"]
 
             # Pass 3: extract embedded figures from native text pages so the Go
@@ -3017,20 +3146,51 @@ class PDFParser(BaseParser):
             offset += len(part)
             return start
 
+        # Propagate cross-page Markdown pipe table headers across BOTH native text
+        # pages and reconstructed scanned OCR pages (P1-13).
+        effective_texts: list[str] = []
+        for i in range(page_count):
+            if classes[i] == "scanned":
+                items_i = scanned_ocr_lines.get(i) or []
+                effective_texts.append(
+                    "\n".join(
+                        it.get("text") or ""
+                        for it in items_i
+                        if it.get("text") or it.get("is_blank_sep")
+                    )
+                )
+            else:
+                effective_texts.append(texts[i])
+        propagated_texts = _propagate_cross_page_table_headers(effective_texts, classes)
+        for i in range(page_count):
+            if classes[i] == "scanned":
+                if propagated_texts[i] != effective_texts[i] and scanned_ocr_lines.get(i):
+                    scanned_ocr_lines[i] = _apply_propagated_headers_to_ocr_items(
+                        scanned_ocr_lines[i], propagated_texts[i]
+                    )
+            else:
+                texts[i] = propagated_texts[i]
+
         for i in range(page_count):
             page_only = {"type": "pdf", "page": i + 1, "mapping": "exact"}
             if classes[i] == "scanned":
                 ocr_items = scanned_ocr_lines.get(i)
                 effective_ocr_chars = 0
                 if ocr_items:
-                    ocr_text = "\n".join(item["text"] for item in ocr_items if item.get("text"))
+                    active_items = [
+                        item
+                        for item in ocr_items
+                        if item.get("text") or item.get("is_blank_sep")
+                    ]
+                    ocr_text = "\n".join(item.get("text") or "" for item in active_items)
                     effective_ocr_chars = len("".join(ocr_text.split()))
                     if ocr_text.strip():
                         ocr_start = place(ocr_text)
                         cur_pos = ocr_start
-                        for li_idx, item in enumerate(ocr_items):
+                        for li_idx, item in enumerate(active_items):
                             ln_t = item.get("text") or ""
                             if not ln_t:
+                                cur_pos += 1  # intentional blank separator line ("\n")
                                 continue
                             loc = {
                                 "type": "pdf",
@@ -3067,11 +3227,11 @@ class PDFParser(BaseParser):
                     )
                 vector_figure_count += len(vector_clips.get(i, []))
                 for ref_path, _b64, _y, _caption in vector_clips.get(i, []):
-                    image_source_types[ref_path] = "pdf_text_layer"
+                    image_source_types[ref_path] = _classify_pdf_figure_source_type(_b64)
                 page_images = list(embedded.get(i, []))
                 page_images.sort(key=lambda item: item[2], reverse=True)
                 for ref_path, _b64, _y in page_images:
-                    image_source_types[ref_path] = "pdf_text_layer"
+                    image_source_types[ref_path] = _classify_pdf_figure_source_type(_b64)
                     fname = os.path.basename(ref_path)
                     part = f"![{fname}]({ref_path})"
                     start = place(part)

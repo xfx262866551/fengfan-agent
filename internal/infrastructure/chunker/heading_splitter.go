@@ -50,10 +50,10 @@ func splitByHeadingsImpl(text string, cfg SplitterConfig, profile *DocProfile) [
 	hierarchy := NewHeadingHierarchy()
 
 	// Pre-walk every heading (not just primary-level) so the hierarchy
-	// reflects the full nesting context for each section's start. We only
-	// snapshot the breadcrumb at section boundaries; deeper sub-headings
-	// inside a section update the hierarchy but do not change the chunk's
-	// breadcrumb (chunks within a section share one breadcrumb).
+	// reflects the full nesting context for each section's start. Beneath
+	// Markdown `#` headings we also maintain the 5-level Chinese policy stack
+	// (`第X章 / 第X节 / 第X条 / 一、 / （一）|第X款`) so hybrid Markdown+policy docs
+	// routed to TierHeading retain clause-level breadcrumbs (P1-13).
 	var out []Chunk
 	seq := 0
 
@@ -71,7 +71,10 @@ func splitByHeadingsImpl(text string, cfg SplitterConfig, profile *DocProfile) [
 		// the breadcrumb reflects the section-leading heading.
 		breadcrumb := hierarchy.BreadcrumbWithHashes()
 		sectionStart := *hierarchy
+		sectionStart.hasChinese = false
 		observeSubHeadings(runes[b.runeStart:endRune], primaryLevel, hierarchy)
+		hasChineseSub := hierarchy.hasChinese
+		hierarchy.hasChinese = false
 
 		sectionRunes := runes[b.runeStart:endRune]
 		sectionContent := string(sectionRunes)
@@ -80,7 +83,13 @@ func splitByHeadingsImpl(text string, cfg SplitterConfig, profile *DocProfile) [
 			continue
 		}
 
-		bcLen := utf8.RuneCountInString(breadcrumb)
+		var subBreadcrumbs []sectionBreadcrumb
+		singleBC := breadcrumb
+		if hasChineseSub {
+			subBreadcrumbs = sectionBreadcrumbs(sectionRunes, primaryLevel, sectionStart)
+			singleBC = resolveChineseChunkBreadcrumb(sectionRunes, subBreadcrumbs, 0, secLen, 0, breadcrumb)
+		}
+		bcLen := utf8.RuneCountInString(singleBC)
 		// Single-chunk section: emit as-is, breadcrumb tracked separately.
 		// The breadcrumb is delivered via Chunk.ContextHeader (not Content)
 		// to preserve End-Start == len(Content) invariants relied on by
@@ -88,7 +97,7 @@ func splitByHeadingsImpl(text string, cfg SplitterConfig, profile *DocProfile) [
 		if bcLen+2+secLen <= cfg.ChunkSize {
 			out = append(out, Chunk{
 				Content:       sectionContent,
-				ContextHeader: breadcrumb,
+				ContextHeader: singleBC,
 				Seq:           seq,
 				Start:         b.runeStart,
 				End:           endRune,
@@ -101,14 +110,20 @@ func splitByHeadingsImpl(text string, cfg SplitterConfig, profile *DocProfile) [
 		// segmentation. We do NOT shrink the inner ChunkSize budget here
 		// because the breadcrumb no longer counts against Content size.
 		// Each sub-chunk gets a breadcrumb reflecting the deepest heading
-		// active at its start, so deep `###`/`####` sub-headings inside a
-		// long section aren't collapsed to the section-level header.
-		subBreadcrumbs := sectionBreadcrumbs(sectionRunes, primaryLevel, sectionStart)
+		// active at its start, so deep `###`/`####` or Chinese policy
+		// sub-headings inside a long section aren't collapsed.
+		if subBreadcrumbs == nil {
+			subBreadcrumbs = sectionBreadcrumbs(sectionRunes, primaryLevel, sectionStart)
+		}
 		subChunks := SplitText(sectionContent, cfg)
 		for _, sub := range subChunks {
+			subBC := breadcrumbAtOffset(subBreadcrumbs, sub.Start, breadcrumb)
+			if hasChineseSub {
+				subBC = resolveChineseChunkBreadcrumb(sectionRunes, subBreadcrumbs, sub.Start, sub.End, cfg.ChunkOverlap, subBC)
+			}
 			out = append(out, Chunk{
 				Content:       sub.Content,
-				ContextHeader: breadcrumbAtOffset(subBreadcrumbs, sub.Start, breadcrumb),
+				ContextHeader: subBC,
 				Seq:           seq,
 				Start:         b.runeStart + sub.Start,
 				End:           b.runeStart + sub.End,
@@ -190,16 +205,40 @@ func commonHeadingPrefix(a, b string) string {
 		n = len(lb)
 	}
 	common := 0
+	var tailChain string
 	for i := 0; i < n; i++ {
 		if la[i] != lb[i] {
+			if !strings.HasPrefix(la[i], "#") && !strings.HasPrefix(lb[i], "#") &&
+				strings.Contains(la[i], " > ") && strings.Contains(lb[i], " > ") {
+				pa := strings.Split(la[i], " > ")
+				pb := strings.Split(lb[i], " > ")
+				m := len(pa)
+				if len(pb) < m {
+					m = len(pb)
+				}
+				sc := 0
+				for k := 0; k < m; k++ {
+					if pa[k] != pb[k] {
+						break
+					}
+					sc = k + 1
+				}
+				if sc > 0 {
+					tailChain = strings.Join(pa[:sc], " > ")
+				}
+			}
 			break
 		}
 		common = i + 1
 	}
-	if common == 0 {
+	if common == 0 && tailChain == "" {
 		return ""
 	}
-	return strings.Join(la[:common], "\n")
+	parts := append([]string(nil), la[:common]...)
+	if tailChain != "" {
+		parts = append(parts, tailChain)
+	}
+	return strings.Join(parts, "\n")
 }
 
 // findHeadingBoundaries returns one boundary at offset 0 plus one per
@@ -242,27 +281,27 @@ func findHeadingBoundaries(text string, primaryLevel int) []headingBoundary {
 }
 
 // observeSubHeadings walks the section's lines and feeds every Markdown
-// heading deeper than primaryLevel into the hierarchy. This keeps the
-// hierarchy state correct so the breadcrumb at the next primary section
-// reflects the truly active stack.
+// heading deeper than primaryLevel (plus Chinese policy sub-headings) into the
+// hierarchy. This keeps the hierarchy state correct for subsequent sections.
 func observeSubHeadings(runes []rune, primaryLevel int, h *HeadingHierarchy) {
 	if len(runes) == 0 {
 		return
 	}
 	text := string(runes)
 	var fence markdownFence
-	for _, line := range strings.Split(text, "\n") {
+	lines := strings.Split(text, "\n")
+	for _, line := range lines {
 		if code, _ := fence.consume(line); code {
 			continue
 		}
-		m := MarkdownHeadingPattern.FindStringSubmatch(line)
-		if m == nil {
+		if m := MarkdownHeadingPattern.FindStringSubmatch(line); m != nil {
+			level := len(m[1])
+			if level > primaryLevel {
+				h.Observe(line)
+			}
 			continue
 		}
-		level := len(m[1])
-		if level > primaryLevel {
-			h.Observe(line)
-		}
+		h.ObserveChinese(line)
 	}
 }
 
@@ -274,12 +313,8 @@ type sectionBreadcrumb struct {
 }
 
 // sectionBreadcrumbs walks a section's deeper sub-headings (level >
-// primaryLevel) and records, for each, the rune offset where it takes effect
-// and the resulting breadcrumb. seed is the hierarchy state at the section's
-// start (already including the section heading and its ancestors). The
-// returned slice is ordered by runeStart and always begins with the seed
-// breadcrumb at offset 0, so a sub-chunk sitting far below a deep heading
-// still resolves to that heading's path rather than the section header.
+// primaryLevel and 5-level Chinese policy sub-headings) and records, for each,
+// the rune offset where it takes effect and the resulting breadcrumb.
 func sectionBreadcrumbs(sectionRunes []rune, primaryLevel int, seed HeadingHierarchy) []sectionBreadcrumb {
 	h := seed
 	result := []sectionBreadcrumb{{runeStart: 0, breadcrumb: h.BreadcrumbWithHashes()}}
@@ -288,8 +323,15 @@ func sectionBreadcrumbs(sectionRunes []rune, primaryLevel int, seed HeadingHiera
 	lines := strings.Split(string(sectionRunes), "\n")
 	for i, line := range lines {
 		if code, _ := fence.consume(line); !code {
-			if m := MarkdownHeadingPattern.FindStringSubmatch(line); m != nil && len(m[1]) > primaryLevel {
-				h.Observe(line)
+			if m := MarkdownHeadingPattern.FindStringSubmatch(line); m != nil {
+				if len(m[1]) > primaryLevel {
+					h.Observe(line)
+					result = append(result, sectionBreadcrumb{
+						runeStart:  pos,
+						breadcrumb: h.BreadcrumbWithHashes(),
+					})
+				}
+			} else if h.ObserveChinese(line) {
 				result = append(result, sectionBreadcrumb{
 					runeStart:  pos,
 					breadcrumb: h.BreadcrumbWithHashes(),
@@ -302,6 +344,78 @@ func sectionBreadcrumbs(sectionRunes []rune, primaryLevel int, seed HeadingHiera
 		}
 	}
 	return result
+}
+
+func isStandaloneHeadingLine(line string) bool {
+	if MarkdownHeadingPattern.MatchString(line) {
+		return true
+	}
+	if IsChineseSectionHeading(line) || ChineseChapterPattern.MatchString(line) {
+		return promotableHeadingText(line) != ""
+	}
+	return false
+}
+
+// resolveChineseChunkBreadcrumb computes the shared active breadcrumb across
+// non-heading body lines in [chunkStart, chunkEnd), ignoring a leading overlap
+// tail when post-overlap body lines exist.
+func resolveChineseChunkBreadcrumb(
+	sectionRunes []rune,
+	bcs []sectionBreadcrumb,
+	chunkStart, chunkEnd, overlap int,
+	fallback string,
+) string {
+	if chunkStart < 0 {
+		chunkStart = 0
+	}
+	if chunkEnd > len(sectionRunes) {
+		chunkEnd = len(sectionRunes)
+	}
+	if chunkEnd <= chunkStart {
+		return fallback
+	}
+
+	effectiveMinPos := chunkStart
+	if chunkStart > 0 && overlap > 0 && chunkStart+overlap < chunkEnd {
+		effectiveMinPos = chunkStart + overlap
+	}
+
+	collectShared := func(minPos int) (string, bool) {
+		pos := chunkStart
+		var fence markdownFence
+		shared := ""
+		found := false
+		lines := strings.Split(string(sectionRunes[chunkStart:chunkEnd]), "\n")
+		for i, line := range lines {
+			lineLen := utf8.RuneCountInString(line)
+			inFence, _ := fence.consume(line)
+			trimmed := strings.TrimSpace(line)
+			if pos >= minPos && trimmed != "" && (inFence || !isStandaloneHeadingLine(line)) {
+				lineBC := breadcrumbAtOffset(bcs, pos, fallback)
+				if !found {
+					shared = lineBC
+					found = true
+				} else {
+					shared = commonHeadingPrefix(shared, lineBC)
+				}
+			}
+			pos += lineLen
+			if i < len(lines)-1 {
+				pos++
+			}
+		}
+		return shared, found
+	}
+
+	if effectiveMinPos > chunkStart {
+		if shared, ok := collectShared(effectiveMinPos); ok && shared != "" {
+			return shared
+		}
+	}
+	if shared, ok := collectShared(chunkStart); ok && shared != "" {
+		return shared
+	}
+	return breadcrumbAtOffset(bcs, chunkEnd-1, fallback)
 }
 
 // breadcrumbAtOffset returns the breadcrumb in effect at the given rune offset

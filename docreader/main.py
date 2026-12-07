@@ -32,6 +32,7 @@ from docreader.proto.docreader_pb2 import (
     ParserEngineInfo,
 )
 from docreader.source_wire import source_blocks_to_proto
+from docreader.splitter.header_hook import extract_cn_policy_outline
 from docreader.utils.request import init_logging_request_id, request_id_context
 from docreader.utils.request_memory import RequestThreadPoolExecutor, track_request_size
 
@@ -90,11 +91,18 @@ def _resolve_images(
     }
 
     refs = []
-    for ref_path, b64data in images.items():
-        try:
-            img_bytes = base64.b64decode(b64data)
-        except Exception:
-            img_bytes = b64data.encode("utf-8") if isinstance(b64data, str) else b64data
+    for ref_path in list(images.keys()):
+        b64data = images.pop(ref_path)
+        if isinstance(b64data, (bytes, bytearray, memoryview)):
+            img_bytes = bytes(b64data)
+        else:
+            try:
+                img_bytes = base64.b64decode(b64data)
+            except Exception:
+                img_bytes = (
+                    b64data.encode("utf-8") if isinstance(b64data, str) else b64data
+                )
+        del b64data
 
         fname = os.path.basename(ref_path) or f"{uuid.uuid4().hex}.png"
         ext = os.path.splitext(fname)[1].lower()
@@ -139,10 +147,15 @@ def _iter_image_refs(images: dict):
 
     for ref_path in list(images.keys()):
         b64data = images.pop(ref_path)
-        try:
-            img_bytes = base64.b64decode(b64data)
-        except Exception:
-            img_bytes = b64data.encode("utf-8") if isinstance(b64data, str) else b64data
+        if isinstance(b64data, (bytes, bytearray, memoryview)):
+            img_bytes = bytes(b64data)
+        else:
+            try:
+                img_bytes = base64.b64decode(b64data)
+            except Exception:
+                img_bytes = (
+                    b64data.encode("utf-8") if isinstance(b64data, str) else b64data
+                )
         del b64data
         fname, mime = _mime_for_ref(ref_path)
         yield ImageRef(
@@ -162,6 +175,20 @@ def _image_ref_from_streamed_data(ref_path: str, image_data: bytes) -> ImageRef:
         mime_type=mime,
         image_data=image_data,
     )
+
+
+def _enrich_cn_policy_metadata(result) -> None:
+    """Populate Chinese 5-level policy outline metadata via HeaderTracker without mutating content."""
+    if not result or not getattr(result, "content", None):
+        return
+    meta = getattr(result, "metadata", None)
+    if meta is None:
+        meta = {}
+        result.metadata = meta
+    if "cn_policy_outline" not in meta:
+        outline = extract_cn_policy_outline(result.content)
+        if outline:
+            meta["cn_policy_outline"] = outline
 
 
 def _validate_file_content_size(content: bytes) -> None:
@@ -247,12 +274,14 @@ class DocReaderServicer(docreader_pb2_grpc.DocReaderServicer):
         with request_id_context(request_id):
             try:
                 result, source_desc = self._parse_request(request)
+                del request
 
                 if not result or not result.content:
                     error_msg = f"Failed to parse: {source_desc}"
                     logger.error(error_msg)
                     return ReadResponse(error=error_msg)
 
+                _enrich_cn_policy_metadata(result)
                 _c = to_valid_utf8_text
                 image_dir, image_refs = _resolve_images(result.images, request_id)
 
@@ -344,6 +373,7 @@ class DocReaderServicer(docreader_pb2_grpc.DocReaderServicer):
                 yield ReadStreamResponse(meta=ReadStreamMeta(error=error_msg))
                 return
 
+            _enrich_cn_policy_metadata(result)
             images = result.images or {}
             content_len = len(result.content)
             sent = 0

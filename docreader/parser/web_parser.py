@@ -1,6 +1,10 @@
 import asyncio
+from contextlib import asynccontextmanager
 import logging
+import os
 import re
+import threading
+import weakref
 from dataclasses import dataclass
 from typing import Optional
 
@@ -151,6 +155,55 @@ async def install_ssrf_route_guard(page: Page) -> None:
     await page.route("**/*", handle_route)
 
 
+_BROWSER_SEM_LOCK = threading.Lock()
+_LOOP_BROWSER_SEMAPHORES: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, tuple[int, asyncio.Semaphore]]" = (
+    weakref.WeakKeyDictionary()
+)
+_THREAD_BROWSER_SEMAPHORE_STATE: tuple[int, threading.BoundedSemaphore] | None = None
+
+
+def _configured_max_concurrent_browsers() -> int:
+    raw = os.environ.get("DOCREADER_WEB_MAX_CONCURRENT_BROWSERS", "3")
+    try:
+        val = int(str(raw).strip())
+        return max(1, val)
+    except Exception:
+        return 3
+
+
+@asynccontextmanager
+async def _acquire_browser_slot():
+    """Bound concurrent Playwright browser instances across both asyncio tasks and gRPC threads (P2-06)."""
+    limit = _configured_max_concurrent_browsers()
+    loop = asyncio.get_running_loop()
+    global _THREAD_BROWSER_SEMAPHORE_STATE
+    with _BROWSER_SEM_LOCK:
+        entry = _LOOP_BROWSER_SEMAPHORES.get(loop)
+        if entry is None or entry[0] != limit:
+            entry = (limit, asyncio.Semaphore(limit))
+            _LOOP_BROWSER_SEMAPHORES[loop] = entry
+        loop_sem = entry[1]
+        if (
+            _THREAD_BROWSER_SEMAPHORE_STATE is None
+            or _THREAD_BROWSER_SEMAPHORE_STATE[0] != limit
+        ):
+            _THREAD_BROWSER_SEMAPHORE_STATE = (
+                limit,
+                threading.BoundedSemaphore(limit),
+            )
+        thread_sem = _THREAD_BROWSER_SEMAPHORE_STATE[1]
+
+    async with loop_sem:
+        await loop.run_in_executor(None, thread_sem.acquire)
+        try:
+            yield
+        finally:
+            try:
+                thread_sem.release()
+            except ValueError:
+                pass
+
+
 class StdWebParser(BaseParser):
     """Standard web page parser using Playwright and Trafilatura.
 
@@ -191,54 +244,56 @@ class StdWebParser(BaseParser):
                 error=f"URL blocked by SSRF guard: {reason}",
             )
         try:
-            async with SSRFProxy(self.proxy) as proxy, async_playwright() as p:
+            async with _acquire_browser_slot(), SSRFProxy(self.proxy) as proxy, async_playwright() as p:
                 kwargs = {"proxy": {"server": proxy.url, "bypass": ""}}
                 logger.info("Launching WebKit browser")
                 browser = await p.webkit.launch(**kwargs)
-                page = await browser.new_page(service_workers="block")
-                await install_ssrf_route_guard(page)
-
-                logger.info(f"Navigating to URL: {url}")
                 try:
-                    response = await page.goto(
-                        url,
-                        timeout=_GOTO_TIMEOUT_MS,
-                        wait_until="domcontentloaded",
-                    )
-                    # Playwright does not raise for HTTP error responses.  Do
-                    # not turn the server's error page into indexable knowledge.
-                    # goto returns the final response after HTTP redirects.
-                    if response is not None and response.status >= 400:
-                        status = response.status
-                        logger.warning("URL navigation returned HTTP %d", status)
-                        await browser.close()
+                    page = await browser.new_page(service_workers="block")
+                    await install_ssrf_route_guard(page)
+
+                    logger.info(f"Navigating to URL: {url}")
+                    try:
+                        response = await page.goto(
+                            url,
+                            timeout=_GOTO_TIMEOUT_MS,
+                            wait_until="domcontentloaded",
+                        )
+                        # Playwright does not raise for HTTP error responses.  Do
+                        # not turn the server's error page into indexable knowledge.
+                        # goto returns the final response after HTTP redirects.
+                        if response is not None and response.status >= 400:
+                            status = response.status
+                            logger.warning("URL navigation returned HTTP %d", status)
+                            return _ScrapeResult(
+                                html="", visible_text="", page_title="",
+                                http_status=status,
+                            )
+                        logger.info("Initial page load complete")
+                    except Exception as e:
+                        logger.error(f"Error navigating to URL: {str(e)}")
                         return _ScrapeResult(
                             html="", visible_text="", page_title="",
-                            http_status=status,
+                            error=f"navigation failed: {e}",
                         )
-                    logger.info("Initial page load complete")
-                except Exception as e:
-                    logger.error(f"Error navigating to URL: {str(e)}")
-                    await browser.close()
-                    return _ScrapeResult(
-                        html="", visible_text="", page_title="",
-                        error=f"navigation failed: {e}",
+
+                    await wait_for_rendered_content(page)
+
+                    page_title = await page.title()
+                    visible_text = await read_visible_text(page)
+                    content = await page.content()
+                    logger.info(
+                        "Retrieved %d bytes HTML, %d chars visible text, title=%r",
+                        len(content),
+                        len(visible_text),
+                        page_title[:80] if page_title else "",
                     )
-
-                await wait_for_rendered_content(page)
-
-                page_title = await page.title()
-                visible_text = await read_visible_text(page)
-                content = await page.content()
-                logger.info(
-                    "Retrieved %d bytes HTML, %d chars visible text, title=%r",
-                    len(content),
-                    len(visible_text),
-                    page_title[:80] if page_title else "",
-                )
-
-                await browser.close()
-                logger.info("Browser closed")
+                finally:
+                    try:
+                        await browser.close()
+                        logger.info("Browser closed")
+                    except Exception:
+                        logger.warning("Error closing WebKit browser", exc_info=True)
 
             logger.info("Successfully retrieved HTML content")
             return _ScrapeResult(

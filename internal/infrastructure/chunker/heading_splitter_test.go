@@ -360,3 +360,89 @@ func TestSplitByHeadings_DeepSubHeadingInLargeSection(t *testing.T) {
 		t.Errorf("marker chunk lost its section heading in the breadcrumb:\nContextHeader=%q", marker.ContextHeader)
 	}
 }
+
+// TestSplitByHeadings_ChineseFiveLevelPolicyUnderMarkdownHeadings verifies P1-13:
+// documents with >=3 Markdown `#` headings select TierHeading (`heading_splitter.go`),
+// which must still preserve the 5-level Chinese policy hierarchy
+// (`第X章` / `第X节` / `第X条` / `一、` / `（一）` or `第X款`) beneath `#` headings,
+// reset deeper Chinese levels when higher Chinese or `#` headings change,
+// and keep the exact End-Start == len([]rune(Content)) position invariant.
+func TestSplitByHeadings_ChineseFiveLevelPolicyUnderMarkdownHeadings(t *testing.T) {
+	pad := strings.Repeat("投标供应商应当提供完整的国产软硬件兼容互认证书原件备查。", 5)
+	shortChapterPad := strings.Repeat("各部门必须严格执行集团阳光采购审批与档案留痕管理要求。", 3)
+	doc := "# 第一章 总则\n" +
+		"第一条 本制度适用于集团集中采购项目。" + shortChapterPad + "\n\n" +
+		"# 第二章 组织职责\n" +
+		"第二条 采购委员会负责统筹评审监督。" + shortChapterPad + "\n\n" +
+		"# 第三章 采购管理\n" +
+		"第二节 评标细则\n" +
+		"第十二条 评分构成\n" +
+		"一、技术评审\n" +
+		"（一）信创兼容要求\n" +
+		pad + "\n" +
+		"第二款 扣分情形\n" +
+		pad + "\n\n" +
+		"# 第四章 附则\n" +
+		"第二十条 本制度自印发之日起施行。\n" +
+		pad
+
+	profile := ProfileDocument(doc)
+	tiers := SelectStrategy(profile)
+	if len(tiers) == 0 || tiers[0] != TierHeading {
+		t.Fatalf("expected TierHeading for doc with >=3 Markdown headings, got %v", tiers)
+	}
+
+	chunks := Split(doc, SplitterConfig{
+		ChunkSize:    180,
+		ChunkOverlap: 15,
+		Separators:   []string{"\n\n", "\n", "。"},
+		Strategy:     StrategyAuto,
+		Languages:    []string{LangChinese},
+	})
+	if len(chunks) < 4 {
+		t.Fatalf("expected >=4 chunks, got %d", len(chunks))
+	}
+
+	docRunes := []rune(doc)
+	sawFullFive := false
+	sawSubClause := false
+	sawChap4Reset := false
+
+	for i, c := range chunks {
+		if c.End-c.Start != len([]rune(c.Content)) {
+			t.Fatalf("chunk[%d] violated End-Start == len(Content): %+v", i, c)
+		}
+		if string(docRunes[c.Start:c.End]) != c.Content {
+			t.Fatalf("chunk[%d] slice mismatch", i)
+		}
+		if strings.Contains(c.ContextHeader, "# 第三章 采购管理") &&
+			strings.Contains(c.ContextHeader, "第二节 评标细则 > 第十二条 评分构成 > 一、技术评审 > （一）信创兼容要求") {
+			sawFullFive = true
+		}
+		if strings.Contains(c.ContextHeader, "# 第三章 采购管理") &&
+			strings.Contains(c.ContextHeader, "第二节 评标细则 > 第十二条 评分构成 > 一、技术评审 > 第二款 扣分情形") {
+			sawSubClause = true
+		}
+		if strings.Contains(c.ContextHeader, "# 第四章 附则") {
+			if strings.Contains(c.ContextHeader, "第二节") ||
+				strings.Contains(c.ContextHeader, "第十二条") ||
+				strings.Contains(c.ContextHeader, "一、技术评审") ||
+				strings.Contains(c.ContextHeader, "扣分情形") {
+				t.Fatalf("Chapter 4 chunk leaked stale Chapter 3 Chinese sub-headings: %q", c.ContextHeader)
+			}
+			if strings.Contains(c.ContextHeader, "第二十条") {
+				sawChap4Reset = true
+			}
+		}
+	}
+
+	if !sawFullFive {
+		t.Fatalf("missing full 5-level Chinese breadcrumb under # 第三章 采购管理, chunks=%+v", chunks)
+	}
+	if !sawSubClause {
+		t.Fatalf("missing 第X款 level-5 replacement breadcrumb under # 第三章 采购管理, chunks=%+v", chunks)
+	}
+	if !sawChap4Reset {
+		t.Fatalf("missing reset Chapter 4 + 第二十条 breadcrumb, chunks=%+v", chunks)
+	}
+}

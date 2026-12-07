@@ -137,12 +137,35 @@ def opendataloader_available(
     return True, ""
 
 
+_FORBIDDEN_ENDPOINT_OVERRIDE_KEYS = frozenset(
+    {
+        "odl_hybrid_url",
+        "hybrid_url",
+        "mineru_endpoint",
+    }
+)
+
+
+def _is_forbidden_endpoint_override_key(key: str) -> bool:
+    lowered = (key or "").strip().lower()
+    if lowered in _FORBIDDEN_ENDPOINT_OVERRIDE_KEYS:
+        return True
+    return lowered.endswith(("_url", "_endpoint", "_uri", "_host"))
+
+
 def _resolve_hybrid(overrides: Optional[Mapping[str, Any]] = None) -> str:
     return _override_str(overrides, "odl_hybrid", CONFIG.odl_hybrid)
 
 
 def _resolve_hybrid_url(overrides: Optional[Mapping[str, Any]] = None) -> str:
-    return _override_str(overrides, "odl_hybrid_url", CONFIG.odl_hybrid_url)
+    if overrides:
+        for k in overrides:
+            if _is_forbidden_endpoint_override_key(k) and str(overrides.get(k) or "").strip():
+                logger.warning(
+                    "Ignoring untrusted request-level endpoint override key %r in OpenDataLoaderParser",
+                    k,
+                )
+    return (CONFIG.odl_hybrid_url or "").strip()
 
 
 def _find_markdown_file(output_dir: str, pdf_stem: str) -> str:
@@ -310,11 +333,17 @@ class OpenDataLoaderParser(BaseParser):
     """Parse PDFs with OpenDataLoader (layout-aware markdown + external images)."""
 
     def __init__(self, *args: Any, **kwargs: Any):
-        self._engine_overrides: Dict[str, Any] = {
-            k: v
-            for k, v in kwargs.items()
-            if k.startswith("odl_") or k in ("mineru_endpoint", "mineru_api_key")
-        }
+        self._engine_overrides: Dict[str, Any] = {}
+        for k, v in kwargs.items():
+            if _is_forbidden_endpoint_override_key(k):
+                if str(v or "").strip():
+                    logger.warning(
+                        "Dropping untrusted request-level endpoint override %r in OpenDataLoaderParser",
+                        k,
+                    )
+                continue
+            if k.startswith("odl_"):
+                self._engine_overrides[k] = v
         super().__init__(*args, **kwargs)
 
     def parse_into_text(self, content: bytes) -> Document:

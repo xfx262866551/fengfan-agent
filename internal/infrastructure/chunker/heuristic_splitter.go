@@ -270,7 +270,28 @@ func findHeuristicBoundaries(text string, langs []string) []boundary {
 		} else if !inFence {
 			runeStart := pos
 			added := false
+			if m := MarkdownHeadingPattern.FindStringSubmatch(line); m != nil {
+				inner := strings.TrimSpace(m[2])
+				lvl := len(m[1])
+				if lvl > 5 {
+					lvl = 5
+				}
+				hText := promotableHeadingText(inner)
+				if IsChineseSectionHeading(inner) || ChineseChapterPattern.MatchString(inner) {
+					lvl, hText = classifyChapterHeading(inner)
+				}
+				bounds = append(bounds, boundary{
+					runeStart:    runeStart,
+					priority:     PrioChapterMarker,
+					headingLevel: lvl,
+					headingText:  hText,
+				})
+				added = true
+			}
 			for _, pat := range chapterPatterns {
+				if added {
+					break
+				}
 				if pat == ChineseSectionHeadingPattern {
 					if IsChineseSectionHeading(line) {
 						lvl, hText := classifyChapterHeading(line)

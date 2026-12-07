@@ -20,8 +20,15 @@ class SandboxExecutor:
     """Sandbox executor for running converter commands with proxy isolation and pgid cleanup."""
 
     def __init__(self, proxy: Optional[str] = None, default_timeout: int = 60):
-        # Use explicit proxy, configured external proxy, or default dead-end proxy.
-        self.proxy = proxy or CONFIG.external_https_proxy or DEFAULT_BLOCKING_PROXY
+        # Always lock child converter processes (soffice/antiword) to the dead-end
+        # blocking proxy — NEVER inherit CONFIG.external_https_proxy or caller egress proxies (P0-09).
+        if proxy and proxy != DEFAULT_BLOCKING_PROXY:
+            logger.warning(
+                "SandboxExecutor ignoring non-blocking proxy %r; enforcing %s",
+                proxy,
+                DEFAULT_BLOCKING_PROXY,
+            )
+        self.proxy = DEFAULT_BLOCKING_PROXY
         self.default_timeout = default_timeout
 
     def execute_in_sandbox(self, cmd: List[str]) -> tuple[bytes, bytes, int]:
@@ -38,20 +45,20 @@ class SandboxExecutor:
 
     def _execute_with_proxy(self, cmd: List[str]) -> tuple[bytes, bytes, int]:
         env = os.environ.copy()
-        if self.proxy:
-            env["http_proxy"] = self.proxy
-            env["https_proxy"] = self.proxy
-            env["HTTP_PROXY"] = self.proxy
-            env["HTTPS_PROXY"] = self.proxy
-            if self.proxy == DEFAULT_BLOCKING_PROXY:
-                # Prevent inherited container NO_PROXY (e.g. postgres,redis,minio,127.0.0.1)
-                # from bypassing the dead-end proxy during LibreOffice OLE/WEBSERVICE resolution.
-                env["no_proxy"] = ""
-                env["NO_PROXY"] = ""
+        blocking_proxy = DEFAULT_BLOCKING_PROXY
+        env["http_proxy"] = blocking_proxy
+        env["https_proxy"] = blocking_proxy
+        env["HTTP_PROXY"] = blocking_proxy
+        env["HTTPS_PROXY"] = blocking_proxy
+        env["all_proxy"] = blocking_proxy
+        env["ALL_PROXY"] = blocking_proxy
+        # Unconditionally clear NO_PROXY / no_proxy so inherited container hostnames
+        # (postgres, redis, minio, 127.0.0.1, etc.) can never bypass network isolation.
+        env["no_proxy"] = ""
+        env["NO_PROXY"] = ""
 
         logger.info("Executing command with proxy: %s", " ".join(cmd))
-        if self.proxy:
-            logger.info("Using proxy: %s", self.proxy)
+        logger.info("Using proxy: %s", blocking_proxy)
 
         is_posix = os.name == "posix"
         process = subprocess.Popen(

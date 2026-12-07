@@ -89,6 +89,7 @@ _CN_OUTLINE_MINOR_RE = re.compile(
 _BARE_HEADING_SPLIT_RE = re.compile(
     r"^\s*(?:#{1,6}\s+[^\n]{1,60}|第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:章|篇|部分|节|節)(?:[ \t:：、]+[^\n。！？；]{0,36})?)\s*$"
 )
+_ATX_HEADING_LINE_RE = re.compile(r"^\s*(#{1,6})\s+(.+?)\s*$")
 
 
 def is_bare_structural_heading(text: str) -> bool:
@@ -274,6 +275,25 @@ class HeaderTracker(BaseModel):
             m_min = _CN_OUTLINE_MINOR_RE.match(raw_line)
             if m_min:
                 self.cn_outline_minor = re.sub(r"\s+", " ", m_min.group(1)).strip()
+                continue
+            m_atx = _ATX_HEADING_LINE_RE.match(raw_line)
+            if m_atx:
+                atx_lvl = len(m_atx.group(1))
+                if atx_lvl == 1:
+                    self.cn_chapter = ""
+                    self.cn_section = ""
+                    self.cn_clause = ""
+                    self.cn_outline_major = ""
+                    self.cn_outline_minor = ""
+                elif atx_lvl == 2:
+                    self.cn_section = ""
+                    self.cn_clause = ""
+                    self.cn_outline_major = ""
+                    self.cn_outline_minor = ""
+                else:
+                    self.cn_clause = ""
+                    self.cn_outline_major = ""
+                    self.cn_outline_minor = ""
 
         return new_headers
 
@@ -306,3 +326,43 @@ class HeaderTracker(BaseModel):
             return ""
         joined = "\n".join(out_parts)
         return joined if joined.endswith("\n") else joined + "\n"
+
+
+def extract_cn_policy_outline(text: str, max_entries: int = 64) -> str:
+    """Extract active 5-level Chinese policy breadcrumbs via HeaderTracker without mutating content."""
+    if not text or not text.strip():
+        return ""
+    tracker = HeaderTracker()
+    seen: set[str] = set()
+    ordered: list[str] = []
+    in_fence = False
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if stripped.startswith(("```", "~~~")):
+            in_fence = not in_fence
+            continue
+        if in_fence or not stripped:
+            continue
+        prev = (
+            tracker.cn_chapter,
+            tracker.cn_section,
+            tracker.cn_clause,
+            tracker.cn_outline_major,
+            tracker.cn_outline_minor,
+        )
+        tracker.update(raw_line)
+        cur = (
+            tracker.cn_chapter,
+            tracker.cn_section,
+            tracker.cn_clause,
+            tracker.cn_outline_major,
+            tracker.cn_outline_minor,
+        )
+        if cur != prev and any(cur):
+            chain = " > ".join(p for p in cur if p)
+            if chain and chain not in seen:
+                seen.add(chain)
+                ordered.append(chain)
+                if len(ordered) >= max_entries:
+                    break
+    return " | ".join(ordered)

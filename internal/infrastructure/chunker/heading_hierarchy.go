@@ -17,8 +17,10 @@ import "strings"
 type HeadingHierarchy struct {
 	// stack[i] holds the heading text for level i+1 (so stack[0] = H1).
 	// Entries beyond the deepest active level are empty strings.
-	stack [6]string
-	depth int // current deepest active level (0 if no active heading)
+	stack      [6]string
+	depth      int // current deepest active level (0 if no active heading)
+	cn         [5]string
+	hasChinese bool
 }
 
 // NewHeadingHierarchy returns an empty hierarchy.
@@ -47,6 +49,7 @@ func (h *HeadingHierarchy) Observe(line string) (int, string) {
 	for i := level; i < 6; i++ {
 		h.stack[i] = ""
 	}
+	h.cn = [5]string{}
 	if level > h.depth {
 		h.depth = level
 	} else {
@@ -77,13 +80,38 @@ func (h *HeadingHierarchy) Breadcrumb() string {
 	return strings.Join(parts, " > ")
 }
 
-// BreadcrumbWithHashes returns the path with the original `#` prefixes,
-// suitable for embedding back into chunk content as a context header.
+// ObserveChinese updates the 5-level Chinese policy sub-stack (`第X章` / `第X节` /
+// `第X条` / `一、` / `（一）|第X款`) beneath active Markdown headings (P1-13).
+func (h *HeadingHierarchy) ObserveChinese(line string) bool {
+	if !IsChineseSectionHeading(line) && !ChineseChapterPattern.MatchString(line) {
+		return false
+	}
+	lvl, txt := classifyChapterHeading(line)
+	if lvl < 1 || lvl > 5 || txt == "" {
+		return false
+	}
+	h.cn[lvl-1] = txt
+	for k := lvl; k < 5; k++ {
+		h.cn[k] = ""
+	}
+	h.hasChinese = true
+	return true
+}
+
+func (h *HeadingHierarchy) mdContains(target string) bool {
+	for i := 0; i < h.depth; i++ {
+		if h.stack[i] == target {
+			return true
+		}
+	}
+	return false
+}
+
+// BreadcrumbWithHashes returns the path with the original `#` prefixes
+// (plus any active Chinese policy sub-levels beneath them), suitable for
+// embedding back into chunk content as a context header.
 // Example: "# Chapter 1\n## Section 2\n### Subsection a"
 func (h *HeadingHierarchy) BreadcrumbWithHashes() string {
-	if h.depth == 0 {
-		return ""
-	}
 	var sb strings.Builder
 	for i := 0; i < h.depth; i++ {
 		if h.stack[i] == "" {
@@ -95,6 +123,18 @@ func (h *HeadingHierarchy) BreadcrumbWithHashes() string {
 		sb.WriteString(strings.Repeat("#", i+1))
 		sb.WriteByte(' ')
 		sb.WriteString(h.stack[i])
+	}
+	cnParts := make([]string, 0, 5)
+	for _, p := range h.cn {
+		if p != "" && !h.mdContains(p) {
+			cnParts = append(cnParts, p)
+		}
+	}
+	if len(cnParts) > 0 {
+		if sb.Len() > 0 {
+			sb.WriteByte('\n')
+		}
+		sb.WriteString(strings.Join(cnParts, " > "))
 	}
 	return sb.String()
 }
@@ -108,4 +148,6 @@ func (h *HeadingHierarchy) Reset() {
 		h.stack[i] = ""
 	}
 	h.depth = 0
+	h.cn = [5]string{}
+	h.hasChinese = false
 }

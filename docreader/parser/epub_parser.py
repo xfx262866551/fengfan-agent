@@ -21,6 +21,7 @@ from docreader.models.document import Document
 from docreader.parser.base_parser import BaseParser
 from docreader.parser.mhtml_parser import MHTMLParser
 from docreader.utils import endecode
+from docreader.utils.ooxml_guard import OOXMLArchiveSafetyError, validate_ooxml_zip_safety
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,7 @@ class EPUBParser(BaseParser):
         logger.info(
             "Parsing EPUB file: %s, size: %d bytes", self.file_name, len(content)
         )
+        validate_ooxml_zip_safety(content)
         try:
             with tempfile.NamedTemporaryFile(
                 suffix=".epub", delete=False, mode="wb"
@@ -62,8 +64,7 @@ class EPUBParser(BaseParser):
             finally:
                 if os.path.exists(epub_path):
                     os.unlink(epub_path)
-        except ImportError:
-            logger.error("ebooklib not installed")
+        except (ImportError, OOXMLArchiveSafetyError):
             raise
         except Exception as e:
             logger.warning(
@@ -76,6 +77,8 @@ class EPUBParser(BaseParser):
         import re
         import zipfile
         from io import BytesIO
+
+        validate_ooxml_zip_safety(content)
 
         metadata = {"source_format": "epub", "file_size": len(content)}
         images: Dict[str, str] = {}

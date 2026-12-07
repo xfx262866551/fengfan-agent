@@ -38,37 +38,95 @@ _RUNNER_LOCK = threading.Lock()
 _RUNNER: "ScannedOCRRunner | None" = None
 
 
+def _env_positive_float(name: str) -> float | None:
+    raw = os.environ.get(name)
+    if raw is None or not str(raw).strip():
+        return None
+    try:
+        val = float(str(raw).strip())
+        return val if val > 0 else None
+    except ValueError:
+        return None
+
+
 class ScannedOCRRunner(PreprocessRunner):
     """Multi-worker supervised child-process pool dedicated to scanned PDF line OCR."""
 
-    def __init__(self, limits: PreprocessLimits):
+    def __init__(
+        self,
+        limits: PreprocessLimits,
+        *,
+        queue_timeout_seconds: float | None = None,
+        infer_timeout_seconds: float | None = None,
+    ):
         super().__init__(limits, worker_module="docreader.scanned_ocr_worker")
+        self._queue_timeout_seconds = (
+            queue_timeout_seconds
+            if queue_timeout_seconds is not None and queue_timeout_seconds > 0
+            else _env_positive_float("DOCREADER_SCANNED_OCR_QUEUE_TIMEOUT_SECONDS")
+        )
+        self._infer_timeout_seconds = (
+            infer_timeout_seconds
+            if infer_timeout_seconds is not None and infer_timeout_seconds > 0
+            else _env_positive_float("DOCREADER_SCANNED_OCR_INFER_TIMEOUT_SECONDS")
+        )
+
+    def _effective_timeouts(self) -> tuple[float, float]:
+        base = (
+            float(self.limits.timeout_seconds)
+            if self.limits.timeout_seconds and self.limits.timeout_seconds > 0
+            else 30.0
+        )
+        q_to = (
+            float(self._queue_timeout_seconds)
+            if self._queue_timeout_seconds is not None and self._queue_timeout_seconds > 0
+            else base
+        )
+        inf_to = (
+            float(self._infer_timeout_seconds)
+            if self._infer_timeout_seconds is not None and self._infer_timeout_seconds > 0
+            else base
+        )
+        return q_to, inf_to
 
     def run_ocr(self, image_jpeg: bytes, *, page_index: int | None = None) -> list[dict]:
-        timeout_budget = float(self.limits.timeout_seconds) if self.limits.timeout_seconds and self.limits.timeout_seconds > 0 else 30.0
-        deadline = time.monotonic() + timeout_budget
+        queue_timeout, infer_timeout = self._effective_timeouts()
         worker = None
         reusable = False
         acquired = False
+        inference_started = False
         page_label = f"page={page_index + 1}" if page_index is not None else "page=?"
         try:
-            self._check_request(None, deadline)
+            if self._closed.is_set():
+                raise _Stopped("cancelled")
             if not image_jpeg or len(image_jpeg) > MAX_IMAGE_BYTES:
                 return []
-            wait_sec = max(0.2, min(30.0, deadline - time.monotonic()))
+
+            # Phase 1: Wait for an idle worker slot using queue_timeout ONLY.
+            # Never start the inference timer before a worker is actually acquired,
+            # and never _discard a healthy worker on queue contention!
+            wait_sec = max(0.05, min(60.0, queue_timeout))
             try:
                 worker = self._idle.get(timeout=wait_sec)
             except queue.Empty:
                 raise _Stopped("busy") from None
             acquired = True
+
+            if self._closed.is_set():
+                raise _Stopped("cancelled")
+
             if worker is not None and worker.process.poll() is not None:
                 if not self._discard(worker):
                     acquired = False
                     raise _Stopped("worker_failed")
                 worker = None
+
+            # Phase 2: Worker acquired -> start fresh per-page inference deadline now!
+            infer_deadline = time.monotonic() + infer_timeout
             if worker is None:
                 worker = self._start_worker()
-            check = self._supervisor(worker, None, deadline)
+            check = self._supervisor(worker, None, infer_deadline)
+            inference_started = True
             if not worker.ready:
                 if worker.connection.recv_bytes(check=check) != b"ready":
                     raise _Stopped("worker_failed")
@@ -83,6 +141,8 @@ class ScannedOCRRunner(PreprocessRunner):
             logger.warning("ScannedOCRRunner non-ok status=%s (%s)", status, page_label)
             return []
         except _Stopped as exc:
+            if acquired and not inference_started and worker is not None and worker.process.poll() is None and not self._closed.is_set():
+                reusable = True
             logger.warning(
                 "ScannedOCRRunner skipped %s (%s); consider raising DOCREADER_SCANNED_OCR_MAX_WORKERS (current=%d)",
                 page_label,
@@ -91,6 +151,8 @@ class ScannedOCRRunner(PreprocessRunner):
             )
             return []
         except Exception:
+            if acquired and not inference_started and worker is not None and worker.process.poll() is None and not self._closed.is_set():
+                reusable = True
             logger.warning("ScannedOCRRunner failed on %s; falling back to page image only", page_label, exc_info=True)
             return []
         finally:

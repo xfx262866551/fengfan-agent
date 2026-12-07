@@ -196,7 +196,10 @@ def reconstruct_scanned_tables_from_ocr_items(
         ]
         parsed_rows.append({"cells": cells, "bbox": row_bbox})
 
-    # Identify contiguous multi-cell table spans (`>=2` cells per row)
+    # Identify contiguous multi-cell table spans (`>=2` cells per row), splitting
+    # heterogeneous adjacent tables when column regime changes incompatibly (P2-06).
+    from collections import Counter
+
     n_rows = len(parsed_rows)
     blocks: list[tuple[int, int, bool]] = []
     found_any_table = False
@@ -206,8 +209,40 @@ def reconstruct_scanned_tables_from_ocr_items(
             blocks.append((i, i + 1, False))
             i += 1
             continue
-        j = i
+        j = i + 1
         while j < n_rows and len(parsed_rows[j]["cells"]) >= 2:
+            cur_counts = [len(parsed_rows[k]["cells"]) for k in range(i, j)]
+            dom_cols = Counter(cur_counts).most_common(1)[0][0]
+            next_cols = len(parsed_rows[j]["cells"])
+            cur_ready = (dom_cols == 2 and len(cur_counts) >= 3) or (
+                dom_cols >= 3 and len(cur_counts) >= 2
+            )
+            if cur_ready and next_cols != dom_cols:
+                upcoming = [
+                    len(parsed_rows[k]["cells"])
+                    for k in range(j, min(n_rows, j + 3))
+                    if len(parsed_rows[k]["cells"]) >= 2
+                ]
+                if (
+                    dom_cols == 2
+                    and next_cols >= 3
+                    and sum(1 for c in upcoming if c >= 3) >= 2
+                ):
+                    break
+                if (
+                    dom_cols >= 3
+                    and next_cols == 2
+                    and len(upcoming) >= 3
+                    and all(c == 2 for c in upcoming[:3])
+                ):
+                    break
+                if (
+                    dom_cols >= 3
+                    and next_cols >= 3
+                    and abs(next_cols - dom_cols) >= 2
+                    and sum(1 for c in upcoming[:2] if abs(c - dom_cols) >= 2) >= 2
+                ):
+                    break
             j += 1
         span = parsed_rows[i:j]
         max_cols_in_span = max(len(r["cells"]) for r in span)
@@ -234,11 +269,13 @@ def reconstruct_scanned_tables_from_ocr_items(
         return None
 
     out_lines: list[dict] = []
+    prev_was_table = False
     for b_start, b_end, is_tbl in blocks:
         if not is_tbl:
             r = parsed_rows[b_start]
             txt = " ".join(c["text"] for c in r["cells"]).strip()
             out_lines.append({"text": txt, "bbox": r["bbox"]})
+            prev_was_table = False
             continue
 
         span = parsed_rows[b_start:b_end]
@@ -260,7 +297,10 @@ def reconstruct_scanned_tables_from_ocr_items(
         if n_cols < 2:
             for r in span:
                 out_lines.append({"text": " ".join(c["text"] for c in r["cells"]).strip(), "bbox": r["bbox"]})
+            prev_was_table = False
             continue
+        if prev_was_table:
+            out_lines.append({"text": "", "bbox": span[0]["bbox"], "is_blank_sep": True})
         centers = [(b[0] + b[1]) * 0.5 for b in bands]
 
         for r_idx, r in enumerate(span):
@@ -274,5 +314,6 @@ def reconstruct_scanned_tables_from_ocr_items(
             if r_idx == 0:
                 sep_md = "| " + " | ".join(["---"] * n_cols) + " |"
                 out_lines.append({"text": sep_md, "bbox": r["bbox"]})
+        prev_was_table = True
 
     return out_lines

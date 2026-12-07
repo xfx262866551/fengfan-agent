@@ -9,6 +9,7 @@ from xml.etree.ElementTree import Element
 
 from docreader.models.document import Document
 from docreader.parser.base_parser import BaseParser
+from docreader.utils.ooxml_guard import validate_ooxml_zip_safety
 
 
 MAX_CONTENT_BYTES = 32 * 1024 * 1024
@@ -158,6 +159,8 @@ def _read_content_entry(content: bytes) -> tuple[str, bytes]:
                 raise ValueError("encrypted XMind content is not supported")
             if info.file_size > MAX_CONTENT_BYTES:
                 raise ValueError("XMind content entry exceeds the 32 MiB limit")
+
+            validate_ooxml_zip_safety(content)
 
             with archive.open(info) as entry:
                 payload = entry.read(MAX_CONTENT_BYTES + 1)

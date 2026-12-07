@@ -93,8 +93,13 @@ class PDFImageSourceTest(unittest.TestCase):
             self.assertEqual(metadata["scanned_page_count"], "2")
             source_types = json.loads(metadata.get("image_source_types", "{}"))
             self.assertEqual(len(images), 2)
-            self.assertTrue(all(source_types.get(reference, metadata["image_source_type"]) == "scanned_pdf"
-                                for reference in images))
+            self.assertTrue(
+                all(
+                    source_types.get(reference, metadata["image_source_type"])
+                    in ("scanned_pdf", "scanned_page_ocr_done")
+                    for reference in images
+                )
+            )
 
     def test_native_vector_clips_receive_native_source_metadata(self):
         image = io.BytesIO()
