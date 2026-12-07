@@ -9,6 +9,7 @@ export function buildListKnowledgeFilesQuery(params: ListKnowledgeFilesParams): 
   if (params.file_type) query.append('file_type', params.file_type);
   if (params.parse_status) query.append('parse_status', params.parse_status);
   if (params.source) query.append('source', params.source);
+  if (params.expiry) query.append('expiry', params.expiry);
   if (params.start_time) query.append('start_time', params.start_time);
   if (params.end_time) query.append('end_time', params.end_time);
   if (params.sort_by) query.append('sort_by', params.sort_by);

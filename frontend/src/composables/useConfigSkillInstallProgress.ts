@@ -7,6 +7,7 @@ import {
 import i18n from '@/i18n'
 import { generateRandomString } from '@/utils'
 import { getApiBaseUrl } from '@/utils/api-base'
+import { refreshAccessTokenShared } from '@/utils/request'
 import {
   installRunFinished,
   liveInstallPercent,
@@ -84,49 +85,89 @@ export function useConfigSkillInstallProgress(options?: {
     const isCurrent = () => abortByKey.get(key) === controller
     const stopCurrent = () => { if (isCurrent()) stop(key) }
 
-    const token = localStorage.getItem('weknora_token')
     const tenantId = localStorage.getItem('weknora_selected_tenant_id')
     const url = `${getApiBaseUrl()}${configSkillInstallEventsUrl(configId, skillId)}`
+    let authRefreshed = false
 
-    void fetchEventSource(url, {
-      method: 'GET',
-      headers: {
-        Authorization: token ? `Bearer ${token}` : '',
-        'Accept-Language': i18n.global.locale?.value || localStorage.getItem('locale') || 'zh-CN',
-        'X-Request-ID': generateRandomString(12),
-        ...(tenantId ? { 'X-Tenant-ID': tenantId } : {}),
-      },
-      signal: controller.signal,
-      openWhenHidden: true,
-      onmessage(ev) {
-        if (!isCurrent() || !ev.data) return
-        let parsed: ConfigSkillInstallEvent
-        try {
-          parsed = JSON.parse(ev.data) as ConfigSkillInstallEvent
-        } catch {
-          return
-        }
-        if (!parsed || typeof parsed !== 'object') return
-        setEvent(configId, skillId, parsed)
-        if (parsed.done) {
-          stopCurrent()
-          // done is also set when the stream gives up while the skill is still
-          // installing. Reloading then resubscribes immediately, and on Lite
-          // that frame arrives on every connection.
-          if (installRunFinished(parsed)) {
-            options?.onDone?.({ configId, skillId }, parsed)
-          } else if (parsed.stage === 'detached') {
-            // The server stopped following at its cap while the run goes on.
-            // Keep following; the cap bounds how often this reconnects.
-            follow(configId, skillId)
+    const connect = (overrideToken?: string) => {
+      if (!isCurrent() || controller.signal.aborted) return
+      const attemptController = new AbortController()
+      const onOuterAbort = () => attemptController.abort()
+      controller.signal.addEventListener('abort', onOuterAbort, { once: true })
+      let refreshingAuth = false
+
+      const token = overrideToken || localStorage.getItem('weknora_token')
+      void fetchEventSource(url, {
+        method: 'GET',
+        headers: {
+          Authorization: token ? `Bearer ${token}` : '',
+          'Accept-Language': i18n.global.locale?.value || localStorage.getItem('locale') || 'zh-CN',
+          'X-Request-ID': generateRandomString(12),
+          ...(tenantId ? { 'X-Tenant-ID': tenantId } : {}),
+        },
+        signal: attemptController.signal,
+        openWhenHidden: true,
+        async onopen(response) {
+          if (response.ok) return
+          if (response.status === 401 && !authRefreshed) {
+            authRefreshed = true
+            try {
+              const fresh = await refreshAccessTokenShared()
+              if (fresh && isCurrent() && !controller.signal.aborted) {
+                refreshingAuth = true
+                attemptController.abort()
+                connect(fresh)
+                return
+              }
+            } catch {
+              // fall through to terminal error
+            }
           }
-        }
-      },
-      onerror() {
-        stopCurrent()
-        throw new Error('skill install stream closed')
-      },
-    }).catch(() => {}).finally(stopCurrent)
+          stopCurrent()
+          throw new Error(`skill install stream HTTP ${response.status}`)
+        },
+        onmessage(ev) {
+          if (refreshingAuth || !isCurrent() || !ev.data) return
+          let parsed: ConfigSkillInstallEvent
+          try {
+            parsed = JSON.parse(ev.data) as ConfigSkillInstallEvent
+          } catch {
+            return
+          }
+          if (!parsed || typeof parsed !== 'object') return
+          setEvent(configId, skillId, parsed)
+          if (parsed.done) {
+            stopCurrent()
+            // done is also set when the stream gives up while the skill is still
+            // installing. Reloading then resubscribes immediately, and on Lite
+            // that frame arrives on every connection.
+            if (installRunFinished(parsed)) {
+              options?.onDone?.({ configId, skillId }, parsed)
+            } else if (parsed.stage === 'detached') {
+              // The server stopped following at its cap while the run goes on.
+              // Keep following; the cap bounds how often this reconnects.
+              follow(configId, skillId)
+            }
+          }
+        },
+        onerror(err) {
+          if (refreshingAuth) {
+            throw err
+          }
+          stopCurrent()
+          throw new Error('skill install stream closed')
+        },
+      })
+        .catch(() => {})
+        .finally(() => {
+          controller.signal.removeEventListener('abort', onOuterAbort)
+          if (!refreshingAuth) {
+            stopCurrent()
+          }
+        })
+    }
+
+    connect()
   }
 
   function sync(targets: SkillInstallProgressTarget[]) {

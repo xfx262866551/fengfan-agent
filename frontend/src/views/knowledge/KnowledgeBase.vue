@@ -338,9 +338,15 @@ const effectiveKBPermission = computed(() => orgStore.getKBPermission(kbId.value
 // hasRole('contributor') is intentionally NOT here — being a Contributor
 // in a tenant does not by itself grant edit on someone else's KB.
 const canEdit = computed(() => {
+  if (kbInfo.value?.my_permission === 'viewer') return false;
   const permission = effectiveKBPermission.value;
   if (permission) return permissionCanEditKB(permission);
   if (isViaShare.value) return orgStore.canEditKB(kbId.value, false);
+  const kbTid = (kbInfo.value as any)?.tenant_id;
+  const activeTid = authStore.effectiveTenantId || authStore.currentTenantId;
+  if (kbTid != null && String(kbTid) !== '' && activeTid != null && String(activeTid) !== '') {
+    if (String(kbTid) !== String(activeTid)) return false;
+  }
   if (isOwner.value) return true;
   if (authStore.hasRole('admin')) return true;
   return orgStore.canEditKB(kbId.value, false);
@@ -350,9 +356,15 @@ const canEdit = computed(() => {
 // shared KBs only an 'admin' share grant qualifies — editor/viewer (and
 // even being the creator viewed via share) never grant delete/settings.
 const canManage = computed(() => {
+  if (kbInfo.value?.my_permission === 'viewer') return false;
   const permission = effectiveKBPermission.value;
   if (permission) return permissionCanManageKB(permission);
   if (isViaShare.value) return orgStore.canManageKB(kbId.value, false);
+  const kbTid = (kbInfo.value as any)?.tenant_id;
+  const activeTid = authStore.effectiveTenantId || authStore.currentTenantId;
+  if (kbTid != null && String(kbTid) !== '' && activeTid != null && String(activeTid) !== '') {
+    if (String(kbTid) !== String(activeTid)) return false;
+  }
   if (isOwner.value) return true;
   if (authStore.hasRole('admin')) return true;
   return orgStore.canManageKB(kbId.value, false);
@@ -361,19 +373,34 @@ const canManage = computed(() => {
 // The activity feed exposes owner-side actor and configuration summaries.
 // It lives in KB settings (KnowledgeBaseEditorModal) for Owner/Admin in the home tenant.
 
+const isViaShareEditor = computed(
+  () =>
+    isViaShare.value &&
+    kbInfo.value?.my_permission !== 'viewer' &&
+    permissionCanEditKB(effectiveKBPermission.value || orgStore.getKBPermission(kbId.value) || ''),
+);
+
 // Can mutate knowledge (move / batch-delete): the backend gate for these
-// two endpoints is g.Contributor(), so the caller MUST be Contributor+
-// in their tenant on top of having KB edit permission. Without the extra
-// role check, an org-share-editor whose tenant role is Viewer would see
-// the "Move" / "Batch manage" entries and 403 on click. For shared KBs
-// the local tenant role is irrelevant — canEdit already encodes the share
-// grant, so trust it.
+// endpoints requires Contributor+ in the active tenant (or an explicit editor+
+// org-share grant), and must never allow mutations when my_permission === 'viewer'.
 const canMutateKnowledge = computed(() => {
+  if (kbInfo.value?.my_permission === 'viewer') return false;
   if (!canEdit.value) return false;
-  if (isViaShare.value) return true;
+  if (!authStore.hasRole('contributor') && !isViaShareEditor.value) return false;
+  if (isViaShareEditor.value) return true;
   if (isOwner.value) return true;
   if (authStore.hasRole('admin')) return true;
   return authStore.hasRole('contributor');
+});
+
+const canMoveAcrossKnowledgeBases = computed(() => {
+  if (!canMutateKnowledge.value || isViaShare.value) return false;
+  const kbTid = (kbInfo.value as any)?.tenant_id;
+  const activeTid = authStore.effectiveTenantId || authStore.currentTenantId;
+  if (kbTid != null && String(kbTid) !== '' && activeTid != null && String(activeTid) !== '') {
+    if (String(kbTid) !== String(activeTid)) return false;
+  }
+  return true;
 });
 
 // 任务224/A130（R15-P0-01 / R15-P1-05）：企业云连接器与单文档受限 ACL 门禁对齐后端
@@ -2464,7 +2491,10 @@ const handleCardAction = (
     return confirmRebuildKnowledge(idx, item);
   }
   if (action === 'cancel-parse') return confirmCancelParseKnowledge(item);
-  if (action === 'move') return handleMoveKnowledge(item);
+  if (action === 'move') {
+    if (!canMoveAcrossKnowledgeBases.value) return;
+    return handleMoveKnowledge(item);
+  }
   if (action === 'delete') return confirmDeleteKnowledge(idx, item);
   if (action === 'view-trace') return handleViewTrace(idx, item);
   if (action === 'batch-manage') return handleEnterBatchFromCard(item);
@@ -2483,7 +2513,10 @@ const handleListAction = (
   if (action === 'edit') return handleManualEdit(idx, item);
   if (action === 'reparse') return confirmRebuildKnowledge(idx, item);
   if (action === 'cancel-parse') return confirmCancelParseKnowledge(item);
-  if (action === 'move') return handleMoveKnowledge(item);
+  if (action === 'move') {
+    if (!canMoveAcrossKnowledgeBases.value) return;
+    return handleMoveKnowledge(item);
+  }
   if (action === 'delete') return confirmDeleteKnowledge(idx, item);
   if (action === 'view-trace') return handleViewTrace(idx, item);
   if (action === 'batch-manage') return handleEnterBatchFromCard(item);

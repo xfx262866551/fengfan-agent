@@ -20,7 +20,7 @@
                     :class="['perm-role-block', r, { 'is-me': currentRole === r }]">
                     <div class="perm-role-tag">
                       <t-icon :name="roleMatrixIcon(r)" size="12px" />
-                      <span>{{ $t(`tenantMember.role.${r}`) }}</span>
+                      <span>{{ roleLabel(r) }}</span>
                       <span v-if="currentRole === r" class="me-badge">{{ $t('common.me') }}</span>
                     </div>
                     <div class="perm-items">
@@ -234,7 +234,7 @@
               </template>
               <template #role="{ row }">
                 <t-tag :theme="roleTagTheme(row.role)" size="small">
-                  {{ $t(`tenantMember.role.${row.role}`) }}
+                  {{ roleLabel(row.role) }}
                 </t-tag>
               </template>
               <template #inviter="{ row }">
@@ -340,7 +340,7 @@
                   </t-select>
                   <span v-else class="member-role-label">
                     <t-icon :name="roleIcon(row.role)" size="14px" />
-                    {{ $t(`tenantMember.role.${row.role}`) }}
+                    {{ roleLabel(row.role) }}
                   </span>
                 </div>
               </template>
@@ -450,7 +450,7 @@
                         $t('tenantMember.audit.systemActor') }}
                     </span>
                     <span v-if="row.actor_role" class="audit-actor-role">
-                      {{ $t(`tenantMember.role.${row.actor_role}`) }}
+                      {{ roleLabel(row.actor_role) }}
                     </span>
                   </div>
                 </template>
@@ -564,7 +564,7 @@ import {
   type AuditOutcome,
 } from '@/api/tenant/audit-log'
 
-const { t, tm, locale } = useI18n()
+const { t, tm, te, locale } = useI18n()
 const authStore = useAuthStore()
 
 /** 悬停层限制在视口内，内容由内部滚动 */
@@ -687,8 +687,10 @@ watch(canManage, (allowed) => {
 
 const canViewAudit = computed(
   () =>
+    Boolean((authStore as any).canViewTenantAudit) ||
     currentRole.value === 'owner' ||
     currentRole.value === 'admin' ||
+    currentRole.value === 'auditor' ||
     authStore.canAccessAllTenants === true,
 )
 const isCompanyAdmin = computed(() => authStore.isCompanyAdmin === true)
@@ -726,11 +728,34 @@ function handleLifecycleCompleted() {
 // don't expose a tenant picker here.
 const activeTenantId = computed(() => Number(authStore.currentTenantId ?? 0))
 
+const AUDITOR_ROLE_LABELS: Record<string, string> = {
+  'zh-CN': '审计员',
+  'zh-TW': '稽核員',
+  'en-US': 'Auditor',
+  'ja-JP': '監査担当者',
+  'ko-KR': '감사자',
+  'ru-RU': 'Аудитор',
+}
+
+function roleLabel(role: string): string {
+  if (role === 'owner') return t('tenantMember.role.owner')
+  if (role === 'admin') return t('tenantMember.role.admin')
+  if (role === 'contributor') return t('tenantMember.role.contributor')
+  if (role === 'viewer') return t('tenantMember.role.viewer')
+  if (role === 'auditor') {
+    const actorRoleKey = `system.globalSettings.audit.actorRole.${role}`
+    if (typeof te === 'function' && te(actorRoleKey)) return t(actorRoleKey)
+    return AUDITOR_ROLE_LABELS[String(locale.value || 'zh-CN')] || AUDITOR_ROLE_LABELS['en-US']
+  }
+  return role
+}
+
 const roleOptions = computed(() => [
-  { label: t('tenantMember.role.owner'), value: 'owner' },
-  { label: t('tenantMember.role.admin'), value: 'admin' },
-  { label: t('tenantMember.role.contributor'), value: 'contributor' },
-  { label: t('tenantMember.role.viewer'), value: 'viewer' },
+  { label: roleLabel('owner'), value: 'owner' },
+  { label: roleLabel('admin'), value: 'admin' },
+  { label: roleLabel('contributor'), value: 'contributor' },
+  { label: roleLabel('auditor'), value: 'auditor' },
+  { label: roleLabel('viewer'), value: 'viewer' },
 ])
 
 /** 下拉层须高于邀请浮层（3050）与组织设置全屏遮罩，否则会被压住 */
@@ -745,7 +770,7 @@ const roleSelectPopupProps = {
 // PR 2 enforcement; if a permission moves between roles, update both
 // sides in the same PR.
 type RolePerm = { key: string; has: boolean }
-const roleMatrixOrder: TenantRole[] = ['owner', 'admin', 'contributor', 'viewer']
+const roleMatrixOrder: TenantRole[] = ['owner', 'admin', 'contributor', 'auditor', 'viewer']
 const roleMatrix: Record<TenantRole, RolePerm[]> = {
   owner: [
     { key: 'manageMembers', has: true },
@@ -768,6 +793,13 @@ const roleMatrix: Record<TenantRole, RolePerm[]> = {
     { key: 'createOwnKB', has: true },
     { key: 'readAll', has: true },
   ],
+  auditor: [
+    { key: 'manageMembers', has: false },
+    { key: 'manageTenantConfig', has: false },
+    { key: 'manageInfra', has: false },
+    { key: 'createOwnKB', has: false },
+    { key: 'readAll', has: true },
+  ],
   viewer: [
     { key: 'manageMembers', has: false },
     { key: 'manageTenantConfig', has: false },
@@ -785,6 +817,8 @@ function roleMatrixIcon(role: TenantRole): string {
       return 'user-safety'
     case 'contributor':
       return 'edit'
+    case 'auditor':
+      return 'history'
     default:
       return 'browse'
   }
@@ -833,7 +867,7 @@ function roleTagTheme(role: TenantRole): 'primary' | 'warning' | 'success' | 'de
 
 /** 成员表/下拉与权限矩阵共用图标（crown 不在 tdesign-icons-vue-next 中）。 */
 function roleIcon(role: TenantRole | string): string {
-  if (role === 'owner' || role === 'admin' || role === 'contributor' || role === 'viewer') {
+  if (role === 'owner' || role === 'admin' || role === 'contributor' || role === 'auditor' || role === 'viewer') {
     return roleMatrixIcon(role as TenantRole)
   }
   return 'user'
@@ -1407,7 +1441,7 @@ async function submitShareLink() {
 // every time the user goes Back, tweaks the form, and re-advances —
 // the summary always mirrors the current form state.
 const addConfirmEmail = computed(() => addForm.email.trim())
-const addConfirmRoleLabel = computed(() => t(`tenantMember.role.${addForm.role}`))
+const addConfirmRoleLabel = computed(() => roleLabel(addForm.role))
 
 // submitAdd is wired to the popup footer primary CTA. On step='form' it
 // validates and swaps to summary; on step='confirm' it fires the API.

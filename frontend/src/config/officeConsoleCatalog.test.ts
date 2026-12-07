@@ -17,18 +17,21 @@ import {
   type ConsoleIdentity,
 } from '../config/officeConsoleCatalog.ts'
 
-const ROLE_ORDER = ['viewer', 'contributor', 'admin', 'owner'] as const
+const ROLE_ORDER = ['viewer', 'auditor', 'contributor', 'admin', 'owner'] as const
 
 function identity(options: {
-  role?: (typeof ROLE_ORDER)[number]
+  role?: (typeof ROLE_ORDER)[number] | ''
   companyAdmin?: boolean
   departmentAdmin?: boolean
+  systemAdmin?: boolean
 } = {}): ConsoleIdentity {
   const role = options.role ?? 'viewer'
   return {
     isCompanyAdmin: options.companyAdmin ?? false,
     isDepartmentAdmin: options.departmentAdmin ?? false,
-    hasRole: (min) => ROLE_ORDER.indexOf(role) >= ROLE_ORDER.indexOf(min),
+    isSystemAdmin: options.systemAdmin ?? false,
+    role,
+    hasRole: (min) => role !== '' && ROLE_ORDER.indexOf(role) >= ROLE_ORDER.indexOf(min),
   }
 }
 
@@ -97,12 +100,22 @@ test('角色门：员工看不到公司管理员专属卡，管理员能看到�
     assert.equal(viewerAllowed.includes(key), true, `员工应看到 ${key}`)
   }
 
-  // 部门管理员能看到运营统计，但看不到公司级组织/健康/审计/数据中台。
+  // 部门管理员能看到运营统计、部门管理与空间审计，但看不到公司级健康/知识质量/数据中台。
   const deptAllowed = allowedKeys(deptAdmin)
   assert.equal(deptAllowed.includes('operations'), true)
-  assert.equal(deptAllowed.includes('organizations'), false)
-  assert.equal(deptAllowed.includes('audit'), false)
+  assert.equal(deptAllowed.includes('organizations'), true)
+  assert.equal(deptAllowed.includes('audit'), true)
   assert.equal(deptAllowed.includes('health'), false)
+
+  // 审计员能看到审计日志与只读业务卡，但看不到管理卡。
+  const auditorAllowed = allowedKeys(identity({ role: 'auditor' }))
+  assert.equal(auditorAllowed.includes('audit'), true)
+  assert.equal(auditorAllowed.includes('organizations'), false)
+
+  // 未入部门用户（role = ''）仍可进系统设置（改密 / 绑定 IM）。
+  const unassignedAllowed = allowedKeys(identity({ role: '' }))
+  assert.equal(unassignedAllowed.includes('settings'), true)
+  assert.equal(unassignedAllowed.includes('knowledge-bases'), false)
 
   assert.deepEqual(allowedKeys(companyAdmin).sort(), consoleFeatureCards.map((card) => card.key).sort())
 })

@@ -124,7 +124,7 @@ export function canSeeAISeat(
 // ---------------------------------------------------------------------------
 
 /** 业务动作所需的角色下限。 */
-export type ActionMinRole = 'viewer' | 'admin' | 'deptAdmin' | 'companyAdmin'
+export type ActionMinRole = 'viewer' | 'contributor' | 'auditor' | 'admin' | 'deptAdmin' | 'companyAdmin'
 
 /**
  * 一条业务动作。
@@ -201,7 +201,7 @@ const actions: BusinessAction[] = [
     fallbackLabel: '起草并提交公文',
     promptKey: 'officeActions.items.submitDocument.prompt',
     fallbackPrompt: '帮我起草一份公文并进入审批：',
-    minRole: 'viewer',
+    minRole: 'contributor',
     operationId: 'document_workflow.create',
   },
   {
@@ -269,7 +269,7 @@ const actions: BusinessAction[] = [
     fallbackLabel: '查审计日志',
     promptKey: 'officeActions.items.auditLog.prompt',
     fallbackPrompt: '看一下最近的审计事件',
-    minRole: 'admin',
+    minRole: 'auditor',
     operationId: 'audit.list',
   },
 ]
@@ -281,6 +281,47 @@ export interface ActionIdentity {
   isCompanyAdmin: boolean
   isDepartmentAdmin: boolean
   hasRole: (role: 'viewer' | 'contributor' | 'admin' | 'owner') => boolean
+  role?: string
+  currentTenantRole?: string
+  isAuditor?: boolean
+}
+
+function readStoredActiveTenantRole(): string {
+  try {
+    if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') return ''
+    const rawMemberships = localStorage.getItem('weknora_memberships')
+    if (!rawMemberships) return ''
+    const memberships = JSON.parse(rawMemberships)
+    if (!Array.isArray(memberships)) return ''
+    let tid = localStorage.getItem('weknora_selected_tenant_id') || ''
+    if (!tid) {
+      const rawTenant = localStorage.getItem('weknora_tenant')
+      if (rawTenant) {
+        const parsedTenant = JSON.parse(rawTenant)
+        if (parsedTenant?.id) tid = String(parsedTenant.id)
+      }
+    }
+    if (!tid) return ''
+    const match = memberships.find((m: any) => String(m?.tenant_id) === String(tid))
+    return typeof match?.role === 'string' ? match.role : ''
+  } catch {
+    return ''
+  }
+}
+
+function isAuditorOrAdminIdentity(identity: ActionIdentity): boolean {
+  if (identity.isCompanyAdmin || identity.hasRole('admin')) return true
+  if (
+    identity.isAuditor === true ||
+    identity.role === 'auditor' ||
+    identity.currentTenantRole === 'auditor'
+  ) {
+    return true
+  }
+  // Explicitly exclude contributor (level 20 > auditor 15 in numeric ROLE_LEVEL ladder).
+  if (identity.hasRole('contributor')) return false
+  if ((identity.hasRole as (role: string) => boolean)('auditor')) return true
+  return readStoredActiveTenantRole() === 'auditor'
 }
 
 /** 某动作对当前身份是否可见。 */
@@ -292,6 +333,10 @@ export function isActionVisible(action: BusinessAction, identity: ActionIdentity
       return identity.isCompanyAdmin || identity.isDepartmentAdmin
     case 'admin':
       return identity.hasRole('admin')
+    case 'auditor':
+      return isAuditorOrAdminIdentity(identity)
+    case 'contributor':
+      return identity.isCompanyAdmin || identity.hasRole('contributor') || identity.hasRole('admin')
     default:
       return identity.hasRole('viewer')
   }

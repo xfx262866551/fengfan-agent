@@ -16,7 +16,9 @@
 export interface ConsoleIdentity {
   isCompanyAdmin: boolean
   isDepartmentAdmin: boolean
-  hasRole: (role: 'viewer' | 'contributor' | 'admin' | 'owner') => boolean
+  isSystemAdmin?: boolean
+  role?: string
+  hasRole: (role: 'viewer' | 'auditor' | 'contributor' | 'admin' | 'owner') => boolean
 }
 
 /**
@@ -279,9 +281,14 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     detailTip: '追踪知识库借调、公文审批、人员离职调岗、模型配置及敏感操作留痕，支持 CSV/JSONL 合规导出。',
     icon: 'history',
     path: 'audit',
-    requiredRoleLabelKey: 'officeShell.console.roles.companyAdmin',
-    fallbackRoleLabel: '公司管理员',
-    isAllowed: companyAdminOnly,
+    requiredRoleLabelKey: 'officeShell.console.roles.admin',
+    fallbackRoleLabel: '管理员 / 审计员',
+    isAllowed: (identity) =>
+      identity.role === 'auditor' ||
+      identity.isCompanyAdmin ||
+      Boolean(identity.isSystemAdmin) ||
+      roleAtLeast('admin')(identity) ||
+      (identity.role === undefined && identity.hasRole('auditor') && !identity.hasRole('contributor')),
     presentation: 'fullscreen' as const,
     assistantPromptKey: 'officeShell.console.prompts.audit',
     fallbackPrompt: '请查看最近的平台审计日志概况，汇总关键管理与安全事件',
@@ -295,9 +302,9 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     detailTip: '配置公司-部门两级组织架构、工位归属、部门管理者权限及知识库借调与入部审批。',
     icon: 'usergroup',
     path: 'settings?section=departments',
-    requiredRoleLabelKey: 'officeShell.console.roles.companyAdmin',
-    fallbackRoleLabel: '公司管理员',
-    isAllowed: companyAdminOnly,
+    requiredRoleLabelKey: 'officeShell.console.roles.deptAdmin',
+    fallbackRoleLabel: '部门管理员',
+    isAllowed: (identity) => identity.isCompanyAdmin || identity.isDepartmentAdmin,
     presentation: 'fullscreen' as const,
     assistantPromptKey: 'officeShell.console.prompts.organizations',
     fallbackPrompt: '列出公司现在的部门与人数',
@@ -313,7 +320,8 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     path: 'settings',
     requiredRoleLabelKey: 'officeShell.console.roles.viewer',
     fallbackRoleLabel: '成员',
-    isAllowed: roleAtLeast('viewer'),
+    isAllowed: (identity) =>
+      identity.role === '' || identity.role === undefined || roleAtLeast('viewer')(identity),
     presentation: 'fullscreen' as const,
     assistantPromptKey: 'officeShell.console.prompts.settings',
     fallbackPrompt: '我可以在系统设置里配置什么',

@@ -267,6 +267,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { AddIcon } from 'tdesign-icons-vue-next'
 import { useI18n } from 'vue-i18n'
+import { useAuthStore } from '@/stores/auth'
 import {
   addPoolMember as addPoolMemberAPI,
   clearPoolMemberCooldown,
@@ -291,6 +292,15 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+const authStore = useAuthStore()
+
+const rootPoolRequestConfig = computed(() =>
+  authStore.isCompanyAdmin &&
+  authStore.companyRootTenantId &&
+  Number(authStore.companyRootTenantId) !== Number(authStore.effectiveTenantId)
+    ? { headers: { 'X-Tenant-ID': String(authStore.companyRootTenantId) } }
+    : undefined,
+)
 
 const typeOptions = computed<Array<{ value: ModelPoolType; label: string }>>(() => [
   { value: 'KnowledgeQA', label: t('modelPool.types.chat') },
@@ -382,14 +392,14 @@ function healthLabel(poolId: string, modelId: string): string {
 async function loadPools() {
   loading.value = true
   try {
-    const res = await listModelPools(activeType.value)
+    const res = await listModelPools(activeType.value, rootPoolRequestConfig.value)
     pools.value = res.data || []
     await Promise.all(
       pools.value.map(async (p) => {
         ensureAddState(p.id)
         const [members, health] = await Promise.all([
-          listPoolMembers(p.id).then((r) => r.data || []).catch(() => []),
-          getPoolHealth(p.id).then((r) => r.data || []).catch(() => []),
+          listPoolMembers(p.id, rootPoolRequestConfig.value).then((r) => r.data || []).catch(() => []),
+          getPoolHealth(p.id, rootPoolRequestConfig.value).then((r) => r.data || []).catch(() => []),
         ])
         membersByPool[p.id] = members
         healthByPool[p.id] = health
@@ -406,7 +416,7 @@ async function loadPools() {
 async function refreshHealth(poolId: string) {
   healthLoading[poolId] = true
   try {
-    const res = await getPoolHealth(poolId)
+    const res = await getPoolHealth(poolId, rootPoolRequestConfig.value)
     healthByPool[poolId] = res.data || []
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('modelPool.loadFailed'))
@@ -437,7 +447,7 @@ async function submitCreate() {
       is_default: createForm.isDefault,
       failure_threshold: createForm.failureThreshold,
       cooldown_seconds: createForm.cooldownSeconds,
-    })
+    }, rootPoolRequestConfig.value)
     MessagePlugin.success(t('modelPool.created'))
     createVisible.value = false
     activeType.value = createForm.modelType
@@ -451,7 +461,7 @@ async function submitCreate() {
 
 async function removePool(poolId: string) {
   try {
-    await deleteModelPool(poolId)
+    await deleteModelPool(poolId, rootPoolRequestConfig.value)
     MessagePlugin.success(t('modelPool.deleted'))
     await loadPools()
   } catch (err: any) {
@@ -484,7 +494,7 @@ async function submitEdit() {
       enabled: editForm.enabled,
       failure_threshold: editForm.failureThreshold,
       cooldown_seconds: editForm.cooldownSeconds,
-    })
+    }, rootPoolRequestConfig.value)
     MessagePlugin.success(t('modelPool.updated'))
     editVisible.value = false
     await loadPools()
@@ -497,7 +507,7 @@ async function submitEdit() {
 
 async function setDefaultPool(pool: ModelPool) {
   try {
-    await updateModelPool(pool.id, { is_default: true })
+    await updateModelPool(pool.id, { is_default: true }, rootPoolRequestConfig.value)
     MessagePlugin.success(t('modelPool.updated'))
     await loadPools()
   } catch (err: any) {
@@ -507,7 +517,7 @@ async function setDefaultPool(pool: ModelPool) {
 
 async function togglePoolEnabled(pool: ModelPool) {
   try {
-    await updateModelPool(pool.id, { enabled: !pool.enabled })
+    await updateModelPool(pool.id, { enabled: !pool.enabled }, rootPoolRequestConfig.value)
     MessagePlugin.success(t('modelPool.updated'))
     await loadPools()
   } catch (err: any) {
@@ -531,7 +541,7 @@ async function saveMemberField(
     ) {
       return
     }
-    await updatePoolMember(poolId, member.id, patchFields)
+    await updatePoolMember(poolId, member.id, patchFields, rootPoolRequestConfig.value)
     member.priority = nextPriority
     member.weight = nextWeight
     member.enabled = nextEnabled
@@ -551,7 +561,7 @@ async function addMember(pool: ModelPool) {
       model_id: state.modelId,
       priority: state.priority,
       weight: state.weight,
-    })
+    }, rootPoolRequestConfig.value)
     MessagePlugin.success(t('modelPool.memberAdded'))
     state.modelId = ''
     state.priority = 10
@@ -567,7 +577,7 @@ async function addMember(pool: ModelPool) {
 
 async function removeMember(poolId: string, memberId: string) {
   try {
-    await removePoolMember(poolId, memberId)
+    await removePoolMember(poolId, memberId, rootPoolRequestConfig.value)
     MessagePlugin.success(t('modelPool.memberRemoved'))
     await loadPools()
   } catch (err: any) {
@@ -577,7 +587,7 @@ async function removeMember(poolId: string, memberId: string) {
 
 async function clearCooldown(poolId: string, modelId: string) {
   try {
-    await clearPoolMemberCooldown(poolId, modelId)
+    await clearPoolMemberCooldown(poolId, modelId, rootPoolRequestConfig.value)
     MessagePlugin.success(t('modelPool.cooldownCleared'))
     await refreshHealth(poolId)
   } catch (err: any) {

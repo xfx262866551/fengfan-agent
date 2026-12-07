@@ -658,6 +658,10 @@ const saving = ref(false);
 const showCreateDialog = ref(false);
 const editingChannel = ref<IMChannel | null>(null);
 const editingEnabled = ref(true);
+const initialEditCredentials = ref<Record<string, any>>({});
+const hasStoredCredentials = computed(() =>
+  Boolean((editingChannel.value as (IMChannel & { credentials_configured?: boolean }) | null)?.credentials_configured),
+);
 const wizardStep = ref(0);
 const channelNameTouched = ref(false);
 
@@ -826,9 +830,11 @@ watch(
 );
 // Whether WeChat credentials are already bound
 const wechatBound = computed(() => {
-  return formData.value.platform === 'wechat' &&
-    formData.value.credentials.bot_token &&
-    formData.value.credentials.ilink_bot_id;
+  if (formData.value.platform !== 'wechat') return false;
+  if (formData.value.credentials.bot_token && formData.value.credentials.ilink_bot_id) {
+    return true;
+  }
+  return Boolean(editingChannel.value) && hasStoredCredentials.value;
 });
 
 
@@ -1003,6 +1009,10 @@ async function editChannel(channel: IMChannel | IMChannelOverview) {
   editingChannel.value = fullChannel;
   editingEnabled.value = fullChannel.enabled;
   channelNameTouched.value = true;
+  const initialCreds: Record<string, any> = { ...(fullChannel.credentials || {}) };
+  if (fullChannel.platform === 'mattermost' && typeof initialCreds.post_to_main !== 'boolean') {
+    initialCreds.post_to_main = false;
+  }
   formData.value = {
     target_agent_id: fullChannel.agent_id,
     platform: fullChannel.platform,
@@ -1012,15 +1022,17 @@ async function editChannel(channel: IMChannel | IMChannelOverview) {
     locale: fullChannel.locale || '',
     session_mode: fullChannel.session_mode || 'user',
     knowledge_base_id: fullChannel.knowledge_base_id || '',
-    credentials: { ...fullChannel.credentials },
+    credentials: initialCreds,
   };
   normalizeYunzhijiaCredentials();
+  initialEditCredentials.value = JSON.parse(JSON.stringify(formData.value.credentials));
   showCreateDialog.value = true;
 }
 
 function resetForm() {
   editingChannel.value = null;
   editingEnabled.value = true;
+  initialEditCredentials.value = {};
   wizardStep.value = 0;
   channelNameTouched.value = false;
   stopWeChatPolling();
@@ -1041,25 +1053,59 @@ function resetForm() {
   };
 }
 
+function extractEditedCredentials(
+  current: Record<string, any> | undefined,
+  baseline: Record<string, any> | undefined,
+): Record<string, any> {
+  const cur = current || {};
+  const base = baseline || {};
+  const patch: Record<string, any> = {};
+
+  for (const [key, val] of Object.entries(cur)) {
+    if (val === undefined || val === null) continue;
+    if (typeof val === 'string') {
+      if (val.trim() === '') continue;
+      if (val !== base[key]) {
+        patch[key] = val;
+      }
+      continue;
+    }
+    if (val !== base[key]) {
+      patch[key] = val;
+    }
+  }
+
+  return patch;
+}
+
 async function handleSave() {
   saving.value = true;
   try {
-    // For WeChat, validate that credentials are bound
-    if (formData.value.platform === 'wechat' && !formData.value.credentials.bot_token) {
+    const canKeepExistingSecrets = Boolean(editingChannel.value) && hasStoredCredentials.value;
+    // For WeChat, validate that credentials are bound (unless editing an already-configured channel without rebinding)
+    if (
+      formData.value.platform === 'wechat' &&
+      !formData.value.credentials.bot_token &&
+      !canKeepExistingSecrets
+    ) {
       MessagePlugin.warning(t('agentEditor.im.wechatScanBind'));
       return;
     }
     if (formData.value.platform === 'yunzhijia') {
       // normalize fills in the default allowed host suffix, so only the send URL
-      // needs explicit validation here.
+      // needs explicit validation here (unless editing an already-configured channel without replacing send_msg_url).
       normalizeYunzhijiaCredentials();
-      if (!String(formData.value.credentials.send_msg_url || '').trim()) {
+      if (!String(formData.value.credentials.send_msg_url || '').trim() && !canKeepExistingSecrets) {
         MessagePlugin.warning(t('agentEditor.im.yunzhijiaSendMsgUrlRequired'));
         return;
       }
     }
 
     if (editingChannel.value) {
+      const nonEmptyCreds = extractEditedCredentials(
+        formData.value.credentials,
+        initialEditCredentials.value,
+      );
       await updateIMChannel(editingChannel.value.id, {
         name: resolvedChannelName(),
         mode: formData.value.mode,
@@ -1067,7 +1113,7 @@ async function handleSave() {
         locale: formData.value.locale,
         session_mode: formData.value.session_mode,
         knowledge_base_id: normalizeOptionalString(formData.value.knowledge_base_id),
-        credentials: formData.value.credentials,
+        ...(Object.keys(nonEmptyCreds).length > 0 ? { credentials: nonEmptyCreds } : {}),
         enabled: editingEnabled.value,
         ...(formData.value.target_agent_id ? { agent_id: formData.value.target_agent_id } : {}),
       });

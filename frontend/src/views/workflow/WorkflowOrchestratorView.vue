@@ -366,9 +366,10 @@
       :visible="runDrawerVisible"
       :workflow-id="currentWorkflowId"
       :graph="currentGraph"
+      :selected-run-id="deepLinkedRunId"
       :before-run="ensureSavedBeforeRun"
       :read-only="!canCreateWorkflow"
-      @close="runDrawerVisible = false"
+      @close="handleCloseRunDrawer"
       @run-updated="handleRunUpdated"
     />
 
@@ -398,6 +399,7 @@ import {
   createWorkflow,
   deleteWorkflow,
   getWorkflow,
+  getWorkflowRun,
   listWorkflowTemplates,
   listWorkflows,
   previewWorkflowReleaseGate,
@@ -521,6 +523,8 @@ const publishing = ref(false)
 const listDrawerVisible = ref(false)
 const templateDialogVisible = ref(false)
 const runDrawerVisible = ref(false)
+const deepLinkedRunId = ref('')
+let lastOpenedDeepLinkKey = ''
 const secretDialogVisible = ref(false)
 const revealedSecret = ref('')
 
@@ -1085,8 +1089,13 @@ async function selectWorkflow(id: string, skipDirtyCheck = false) {
     validationErrors.value = []
     loadGraphToCanvas(def.graph, true)
     listDrawerVisible.value = false
-    if (route.params.workflowId !== def.id) {
-      void router.replace(`/platform/workflows/${encodeURIComponent(def.id)}`)
+    if (route.params.workflowId !== def.id || route.query.id) {
+      const preservedQuery: Record<string, any> = { ...route.query }
+      delete preservedQuery.id
+      void router.replace({
+        path: `/platform/workflows/${encodeURIComponent(def.id)}`,
+        query: preservedQuery,
+      })
     }
   } catch (err: any) {
     MessagePlugin.error(err?.error || err?.message || copy.value.toasts.loadFailed)
@@ -1146,16 +1155,7 @@ async function loadAuxiliaryCatalogs() {
   }
   const tid = authStore.effectiveTenantId
   if (tid) {
-    try {
-      const dsRes = await listExternalDataSources(tid)
-      if (Array.isArray(dsRes.data)) {
-        dataSources.value = dsRes.data
-          .filter((d) => d.enabled !== false)
-          .map((d) => ({ id: d.id, name: d.name, driver: d.driver }))
-      }
-    } catch {
-      // Optional helper dropdown
-    }
+    await loadExternalDataSourcesCatalog(tid)
     try {
       const memRes = await listMembers(Number(tid), { page: 1, page_size: 100 })
       const list = memRes.data?.members
@@ -1175,6 +1175,69 @@ async function loadAuxiliaryCatalogs() {
   }
 }
 
+async function loadExternalDataSourcesCatalog(tid: number | string) {
+  if (!authStore.hasRole('admin') && !authStore.isCompanyAdmin) {
+    dataSources.value = []
+    return
+  }
+  try {
+    const useCompanyRootPin =
+      !authStore.hasRole('admin') && authStore.isCompanyAdmin && Boolean(authStore.companyRootTenantId)
+    const targetTid = useCompanyRootPin ? Number(authStore.companyRootTenantId) : tid
+    const reqCfg = useCompanyRootPin
+      ? { headers: { 'X-Tenant-ID': String(authStore.companyRootTenantId) } }
+      : undefined
+    const dsRes = await listExternalDataSources(targetTid, reqCfg)
+    if (Array.isArray(dsRes.data)) {
+      dataSources.value = dsRes.data
+        .filter((d) => d.enabled !== false)
+        .map((d) => ({ id: d.id, name: d.name, driver: d.driver }))
+    }
+  } catch {
+    dataSources.value = []
+  }
+}
+
+function resolveRouteWorkflowId(): string {
+  const fromParam = typeof route.params.workflowId === 'string' ? route.params.workflowId.trim() : ''
+  if (fromParam) return fromParam
+  const fromQuery = typeof route.query.id === 'string' ? route.query.id.trim() : ''
+  return fromQuery
+}
+
+function resolveRouteRunId(): string {
+  return typeof route.query.run_id === 'string' ? route.query.run_id.trim() : ''
+}
+
+async function openDeepLinkedRun(runId: string) {
+  const cleanRunId = runId.trim()
+  if (!cleanRunId) return
+  const key = `${currentWorkflowId.value}:${cleanRunId}`
+  if (lastOpenedDeepLinkKey === key && runDrawerVisible.value && activeRun.value?.id === cleanRunId) {
+    return
+  }
+  lastOpenedDeepLinkKey = key
+  deepLinkedRunId.value = cleanRunId
+  runDrawerVisible.value = true
+  try {
+    const full = await getWorkflowRun(cleanRunId)
+    handleRunUpdated(full)
+  } catch {
+    // WorkflowRunDrawer also handles loading/displaying errors if run is inaccessible
+  }
+}
+
+function handleCloseRunDrawer() {
+  runDrawerVisible.value = false
+  deepLinkedRunId.value = ''
+  lastOpenedDeepLinkKey = ''
+  if (route.query.run_id) {
+    const nextQuery: Record<string, any> = { ...route.query }
+    delete nextQuery.run_id
+    void router.replace({ path: route.path, query: nextQuery })
+  }
+}
+
 function goBackOffice() {
   void router.push('/platform/office')
 }
@@ -1188,10 +1251,15 @@ onBeforeRouteLeave(() => {
 })
 
 watch(
-  () => route.params.workflowId,
-  (wfId) => {
-    if (typeof wfId === 'string' && wfId && wfId !== currentWorkflowId.value) {
-      void selectWorkflow(wfId, true)
+  () => [route.params.workflowId, route.query.id, route.query.run_id] as const,
+  async () => {
+    const targetWfId = resolveRouteWorkflowId()
+    const targetRunId = resolveRouteRunId()
+    if (targetWfId && targetWfId !== currentWorkflowId.value) {
+      await selectWorkflow(targetWfId, true)
+    }
+    if (targetRunId) {
+      await openDeepLinkedRun(targetRunId)
     }
   },
 )
@@ -1201,6 +1269,9 @@ onMounted(async () => {
   window.addEventListener('beforeunload', onBeforeUnload)
   workflowName.value = copy.value.toasts.untitledWorkflow
 
+  const initialWfId = resolveRouteWorkflowId()
+  const initialRunId = resolveRouteRunId()
+
   const [tplList] = await Promise.all([
     listWorkflowTemplates().catch(() => []),
     refreshWorkflowList(),
@@ -1208,15 +1279,18 @@ onMounted(async () => {
   ])
   templates.value = tplList
 
-  const paramId = typeof route.params.workflowId === 'string' ? route.params.workflowId : ''
-  if (paramId) {
-    await selectWorkflow(paramId, true)
+  if (initialWfId) {
+    await selectWorkflow(initialWfId, true)
   } else if (workflows.value.length > 0) {
     await selectWorkflow(workflows.value[0].id, true)
   } else if (templates.value.length > 0) {
     applyTemplate(templates.value[0], true)
   } else {
     createBlankDraft(true)
+  }
+
+  if (initialRunId) {
+    await openDeepLinkedRun(initialRunId)
   }
 })
 

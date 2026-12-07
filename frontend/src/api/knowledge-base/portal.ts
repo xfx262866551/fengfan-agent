@@ -1,3 +1,4 @@
+import { getApiBaseUrl } from '../../utils/api-base'
 import { get, post, put, del } from '../../utils/request'
 
 // 任务179/A90：Wiki 只读知识门户 API。
@@ -162,4 +163,108 @@ export function searchPortal(slug: string, query: string, token?: string, limit 
  */
 function getPortalRequest<T>(url: string, token?: string) {
   return get<T>(url, token ? { headers: { 'X-Portal-Token': token } } : undefined)
+}
+
+function escapePortalHtmlText(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
+function escapePortalHtmlAttr(value: string): string {
+  return escapePortalHtmlText(value)
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+const PORTAL_CODE_SEGMENT_RE = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g
+const PORTAL_CHUNK_HANDLE_RE = /\[\s*c\d{1,6}(?:\s*,\s*c\d{1,6})*\s*\](?!\()/gi
+const PORTAL_WIKI_LINK_RE = /\[\[([^\[\]]+)\]\]/g
+
+function transformPortalProseSegment(
+  segment: string,
+  titleBySlug?: ReadonlyMap<string, string>,
+): string {
+  const withoutChunkHandles = segment
+    .replace(PORTAL_CHUNK_HANDLE_RE, '')
+    .replace(/ +([,.;:!?，。；：！？])/g, '$1')
+    .replace(/(?<=\S) {2,}(?=\S)/g, ' ')
+
+  return withoutChunkHandles.replace(PORTAL_WIKI_LINK_RE, (fullMatch, inner: string) => {
+    const trimmed = String(inner || '').trim()
+    if (!trimmed) return fullMatch
+    const pipeIdx = trimmed.indexOf('|')
+    const rawSlug = (pipeIdx >= 0 ? trimmed.slice(0, pipeIdx) : trimmed).trim()
+    if (!rawSlug) return fullMatch
+    const explicitLabel = pipeIdx >= 0 ? trimmed.slice(pipeIdx + 1).trim() : ''
+    const displayLabel = explicitLabel || titleBySlug?.get(rawSlug) || rawSlug
+    const href = `#wiki-slug:${encodeURIComponent(rawSlug)}`
+    return `<a href="${escapePortalHtmlAttr(href)}" class="portal-wiki-link" data-portal-wiki-slug="${escapePortalHtmlAttr(rawSlug)}">${escapePortalHtmlText(displayLabel)}</a>`
+  })
+}
+
+/**
+ * 预处理门户页面 Markdown：
+ *  1. 防御性剥离残留的 `[c001]` / `[c001, c002]` 分块引用句柄（不动代码块与标准 Markdown 链接）；
+ *  2. 将 `[[target/slug|Display Label]]` 与 `[[target/slug]]` 转为带 `data-portal-wiki-slug` 的门户页内链接。
+ */
+export function preprocessPortalMarkdown(
+  markdown: string,
+  titleBySlug?: ReadonlyMap<string, string>,
+): string {
+  if (!markdown || typeof markdown !== 'string') return ''
+  return markdown
+    .split(PORTAL_CODE_SEGMENT_RE)
+    .map((part, idx) => (idx % 2 === 1 ? part : transformPortalProseSegment(part, titleBySlug)))
+    .join('')
+}
+
+/**
+ * 确保经 DOMPurify 净化后的门户链接始终保留 `data-portal-wiki-slug` 属性。
+ */
+export function ensurePortalWikiSlugAttrs(sanitizedHtml: string): string {
+  if (!sanitizedHtml) return ''
+  return sanitizedHtml.replace(
+    /<a\b([^>]*?)\bhref=(["'])#wiki-slug:([^"']+)\2([^>]*)>/gi,
+    (match, before, _quote, encodedSlug, after) => {
+      if (/\bdata-portal-wiki-slug=/i.test(before) || /\bdata-portal-wiki-slug=/i.test(after)) {
+        return match
+      }
+      let decoded = encodedSlug
+      try {
+        decoded = decodeURIComponent(encodedSlug)
+      } catch {
+        decoded = encodedSlug
+      }
+      return `<a${before}href="#wiki-slug:${encodedSlug}" data-portal-wiki-slug="${escapePortalHtmlAttr(decoded)}"${after}>`
+    },
+  )
+}
+
+export function buildPortalProtectedFileUrl(
+  portalSlug: string,
+  rawSrc: string,
+  apiBaseUrl: string = getApiBaseUrl(),
+): string {
+  const base = String(apiBaseUrl || '').replace(/\/+$/, '')
+  return `${base}/api/v1/portal/${encodeURIComponent(portalSlug)}/files?path=${encodeURIComponent(rawSrc)}`
+}
+
+export function buildPortalProtectedFileHeaders(
+  portalToken?: string,
+  authToken?: string,
+  selectedTenantId?: string | number | null,
+): Record<string, string> {
+  const headers: Record<string, string> = {}
+  const trimmedPortal = String(portalToken || '').trim()
+  const trimmedAuth = String(authToken || '').trim()
+  const trimmedTenant =
+    selectedTenantId !== undefined && selectedTenantId !== null
+      ? String(selectedTenantId).trim()
+      : ''
+  if (trimmedPortal) headers['X-Portal-Token'] = trimmedPortal
+  if (trimmedAuth) headers['Authorization'] = `Bearer ${trimmedAuth}`
+  if (!trimmedPortal && trimmedTenant) headers['X-Tenant-ID'] = trimmedTenant
+  return headers
 }

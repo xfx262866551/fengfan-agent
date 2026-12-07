@@ -44,7 +44,12 @@
                    原来这里是裸文本插值：Markdown 源码原样显示成带 `#` / `**` 的
                    纯文本，而且一旦有人改成 v-html 却不净化就是 XSS。复用一个
                    **已净化**的渲染器同时解决两件事。 -->
-              <div class="portal-page__content markdown-body" v-html="pageHtml"></div>
+              <div
+                ref="contentRef"
+                class="portal-page__content markdown-body"
+                v-html="pageHtml"
+                @click="handlePortalContentClick"
+              ></div>
               <section v-if="page.backlinks && page.backlinks.length" class="portal-page__backlinks">
                 <h3 class="portal-page__backlinks-title">{{ $t('portal.backlinks') }}</h3>
                 <button v-for="ref in page.backlinks" :key="ref.slug" type="button" class="portal-page__backlink"
@@ -65,13 +70,29 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineComponent, h, onMounted, ref, watch, type PropType } from 'vue'
+import {
+  computed,
+  defineComponent,
+  h,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+  type PropType,
+} from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
+import { getApiBaseUrl } from '@/utils/api-base'
+import { refreshAccessTokenShared } from '@/utils/request'
 import { renderDocumentPreviewMarkdown } from '@/utils/documentPreviewMarkdown'
 import {
+  buildPortalProtectedFileHeaders,
+  buildPortalProtectedFileUrl,
+  ensurePortalWikiSlugAttrs,
   fetchPortalMeta,
   fetchPortalPage,
+  preprocessPortalMarkdown,
   searchPortal,
   type PortalCatalogNode,
   type PortalPageView,
@@ -124,24 +145,138 @@ const searchHits = ref<PortalSearchHit[]>([])
 
 const slug = computed(() => String(route.params.slug || ''))
 const activeSlug = computed(() => String(route.params.pageSlug || ''))
+const contentRef = ref<HTMLElement | null>(null)
+
+const catalogTitleBySlug = computed(() => {
+  const map = new Map<string, string>()
+  const walk = (nodes: PortalCatalogNode[] | undefined) => {
+    if (!Array.isArray(nodes)) return
+    for (const node of nodes) {
+      if (node?.slug && node?.title) map.set(node.slug, node.title)
+      if (node?.children?.length) walk(node.children)
+    }
+  }
+  walk(meta.value?.catalog)
+  return map
+})
 
 /**
- * 任务190/A101（8-DEF-3）：门户正文的安全 Markdown HTML。
+ * 任务190/A101（8-DEF-3）+ 任务228（X-P1-11）：门户正文的安全 Markdown HTML。
  *
- * 复用文档预览的渲染管线——它已经做完整套净化：
- *   - `marked` 解析（GFM + KaTeX）；
- *   - `sanitizeDocumentPreviewHTML`（DOMPurify：禁 `script`/`style`/`object`/
- *     `embed`/`form`/`input`、禁 `on*` 事件属性、`ALLOWED_URI_REGEXP` 拦掉
- *     `javascript:` 等伪协议、外链补 `rel="noopener noreferrer"`）。
- *
- * 因此这里可以安全地 `v-html`。**不要**绕过 `renderDocumentPreviewMarkdown`
- * 直接调用 marked 的 parse：那会跳过净化，等于把 XSS 挂到对外门户上。
+ * 先转换 `[[target/slug|Display Label]]` / `[[target/slug]]` 页内交叉链接并剥离残留 `[c001]` 分块句柄，
+ * 再统一走 `renderDocumentPreviewMarkdown`（marked + DOMPurify 净化）。
  */
 const pageHtml = computed(() => {
   const raw = page.value?.content
   if (!raw) return ''
-  return renderDocumentPreviewMarkdown(raw)
+  const preprocessed = preprocessPortalMarkdown(raw, catalogTitleBySlug.value)
+  return ensurePortalWikiSlugAttrs(renderDocumentPreviewMarkdown(preprocessed))
 })
+
+const portalObjectUrls: string[] = []
+let portalImageHydrationSeq = 0
+
+function revokePortalObjectUrls() {
+  while (portalObjectUrls.length > 0) {
+    const url = portalObjectUrls.pop()
+    if (url) {
+      try {
+        URL.revokeObjectURL(url)
+      } catch {
+        // ignore revocation errors
+      }
+    }
+  }
+}
+
+async function hydratePortalImages() {
+  const seq = ++portalImageHydrationSeq
+  revokePortalObjectUrls()
+  await nextTick()
+  if (seq !== portalImageHydrationSeq) return
+  const root = contentRef.value
+  const currentPortalSlug = slug.value
+  if (!root || !currentPortalSlug) return
+  const imgs = Array.from(root.querySelectorAll('img[data-protected-src]')) as HTMLImageElement[]
+  if (!imgs.length) return
+
+  const portalToken = resolveToken(currentPortalSlug)
+  let authToken = ''
+  let selectedTenantId = ''
+  try {
+    authToken = localStorage.getItem('weknora_token') || ''
+    selectedTenantId = localStorage.getItem('weknora_selected_tenant_id') || ''
+  } catch {
+    authToken = ''
+    selectedTenantId = ''
+  }
+  const apiBase = getApiBaseUrl()
+
+  await Promise.all(
+    imgs.map(async (img) => {
+      const rawSrc = img.getAttribute('data-protected-src') || ''
+      if (!rawSrc) return
+      try {
+        const fileUrl = buildPortalProtectedFileUrl(currentPortalSlug, rawSrc, apiBase)
+        let resp = await fetch(fileUrl, {
+          headers: buildPortalProtectedFileHeaders(portalToken, authToken, selectedTenantId),
+        })
+        if (resp.status === 401 && !portalToken) {
+          try {
+            const refreshed = await refreshAccessTokenShared({
+              messages: {
+                pleaseRelogin: t('error.pleaseRelogin'),
+                tokenRefreshFailed: t('error.tokenRefreshFailed'),
+              },
+            })
+            if (refreshed) {
+              authToken = refreshed
+              resp = await fetch(fileUrl, {
+                headers: buildPortalProtectedFileHeaders(portalToken, authToken, selectedTenantId),
+              })
+            }
+          } catch {
+            // refresh failed; leave placeholder hidden
+          }
+        }
+        if (!resp.ok) {
+          img.removeAttribute('data-img-loading')
+          return
+        }
+        const blob = await resp.blob()
+        const objectUrl = URL.createObjectURL(blob)
+        if (seq !== portalImageHydrationSeq) {
+          URL.revokeObjectURL(objectUrl)
+          return
+        }
+        portalObjectUrls.push(objectUrl)
+        img.src = objectUrl
+        img.removeAttribute('data-img-loading')
+      } catch {
+        img.removeAttribute('data-img-loading')
+      }
+    }),
+  )
+}
+
+function handlePortalContentClick(e: MouseEvent) {
+  const target = e.target as HTMLElement | null
+  const link = target?.closest?.('[data-portal-wiki-slug], a[href^="#wiki-slug:"]') as HTMLElement | null
+  if (!link) return
+  const directSlug = link.getAttribute('data-portal-wiki-slug')
+  const href = link.getAttribute('href') || ''
+  let targetSlug = directSlug || ''
+  if (!targetSlug && href.startsWith('#wiki-slug:')) {
+    try {
+      targetSlug = decodeURIComponent(href.slice('#wiki-slug:'.length))
+    } catch {
+      targetSlug = href.slice('#wiki-slug:'.length)
+    }
+  }
+  if (!targetSlug) return
+  e.preventDefault()
+  void openPage(targetSlug)
+}
 
 /**
  * 任务179/A90 返工 P2：拒绝态文案全部走 i18n，**不渲染后端 message**。
@@ -257,9 +392,23 @@ async function runSearch() {
   }
 }
 
+watch(
+  [pageHtml, slug],
+  () => {
+    void hydratePortalImages()
+  },
+  { flush: 'post' },
+)
+
+onBeforeUnmount(() => {
+  portalImageHydrationSeq += 1
+  revokePortalObjectUrls()
+})
+
 onMounted(async () => {
   await loadMeta()
   if (!denied.value && activeSlug.value) await loadPage(activeSlug.value)
+  await hydratePortalImages()
 })
 
 watch(

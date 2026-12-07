@@ -11,10 +11,15 @@ export interface OperationsStats {
   total_no_answer: number
 }
 
+export interface OpsRequestConfig {
+  headers?: Record<string, string>
+}
+
 // getOperationsStats loads the tenant-scoped usage/no-answer aggregate.
-export function getOperationsStats(tenantId: number | string, days: number) {
+export function getOperationsStats(tenantId: number | string, days: number, config?: OpsRequestConfig) {
   return get<OperationsStats>(`/api/v1/tenants/${tenantId}/operations/stats`, {
     params: { days },
+    ...(config || {}),
   })
 }
 
@@ -111,16 +116,17 @@ function windowQuery(params: WindowParams): Record<string, string | number> {
   return q
 }
 
-export function getOpsOverview(tenantId: number | string, params: WindowParams) {
+export function getOpsOverview(tenantId: number | string, params: WindowParams, config?: OpsRequestConfig) {
   return get<{ success: boolean; data: OpsOverview }>(
     `/api/v1/tenants/${tenantId}/operations/overview`,
-    { params: windowQuery(params) },
+    { params: windowQuery(params), ...(config || {}) },
   )
 }
 
 export function getOpsUsers(
   tenantId: number | string,
   params: WindowParams & { limit?: number; orderBy?: string; search?: string },
+  config?: OpsRequestConfig,
 ) {
   return get<{ success: boolean; data: OpsUserRow[] }>(
     `/api/v1/tenants/${tenantId}/operations/users`,
@@ -131,6 +137,7 @@ export function getOpsUsers(
         ...(params.orderBy ? { order_by: params.orderBy } : {}),
         ...(params.search ? { search: params.search } : {}),
       },
+      ...(config || {}),
     },
   )
 }
@@ -139,17 +146,21 @@ export function getOpsUserActivities(
   tenantId: number | string,
   userId: string,
   params: WindowParams & { limit?: number },
+  config?: OpsRequestConfig,
 ) {
   return get<{ success: boolean; data: OpsActivityRow[] }>(
     `/api/v1/tenants/${tenantId}/operations/users/${encodeURIComponent(userId)}/activities`,
-    { params: { ...windowQuery(params), ...(params.limit ? { limit: params.limit } : {}) } },
+    {
+      params: { ...windowQuery(params), ...(params.limit ? { limit: params.limit } : {}) },
+      ...(config || {}),
+    },
   )
 }
 
-export function getOpsModels(tenantId: number | string, params: WindowParams) {
+export function getOpsModels(tenantId: number | string, params: WindowParams, config?: OpsRequestConfig) {
   return get<{ success: boolean; data: OpsModelRow[] }>(
     `/api/v1/tenants/${tenantId}/operations/models`,
-    { params: windowQuery(params) },
+    { params: windowQuery(params), ...(config || {}) },
   )
 }
 
@@ -279,17 +290,17 @@ export interface OpsTraceTimeline {
   events: OpsTimelineEvent[]
 }
 
-export function getOpsOutcomes(tenantId: number | string, params: WindowParams) {
+export function getOpsOutcomes(tenantId: number | string, params: WindowParams, config?: OpsRequestConfig) {
   return get<{ success: boolean; data: OpsOutcomeSummary }>(
     `/api/v1/tenants/${tenantId}/operations/outcomes`,
-    { params: windowQuery(params) },
+    { params: windowQuery(params), ...(config || {}) },
   )
 }
 
-export function getOpsBlindSpots(tenantId: number | string, params: WindowParams) {
+export function getOpsBlindSpots(tenantId: number | string, params: WindowParams, config?: OpsRequestConfig) {
   return get<{ success: boolean; data: OpsBlindSpotSummary }>(
     `/api/v1/tenants/${tenantId}/operations/blind-spots`,
-    { params: windowQuery(params) },
+    { params: windowQuery(params), ...(config || {}) },
   )
 }
 
@@ -303,6 +314,7 @@ export function getOpsTraces(
     requestId?: string
     limit?: number
   },
+  config?: OpsRequestConfig,
 ) {
   return get<{ success: boolean; data: OpsTraceListItem[] }>(
     `/api/v1/tenants/${tenantId}/operations/traces`,
@@ -316,6 +328,7 @@ export function getOpsTraces(
         ...(params.requestId ? { request_id: params.requestId } : {}),
         ...(params.limit ? { limit: params.limit } : {}),
       },
+      ...(config || {}),
     },
   )
 }
@@ -323,6 +336,7 @@ export function getOpsTraces(
 export function getOpsTraceTimeline(
   tenantId: number | string,
   params: { sessionId?: string; requestId?: string; workflowRunId?: string },
+  config?: OpsRequestConfig,
 ) {
   return get<{ success: boolean; data: OpsTraceTimeline }>(
     `/api/v1/tenants/${tenantId}/operations/traces/timeline`,
@@ -332,6 +346,7 @@ export function getOpsTraceTimeline(
         ...(params.requestId ? { request_id: params.requestId } : {}),
         ...(params.workflowRunId ? { workflow_run_id: params.workflowRunId } : {}),
       },
+      ...(config || {}),
     },
   )
 }

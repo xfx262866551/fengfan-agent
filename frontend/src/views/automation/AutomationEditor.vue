@@ -504,11 +504,22 @@ function toggleThreshold(on: boolean) {
 }
 
 async function loadDataSources() {
-  const tenantId = authStore.effectiveTenantId || authStore.currentTenantId
+  if (!authStore.hasRole('admin') && !authStore.isCompanyAdmin) {
+    enabledDataSources.value = []
+    return
+  }
+  const useCompanyRootPin =
+    !authStore.hasRole('admin') && authStore.isCompanyAdmin && Boolean(authStore.companyRootTenantId)
+  const tenantId = useCompanyRootPin
+    ? Number(authStore.companyRootTenantId)
+    : authStore.effectiveTenantId || authStore.currentTenantId
   if (!tenantId) return
+  const reqCfg = useCompanyRootPin
+    ? { headers: { 'X-Tenant-ID': String(authStore.companyRootTenantId) } }
+    : undefined
   dataSourcesLoading.value = true
   try {
-    const resp = await listExternalDataSources(tenantId)
+    const resp = await listExternalDataSources(tenantId, reqCfg)
     // 只列已启用的：未启用的数据源后端也会拒绝绑定。
     enabledDataSources.value = (resp.data || []).filter((ds) => ds.enabled)
   } catch {

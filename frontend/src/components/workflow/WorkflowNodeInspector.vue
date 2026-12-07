@@ -497,11 +497,40 @@
             @update:model-value="(v: any) => patchConfig('items_expr', v)"
           />
         </div>
+        <template v-else-if="cfg.mode === 'while'">
+          <div class="wf-field">
+            <label class="wf-label">{{ copy.inspector.leftExprLabel }}</label>
+            <t-input
+              :disabled="readOnly"
+              :model-value="cfg.left_expr || ''"
+              placeholder="{{vars._loop_index}}"
+              @update:model-value="(v: any) => patchConfig('left_expr', v)"
+            />
+          </div>
+          <div class="wf-field">
+            <label class="wf-label">{{ copy.inspector.operatorLabel }}</label>
+            <t-select
+              :disabled="readOnly"
+              :model-value="normalizedLoopWhileOperator"
+              :options="loopWhileOperatorOptions"
+              @update:model-value="(v: any) => patchConfig('operator', v)"
+            />
+          </div>
+          <div v-if="!['is_empty', 'not_empty'].includes(cfg.operator)" class="wf-field">
+            <label class="wf-label">{{ copy.inspector.rightExprLabel }}</label>
+            <t-input
+              :disabled="readOnly"
+              :model-value="cfg.right_expr ?? '5'"
+              placeholder="5"
+              @update:model-value="(v: any) => patchConfig('right_expr', v)"
+            />
+          </div>
+        </template>
         <div class="wf-field">
           <label class="wf-label">{{ copy.inspector.stepTypeLabel }}</label>
           <t-select
             :disabled="readOnly"
-            :model-value="cfg.step_type || ''"
+            :model-value="effectiveLoopStepType"
             :options="[
               { label: copy.inspector.stepTypes.tpl, value: '' },
               { label: copy.inspector.stepTypes.sub_agent, value: 'sub_agent' },
@@ -509,10 +538,139 @@
               { label: copy.inspector.stepTypes.code, value: 'code' },
               { label: copy.inspector.stepTypes.variable, value: 'variable' },
             ]"
-            @update:model-value="(v: any) => patchConfig('step_type', v)"
+            @update:model-value="(v: any) => patchLoopStepType(String(v || ''))"
           />
         </div>
-        <div class="wf-field">
+        <template v-if="effectiveLoopStepType === 'llm'">
+          <div class="wf-field">
+            <label class="wf-label">{{ copy.inspector.modelLabel }}</label>
+            <t-select
+              v-if="modelOptions.length > 0"
+              clearable
+              filterable
+              creatable
+              :disabled="readOnly"
+              :model-value="readLoopStepField('model_id', '')"
+              :options="modelOptions"
+              :placeholder="copy.inspector.modelPlaceholder"
+              @update:model-value="(v: any) => patchLoopStepField('model_id', v || '')"
+            />
+            <t-input
+              v-else
+              :disabled="readOnly"
+              :model-value="readLoopStepField('model_id', '')"
+              :placeholder="copy.inspector.modelPlaceholder"
+              @update:model-value="(v: any) => patchLoopStepField('model_id', v)"
+            />
+          </div>
+          <div class="wf-field">
+            <label class="wf-label">{{ copy.inspector.userPromptLabel }}</label>
+            <t-textarea
+              :disabled="readOnly"
+              :model-value="readLoopStepField('prompt', '')"
+              :autosize="{ minRows: 3, maxRows: 6 }"
+              :placeholder="copy.inspector.userPromptPlaceholder"
+              @update:model-value="(v: any) => patchLoopStepField('prompt', v)"
+            />
+          </div>
+        </template>
+        <template v-else-if="effectiveLoopStepType === 'sub_agent'">
+          <div class="wf-field">
+            <label class="wf-label">{{ copy.inspector.subAgentLabel }}</label>
+            <t-select
+              v-if="agents.length > 0"
+              filterable
+              creatable
+              :disabled="readOnly"
+              :model-value="readLoopStepField('agent_id', '')"
+              :options="agents.map((a) => ({ label: a.name, value: a.id }))"
+              :placeholder="copy.inspector.subAgentPlaceholder"
+              @update:model-value="(v: any) => patchLoopStepField('agent_id', v)"
+            />
+            <t-input
+              v-else
+              :disabled="readOnly"
+              :model-value="readLoopStepField('agent_id', '')"
+              placeholder="builtin-smart-reasoning"
+              @update:model-value="(v: any) => patchLoopStepField('agent_id', v)"
+            />
+          </div>
+          <div class="wf-field">
+            <label class="wf-label">{{ copy.inspector.subAgentPromptLabel }}</label>
+            <t-textarea
+              :disabled="readOnly"
+              :model-value="readLoopStepField('prompt', '')"
+              :autosize="{ minRows: 3, maxRows: 6 }"
+              placeholder="{{vars._loop_item}}"
+              @update:model-value="(v: any) => patchLoopStepField('prompt', v)"
+            />
+          </div>
+        </template>
+        <template v-else-if="effectiveLoopStepType === 'code'">
+          <div class="wf-field">
+            <label class="wf-label">{{ copy.inspector.scriptLangLabel }}</label>
+            <t-select
+              :disabled="readOnly"
+              :model-value="readLoopStepField('language', 'python')"
+              :options="[
+                { label: 'Python', value: 'python' },
+                { label: 'JavaScript', value: 'javascript' },
+              ]"
+              @update:model-value="(v: any) => patchLoopStepField('language', v)"
+            />
+          </div>
+          <div class="wf-field">
+            <label class="wf-label">{{ copy.inspector.scriptContentLabel }}</label>
+            <t-textarea
+              :disabled="readOnly"
+              :model-value="readLoopStepField('code', '')"
+              :autosize="{ minRows: 4, maxRows: 8 }"
+              :placeholder="copy.inspector.scriptPlaceholder"
+              @update:model-value="(v: any) => patchLoopStepField('code', v)"
+            />
+          </div>
+        </template>
+        <template v-else-if="effectiveLoopStepType === 'variable'">
+          <div class="wf-field">
+            <div class="wf-row-head">
+              <label class="wf-label">{{ copy.inspector.varListLabel }}</label>
+              <t-button size="small" variant="text" :disabled="readOnly" @click="addLoopAssignment">
+                {{ copy.inspector.addVar }}
+              </t-button>
+            </div>
+            <div v-for="(item, idx) in loopAssignmentList" :key="idx" class="wf-kv-card">
+              <t-input
+                size="small"
+                :disabled="readOnly"
+                :model-value="item.key"
+                :placeholder="copy.inspector.keyPlaceholder"
+                @update:model-value="(v: any) => updateLoopAssignment(idx, 'key', v)"
+              />
+              <t-select
+                size="small"
+                :disabled="readOnly"
+                :model-value="item.mode || 'set'"
+                :options="[
+                  { label: copy.inspector.varModeSet, value: 'set' },
+                  { label: copy.inspector.varModeAppend, value: 'append' },
+                  { label: copy.inspector.varModeIncr, value: 'increment' },
+                ]"
+                @update:model-value="(v: any) => updateLoopAssignment(idx, 'mode', v)"
+              />
+              <t-input
+                size="small"
+                :disabled="readOnly"
+                :model-value="item.value_expr"
+                :placeholder="copy.inspector.valExprPlaceholder"
+                @update:model-value="(v: any) => updateLoopAssignment(idx, 'value_expr', v)"
+              />
+              <t-button size="small" theme="danger" variant="text" :disabled="readOnly" @click="removeLoopAssignment(idx)">
+                {{ copy.inspector.remove }}
+              </t-button>
+            </div>
+          </div>
+        </template>
+        <div v-else class="wf-field">
           <label class="wf-label">{{ copy.inspector.itemTplLabel }}</label>
           <t-textarea
             :disabled="readOnly"
@@ -818,40 +976,73 @@ const approverIdList = computed<string[]>(() => {
   return []
 })
 
-const httpHeaderRows = computed<Array<{ key: string; value: string }>>(() => {
-  if (Array.isArray(cfg.value.header_rows)) {
-    return cfg.value.header_rows
-  }
-  const raw = cfg.value.headers
+function headersToRows(raw: unknown): Array<{ key: string; value: string }> {
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-    return Object.entries(raw).map(([k, v]) => ({ key: k, value: String(v ?? '') }))
+    return Object.entries(raw as Record<string, unknown>).map(([k, v]) => ({
+      key: k,
+      value: String(v ?? ''),
+    }))
   }
   return []
-})
+}
+
+const localHttpHeaderRows = ref<Array<{ key: string; value: string }>>([])
+const httpHeaderRows = localHttpHeaderRows
+
+watch(
+  () => props.node?.id,
+  () => {
+    localHttpHeaderRows.value = headersToRows(cfg.value.headers)
+  },
+  { immediate: true },
+)
+
+watch(
+  () => cfg.value.headers,
+  (nextHeaders) => {
+    const incoming = headersToRows(nextHeaders)
+    const currentCommitted: Record<string, string> = {}
+    for (const r of localHttpHeaderRows.value) {
+      const k = r.key.trim()
+      if (k) currentCommitted[k] = r.value
+    }
+    const nextCommitted: Record<string, string> = {}
+    for (const r of incoming) {
+      const k = r.key.trim()
+      if (k) nextCommitted[k] = r.value
+    }
+    if (JSON.stringify(currentCommitted) !== JSON.stringify(nextCommitted)) {
+      localHttpHeaderRows.value = incoming
+    }
+  },
+)
 
 function syncHttpHeaders(rows: Array<{ key: string; value: string }>) {
   if (!props.node || props.readOnly) return
+  localHttpHeaderRows.value = rows
   const headersObj: Record<string, string> = {}
   for (const r of rows) {
     const k = r.key.trim()
     if (k) headersObj[k] = r.value
   }
+  const nextConfig: Record<string, any> = { ...(props.node.config || {}), headers: headersObj }
+  delete nextConfig.header_rows
   emit('update-node', props.node.id, {
-    config: { ...(props.node.config || {}), headers: headersObj, header_rows: rows },
+    config: nextConfig,
   })
 }
 
 function addHttpHeader() {
-  syncHttpHeaders([...httpHeaderRows.value, { key: '', value: '' }])
+  syncHttpHeaders([...localHttpHeaderRows.value, { key: '', value: '' }])
 }
 
 function updateHttpHeaderRow(idx: number, field: 'key' | 'value', val: string) {
-  const next = httpHeaderRows.value.map((r, i) => (i === idx ? { ...r, [field]: val } : { ...r }))
+  const next = localHttpHeaderRows.value.map((r, i) => (i === idx ? { ...r, [field]: val } : { ...r }))
   syncHttpHeaders(next)
 }
 
 function removeHttpHeaderRow(idx: number) {
-  syncHttpHeaders(httpHeaderRows.value.filter((_, i) => i !== idx))
+  syncHttpHeaders(localHttpHeaderRows.value.filter((_, i) => i !== idx))
 }
 
 const triggerTypeOptions = computed(() => [
@@ -866,6 +1057,105 @@ const conditionOperatorOptions = computed(() =>
     (op) => ({ label: copy.value.inspector.operators[op] || op, value: op }),
   ),
 )
+
+const LOOP_WHILE_LEGACY_OP_MAP: Record<string, string> = {
+  eq: '==',
+  neq: '!=',
+  lt: '<',
+  lte: '<=',
+  gt: '>',
+  gte: '>=',
+}
+
+const normalizedLoopWhileOperator = computed<string>(() => {
+  const raw = typeof cfg.value.operator === 'string' ? cfg.value.operator.trim() : ''
+  if (!raw) return '<'
+  return LOOP_WHILE_LEGACY_OP_MAP[raw] || raw
+})
+
+const loopWhileOperatorOptions = computed(() =>
+  ['==', '!=', '<', '<=', '>', '>=', 'contains', 'not_empty', 'is_empty'].map((op) => {
+    const aliasMap: Record<string, string> = {
+      '==': 'eq',
+      '!=': 'neq',
+      '<': 'lt',
+      '<=': 'lte',
+      '>': 'gt',
+      '>=': 'gte',
+    }
+    const labelKey = aliasMap[op] || op
+    return {
+      label: copy.value.inspector.operators[labelKey] || op,
+      value: op === '==' ? '==' : op,
+    }
+  }),
+)
+
+const effectiveLoopStepType = computed<string>(() => {
+  const direct = typeof cfg.value.step_type === 'string' ? cfg.value.step_type.trim() : ''
+  if (direct) return direct
+  const body = cfg.value.body_node
+  if (body && typeof body === 'object' && typeof body.type === 'string') {
+    return body.type.trim()
+  }
+  return ''
+})
+
+function readLoopStepField<T = any>(key: string, fallback: T): T {
+  const body = cfg.value.body_node
+  if (body && typeof body === 'object' && !Array.isArray(body) && body[key] !== undefined) {
+    return body[key] as T
+  }
+  if (cfg.value[key] !== undefined) {
+    return cfg.value[key] as T
+  }
+  return fallback
+}
+
+function patchLoopStepType(stepType: string) {
+  if (!props.node || props.readOnly) return
+  const nextConfig: Record<string, any> = { ...(props.node.config || {}), step_type: stepType }
+  delete nextConfig.header_rows
+  if (nextConfig.body_node && typeof nextConfig.body_node === 'object' && !Array.isArray(nextConfig.body_node)) {
+    if (stepType) {
+      nextConfig.body_node = { ...nextConfig.body_node, type: stepType }
+    } else {
+      delete nextConfig.body_node
+    }
+  }
+  emit('update-node', props.node.id, { config: nextConfig })
+}
+
+function patchLoopStepField(key: string, value: any) {
+  if (!props.node || props.readOnly) return
+  const nextConfig: Record<string, any> = { ...(props.node.config || {}), [key]: value }
+  delete nextConfig.header_rows
+  if (nextConfig.body_node && typeof nextConfig.body_node === 'object' && !Array.isArray(nextConfig.body_node)) {
+    nextConfig.body_node = { ...nextConfig.body_node, [key]: value }
+  }
+  emit('update-node', props.node.id, { config: nextConfig })
+}
+
+const loopAssignmentList = computed<any[]>(() => {
+  const list = readLoopStepField<any>('assignments', [])
+  return Array.isArray(list) ? list : []
+})
+
+function addLoopAssignment() {
+  patchLoopStepField('assignments', [
+    ...loopAssignmentList.value,
+    { key: `var_${loopAssignmentList.value.length + 1}`, mode: 'set', value_expr: '' },
+  ])
+}
+
+function updateLoopAssignment(idx: number, field: string, value: any) {
+  const list = loopAssignmentList.value.map((x: any, i: number) => (i === idx ? { ...x, [field]: value } : { ...x }))
+  patchLoopStepField('assignments', list)
+}
+
+function removeLoopAssignment(idx: number) {
+  patchLoopStepField('assignments', loopAssignmentList.value.filter((_: any, i: number) => i !== idx))
+}
 
 const inputSchemaList = computed<any[]>(() =>
   Array.isArray(cfg.value.input_schema) ? cfg.value.input_schema : [],
@@ -887,8 +1177,10 @@ function emitLabel(label: string) {
 
 function patchConfig(key: string, value: any) {
   if (!props.node || props.readOnly) return
+  const nextConfig: Record<string, any> = { ...(props.node.config || {}), [key]: value }
+  delete nextConfig.header_rows
   emit('update-node', props.node.id, {
-    config: { ...(props.node.config || {}), [key]: value },
+    config: nextConfig,
   })
 }
 

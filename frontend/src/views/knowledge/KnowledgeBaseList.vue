@@ -825,7 +825,9 @@ const pins = useResourcePins()
 
 interface KB {
   id: string;
+  tenant_id?: number | string;
   name: string;
+  my_permission?: string;
   description?: string;
   updated_at?: string;
   created_at?: string;
@@ -1325,6 +1327,34 @@ const handleSettings = (kb: KB) => {
 // Legacy KBs created before PR 5 have an empty creator_id; treat
 // those as tenant-owned (Admin+ may manage) so existing KBs aren't
 // suddenly unmanageable for everyone.
+function resolveKBCardTier(kb: any): 'personal' | 'department' | 'enterprise' | '' {
+  const h = String(kb?.hierarchy || '')
+  if (h === 'personal' || h === 'department' || h === 'enterprise') return h
+  const src = String(kb?.access_source || '')
+  if (src === 'company') return 'enterprise'
+  if (src === 'department') return 'department'
+  if (src === 'personal') return 'personal'
+  return ''
+}
+
+function isSameActiveTenantForKB(kb: any): boolean {
+  const kbTid = Number(kb?.tenant_id || 0)
+  const activeTid = Number(authStore.effectiveTenantId || authStore.currentTenantId || 0)
+  return !kbTid || !activeTid || kbTid === activeTid
+}
+
+function isSameDepartmentAdminForKB(kb: any): boolean {
+  if (!isSameActiveTenantForKB(kb) || !authStore.hasRole('admin')) return false
+  const kbTid = Number(kb?.tenant_id || 0)
+  const memberships = authStore.memberships
+  if (kbTid > 0 && Array.isArray(memberships) && memberships.length > 0) {
+    return memberships.some(
+      (m) => Number(m.tenant_id) === kbTid && (m.role === 'owner' || m.role === 'admin'),
+    )
+  }
+  return true
+}
+
 function canManageKBCard(kb: KB): boolean {
   // Shared-space cards carry the org-share permission; when it exists it is
   // the only signal that counts. A read-only (viewer) or editor share must
@@ -1333,18 +1363,55 @@ function canManageKBCard(kb: KB): boolean {
   // the call anyway (#3098).
   const sharePermission = (kb as any).permission as string | undefined
   if (sharePermission) return permissionCanManageKB(sharePermission)
+  const myPermission = (kb as any).my_permission as string | undefined
+  if (myPermission === 'viewer') return false
+  if (kb.access_source === 'grant') {
+    return myPermission ? permissionCanManageKB(myPermission) : false
+  }
+  if (kb.access_source === 'company' && !authStore.isCompanyAdmin) return false
   // Shared-card shapes that lost their permission field (pin/recents merges)
   // are marked isMine === false; they must not fall through to the local
   // admin/creator fallbacks either.
   if ((kb as any).isMine === false) return false
+  if (!isSameActiveTenantForKB(kb)) return false
+
+  const tier = resolveKBCardTier(kb)
   const userId = authStore.user?.id || ''
+  if (tier === 'enterprise') {
+    return Boolean(authStore.isCompanyAdmin && authStore.hasRole('admin'))
+  }
+  if (tier === 'department') {
+    return Boolean(authStore.isCompanyAdmin || isSameDepartmentAdminForKB(kb))
+  }
+  if (tier === 'personal') {
+    if (myPermission && !permissionCanManageKB(myPermission) && myPermission !== 'editor') return false
+    if (kb.creator_id && userId) {
+      return kb.creator_id === userId && authStore.hasRole('contributor')
+    }
+    return authStore.hasRole('admin')
+  }
+
+  if (myPermission) return permissionCanManageKB(myPermission)
   // A creator demoted to Viewer no longer manages it (access.CreatorRoleFloor).
   if (kb.creator_id && userId && kb.creator_id === userId && authStore.hasRole('contributor')) return true
   return authStore.hasRole('admin')
 }
 
 function canDuplicateKBCard(kb: any): boolean {
-  return authStore.hasRole('contributor') && kb.isMine !== false
+  if (!kb || kb.isMine === false) return false
+  if (kb.permission === 'viewer' || kb.my_permission === 'viewer') return false
+  if (kb.access_source === 'grant') return false
+  const tier = resolveKBCardTier(kb)
+  if (tier === 'enterprise') {
+    return Boolean(authStore.isCompanyAdmin)
+  }
+  if (tier === 'department') {
+    return Boolean(authStore.isCompanyAdmin || isSameDepartmentAdminForKB(kb))
+  }
+  if (tier === 'personal') {
+    return isSameActiveTenantForKB(kb) && authStore.hasRole('contributor')
+  }
+  return isSameActiveTenantForKB(kb) && authStore.hasRole('contributor')
 }
 
 // isMyKb 仅用于卡片右下角徽章在「我创建」与「同空间其他成员创建」之间切换。

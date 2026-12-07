@@ -1128,11 +1128,11 @@ async function submitHumanAdd() {
     const targetDeptId = humanForm.deptTenantId
     const isCreate = humanAddMode.value === 'create' && props.canCreateSystemUser
     const effectiveRole: 'contributor' | 'viewer' | 'admin' =
-      !props.companyAdmin || humanForm.role === 'owner'
-        ? humanForm.role === 'viewer'
+      props.companyAdmin && humanForm.role === 'admin'
+        ? 'admin'
+        : humanForm.role === 'viewer'
           ? 'viewer'
           : 'contributor'
-        : humanForm.role
 
     const res = await addDepartmentMember(targetDeptId, {
       email,

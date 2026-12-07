@@ -658,7 +658,7 @@
             </button>
 
             <button
-              v-if="selectedEmployee.backendUserId"
+              v-if="selectedEmployee.backendUserId && (selectedEmployee.isAI || canAudit || selectedEmployee.backendUserId === authStore.user?.id)"
               type="button"
               class="office-clay-capsule"
               @click="openLedger(selectedEmployee.backendUserId)"
@@ -933,7 +933,7 @@
                 </span>
               </button>
               <button
-                v-if="selectedEmployee.backendUserId"
+                v-if="selectedEmployee.backendUserId && (canAudit || selectedEmployee.backendUserId === authStore.user?.id)"
                 type="button"
                 class="office-clay-cta"
                 @click="openLedger(selectedEmployee.backendUserId)"

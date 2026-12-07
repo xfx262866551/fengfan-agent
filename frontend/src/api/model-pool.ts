@@ -55,24 +55,31 @@ export interface ModelPoolMemberHealth {
   LastError?: string
 }
 
-export function listModelPools(modelType?: ModelPoolType) {
+export interface ModelPoolRequestConfig {
+  headers?: Record<string, string>
+}
+
+export function listModelPools(modelType?: ModelPoolType, config?: ModelPoolRequestConfig) {
   const q = modelType ? `?model_type=${encodeURIComponent(modelType)}` : ''
-  return get<{ success: boolean; data: ModelPool[] }>(`/api/v1/model-pools${q}`)
+  return get<{ success: boolean; data: ModelPool[] }>(`/api/v1/model-pools${q}`, config)
 }
 
-export function createModelPool(payload: {
-  name: string
-  model_type: ModelPoolType
-  is_default?: boolean
-  default_for?: string
-  failure_threshold?: number
-  cooldown_seconds?: number
-}) {
-  return post<{ success: boolean; data: ModelPool }>('/api/v1/model-pools', payload)
+export function createModelPool(
+  payload: {
+    name: string
+    model_type: ModelPoolType
+    is_default?: boolean
+    default_for?: string
+    failure_threshold?: number
+    cooldown_seconds?: number
+  },
+  config?: ModelPoolRequestConfig,
+) {
+  return post<{ success: boolean; data: ModelPool }>('/api/v1/model-pools', payload, config)
 }
 
-export function deleteModelPool(id: string) {
-  return del<{ success: boolean }>(`/api/v1/model-pools/${id}`)
+export function deleteModelPool(id: string, config?: ModelPoolRequestConfig) {
+  return del<{ success: boolean }>(`/api/v1/model-pools/${id}`, undefined, config)
 }
 
 export function updateModelPool(
@@ -85,50 +92,57 @@ export function updateModelPool(
     failure_threshold?: number
     cooldown_seconds?: number
   },
+  config?: ModelPoolRequestConfig,
 ) {
-  return patch<{ success: boolean; data: ModelPool }>(`/api/v1/model-pools/${id}`, payload)
+  return patch<{ success: boolean; data: ModelPool }>(`/api/v1/model-pools/${id}`, payload, config)
 }
 
 export function updatePoolMember(
   poolId: string,
   memberId: string,
   payload: { priority?: number; weight?: number; enabled?: boolean },
+  config?: ModelPoolRequestConfig,
 ) {
   return patch<{ success: boolean; data: ModelPoolMember }>(
     `/api/v1/model-pools/${poolId}/members/${memberId}`,
     payload,
+    config,
   )
 }
 
-export function listPoolMembers(poolId: string) {
-  return get<{ success: boolean; data: ModelPoolMember[] }>(`/api/v1/model-pools/${poolId}/members`)
+export function listPoolMembers(poolId: string, config?: ModelPoolRequestConfig) {
+  return get<{ success: boolean; data: ModelPoolMember[] }>(`/api/v1/model-pools/${poolId}/members`, config)
 }
 
 /** 加入成员。Embedding 池的「同款同维」由后端强校验，不一致返回 400。 */
 export function addPoolMember(
   poolId: string,
   payload: { model_id: string; priority?: number; weight?: number },
+  config?: ModelPoolRequestConfig,
 ) {
   return post<{ success: boolean; data: ModelPoolMember }>(
     `/api/v1/model-pools/${poolId}/members`,
     payload,
+    config,
   )
 }
 
-export function removePoolMember(poolId: string, memberId: string) {
-  return del<{ success: boolean }>(`/api/v1/model-pools/${poolId}/members/${memberId}`)
+export function removePoolMember(poolId: string, memberId: string, config?: ModelPoolRequestConfig) {
+  return del<{ success: boolean }>(`/api/v1/model-pools/${poolId}/members/${memberId}`, undefined, config)
 }
 
-export function getPoolHealth(poolId: string) {
+export function getPoolHealth(poolId: string, config?: ModelPoolRequestConfig) {
   return get<{ success: boolean; data: ModelPoolMemberHealth[] }>(
     `/api/v1/model-pools/${poolId}/health`,
+    config,
   )
 }
 
 /** 手动解除冷却（管理端绿/黄/红徽标旁的一键操作）。 */
-export function clearPoolMemberCooldown(poolId: string, modelId: string) {
+export function clearPoolMemberCooldown(poolId: string, modelId: string, config?: ModelPoolRequestConfig) {
   return post<{ success: boolean }>(
     `/api/v1/model-pools/${poolId}/members/${modelId}/clear-cooldown`,
     {},
+    config,
   )
 }

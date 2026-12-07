@@ -213,17 +213,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@/stores/auth'
+import { get } from '@/utils/request'
 import {
   listCompanyMembers,
   listDepartments,
   type CompanyMember,
   type Department,
 } from '@/api/organization/departments'
-import { listMembers } from '@/api/tenant/members'
 import {
   createBudgetQuota,
   deleteBudgetQuota,
@@ -244,8 +244,13 @@ import {
 const { t } = useI18n()
 const authStore = useAuthStore()
 
-const activeTenantId = computed(
-  () => authStore.selectedTenantId ?? authStore.user?.tenant_id ?? authStore.tenant?.id ?? null,
+const adminScopeTenantId = computed(
+  () => Number(authStore.preferredAdminTenantId || authStore.effectiveTenantId || authStore.currentTenantId) || 0,
+)
+const adminScopeConfig = computed(() =>
+  adminScopeTenantId.value && adminScopeTenantId.value !== Number(authStore.effectiveTenantId)
+    ? { headers: { 'X-Tenant-ID': String(adminScopeTenantId.value) } }
+    : undefined,
 )
 
 const loading = ref(false)
@@ -335,12 +340,14 @@ function progressTheme(status: string): 'error' | 'warning' | 'success' | 'defau
 }
 
 async function loadOptions(perms: BudgetManagePermissions | null) {
-  const tid = activeTenantId.value
+  const tid = adminScopeTenantId.value
   if (!tid || !perms) return
   try {
     const [poolsResp, deptResp] = await Promise.all([
-      listBudgetDowngradePools(tid),
-      listDepartments(),
+      listBudgetDowngradePools(tid, adminScopeConfig.value),
+      adminScopeConfig.value
+        ? get('/api/v1/tenants/departments', adminScopeConfig.value)
+        : listDepartments(),
     ])
     downgradePools.value = poolsResp?.data ?? []
     departments.value =
@@ -350,23 +357,40 @@ async function loadOptions(perms: BudgetManagePermissions | null) {
   }
 
   try {
-    if (perms.can_manage_company) {
-      const mResp = await listCompanyMembers()
+    if (perms.can_manage_company || perms.managed_department_ids?.length) {
+      const mResp = adminScopeConfig.value
+        ? await get('/api/v1/tenants/company-members', adminScopeConfig.value)
+        : await listCompanyMembers()
       const list: CompanyMember[] =
         mResp?.data?.members ?? mResp?.members ?? (Array.isArray(mResp) ? mResp : [])
-      memberOptions.value = list.map((m) => ({
-        user_id: m.user_id,
-        label: [m.username || m.email || m.user_id, m.department_name].filter(Boolean).join(' · '),
+      const filtered = perms.can_manage_company
+        ? list
+        : (() => {
+            const allowedDepts = new Set((perms.managed_department_ids || []).map(Number))
+            return list.filter(
+              (m) => m.department_id != null && allowedDepts.has(Number(m.department_id)),
+            )
+          })()
+      const byUser = new Map<string, { name: string; depts: Set<string> }>()
+      for (const m of filtered) {
+        if (!m?.user_id) continue
+        const name = m.username || m.email || m.user_id
+        const existing = byUser.get(m.user_id)
+        if (existing) {
+          if (m.department_name) existing.depts.add(m.department_name)
+        } else {
+          byUser.set(m.user_id, {
+            name,
+            depts: new Set(m.department_name ? [m.department_name] : []),
+          })
+        }
+      }
+      memberOptions.value = Array.from(byUser.entries()).map(([user_id, info]) => ({
+        user_id,
+        label: [info.name, ...Array.from(info.depts)].filter(Boolean).join(' · '),
       }))
-    } else if (perms.managed_department_ids?.length) {
-      const targetDept = perms.managed_department_ids[0]
-      const mResp = await listMembers(targetDept, { page: 1, page_size: 100 })
-      const list: Array<{ user_id: string; username?: string; email?: string }> =
-        mResp?.data?.members ?? (mResp as { members?: Array<{ user_id: string; username?: string; email?: string }> })?.members ?? []
-      memberOptions.value = list.map((m) => ({
-        user_id: m.user_id,
-        label: m.username || m.email || m.user_id,
-      }))
+    } else {
+      memberOptions.value = []
     }
   } catch {
     memberOptions.value = []
@@ -374,11 +398,11 @@ async function loadOptions(perms: BudgetManagePermissions | null) {
 }
 
 async function loadAll() {
-  const tid = activeTenantId.value
+  const tid = adminScopeTenantId.value
   if (!tid) return
   loading.value = true
   try {
-    const resp = await listBudgetQuotas(tid)
+    const resp = await listBudgetQuotas(tid, adminScopeConfig.value)
     const data = resp?.data
     monthKey.value = data?.month_key ?? ''
     quotas.value = data?.items ?? []
@@ -423,7 +447,7 @@ function openEditDialog(row: BudgetQuotaView) {
 }
 
 async function handleSubmit() {
-  const tid = activeTenantId.value
+  const tid = adminScopeTenantId.value
   if (!tid) return
   const tokenLimit = Math.max(0, Math.trunc(Number(form.monthly_token_limit) || 0))
   const costMicros = yuanToMicros(Number(form.costLimitYuan) || 0)
@@ -446,7 +470,7 @@ async function handleSubmit() {
         over_limit_action: form.over_limit_action,
         downgrade_pool_id: form.over_limit_action === 'downgrade_pool' ? form.downgrade_pool_id : '',
         enabled: form.enabled,
-      })
+      }, adminScopeConfig.value)
       MessagePlugin.success(t('finopsBudget.saveSuccess'))
     } else {
       await createBudgetQuota(tid, {
@@ -459,7 +483,7 @@ async function handleSubmit() {
         over_limit_action: form.over_limit_action,
         downgrade_pool_id: form.over_limit_action === 'downgrade_pool' ? form.downgrade_pool_id : '',
         enabled: form.enabled,
-      })
+      }, adminScopeConfig.value)
       MessagePlugin.success(t('finopsBudget.createSuccess'))
     }
     dialogVisible.value = false
@@ -472,16 +496,20 @@ async function handleSubmit() {
 }
 
 async function handleDelete(row: BudgetQuotaView) {
-  const tid = activeTenantId.value
+  const tid = adminScopeTenantId.value
   if (!tid) return
   try {
-    await deleteBudgetQuota(tid, row.id)
+    await deleteBudgetQuota(tid, row.id, adminScopeConfig.value)
     MessagePlugin.success(t('finopsBudget.deleteSuccess'))
     await loadAll()
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('finopsBudget.saveFailed'))
   }
 }
+
+watch(adminScopeTenantId, () => {
+  void loadAll()
+})
 
 onMounted(loadAll)
 

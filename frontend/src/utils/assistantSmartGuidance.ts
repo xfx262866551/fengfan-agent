@@ -15,6 +15,9 @@ export interface GuidanceIdentity {
   isCompanyAdmin: boolean
   isDepartmentAdmin: boolean
   isAdmin: boolean
+  isContributor?: boolean
+  role?: string
+  hasRole?: (role: 'viewer' | 'contributor' | 'admin' | 'owner') => boolean
 }
 
 export interface GuidanceSeatSummary {
@@ -75,6 +78,7 @@ export interface SmartPromptTemplate {
   key: SmartTemplateKey
   title: string
   minAdmin?: boolean
+  minContributor?: boolean
   topicPlaceholder: string
   slots: readonly SmartTemplateSlot[]
 }
@@ -83,6 +87,7 @@ export const SMART_PROMPT_TEMPLATES: readonly SmartPromptTemplate[] = [
   {
     key: 'docs.submit',
     title: '智能起草并提交公文',
+    minContributor: true,
     topicPlaceholder: '补充公文事由或要点（如：五一值班安排、服务器采购立项）…',
     slots: [
       {
@@ -153,8 +158,48 @@ export const SMART_PROMPT_TEMPLATES: readonly SmartPromptTemplate[] = [
   },
 ]
 
+function resolveStoredActiveRole(): string {
+  try {
+    if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') return ''
+    const rawMemberships = localStorage.getItem('weknora_memberships')
+    if (!rawMemberships) return ''
+    const memberships = JSON.parse(rawMemberships)
+    if (!Array.isArray(memberships)) return ''
+    let tid = localStorage.getItem('weknora_selected_tenant_id') || ''
+    if (!tid) {
+      const rawTenant = localStorage.getItem('weknora_tenant')
+      if (rawTenant) {
+        const parsedTenant = JSON.parse(rawTenant)
+        if (parsedTenant?.id) tid = String(parsedTenant.id)
+      }
+    }
+    if (!tid) return ''
+    const match = memberships.find((m: any) => String(m?.tenant_id) === String(tid))
+    return typeof match?.role === 'string' ? match.role : ''
+  } catch {
+    return ''
+  }
+}
+
+export function hasContributorGuidanceAccess(identity: GuidanceIdentity): boolean {
+  if (identity.isAdmin || identity.isDepartmentAdmin || identity.isCompanyAdmin) return true
+  if (typeof identity.isContributor === 'boolean') return identity.isContributor
+  if (typeof identity.hasRole === 'function') return identity.hasRole('contributor')
+  if (typeof identity.role === 'string' && identity.role) {
+    return identity.role === 'contributor' || identity.role === 'admin' || identity.role === 'owner'
+  }
+  const storedRole = resolveStoredActiveRole()
+  if (storedRole) {
+    return storedRole === 'contributor' || storedRole === 'admin' || storedRole === 'owner'
+  }
+  return false
+}
+
 export function visiblePromptTemplates(identity: GuidanceIdentity): SmartPromptTemplate[] {
-  return SMART_PROMPT_TEMPLATES.filter((tpl) => !tpl.minAdmin || identity.isAdmin)
+  const canWrite = hasContributorGuidanceAccess(identity)
+  return SMART_PROMPT_TEMPLATES.filter(
+    (tpl) => (!tpl.minAdmin || identity.isAdmin) && (!tpl.minContributor || canWrite),
+  )
 }
 
 export function composeGuidedPrompt(
@@ -400,12 +445,21 @@ export function buildContextualQuickActions(input: OfficeGuidanceInput): QuickGu
     })
   }
 
-  chips.push({
-    key: 'tpl.doc_submit',
-    label: '起草公文',
-    prompt: '帮我起草一份标准公文并进入审批',
-    templateKey: 'docs.submit',
-  })
+  if (hasContributorGuidanceAccess(input.identity)) {
+    chips.push({
+      key: 'tpl.doc_submit',
+      label: '起草公文',
+      prompt: '帮我起草一份标准公文并进入审批',
+      templateKey: 'docs.submit',
+    })
+  } else {
+    chips.push({
+      key: 'scene.doc_read',
+      label: '查阅公文规范',
+      prompt: '检索可见知识库中的公文格式与审批流程规范',
+      templateKey: 'kb.ask',
+    })
+  }
 
   if (input.identity.isAdmin) {
     chips.push({
@@ -447,9 +501,15 @@ export function matchLiveDraftIntent(
   if (!q || q.startsWith('/') || /(?:^|\s)@[^\s]*$/.test(q)) return null
 
   if (/公文|通知|请示|纪要|红头|发文|报告|方案/.test(q)) {
+    if (hasContributorGuidanceAccess(identity)) {
+      return {
+        label: '识别到公文写作意图：点此展开「文种 + 文风」智能填空引导',
+        templateKey: 'docs.submit',
+      }
+    }
     return {
-      label: '识别到公文写作意图：点此展开「文种 + 文风」智能填空引导',
-      templateKey: 'docs.submit',
+      label: '当前为只读视角：点此启用「结论 + 制度原文依据」检索公文规范',
+      templateKey: 'kb.ask',
     }
   }
   if (identity.isAdmin && /批示|督办|催办|交办|派单给|跟进/.test(q)) {
@@ -531,37 +591,53 @@ export function resolveEnterpriseWelcome(params: {
 
     if (ctx?.officeCampusView === 'department' && ctx.officeDeptName) {
       const dept = ctx.officeDeptName
+      const canWrite = hasContributorGuidanceAccess(identity)
       return {
-        description: `当前位于「${dept}」数字工作室。助手已感知本部门公开态势，可协助盘点进度、起草公文、检索部门知识库或派发任务。`,
+        description: `当前位于「${dept}」数字工作室。助手已感知本部门公开态势，可协助盘点进度、${canWrite ? '起草公文、' : ''}检索部门知识库或派发任务。`,
         starters: identity.isAdmin
           ? [
               `总结「${dept}」当前人员在岗态势与待回复批示`,
               `帮我起草一份面向「${dept}」的工作通知公文并提交审批`,
               `列出待我审批的公文与待授权的自动化运行`,
             ]
-          : [
-              '列出等我处理的事项和待回复的批示',
-              `检索「${dept}」共享知识库中的核心业务制度与流程`,
-              '帮我按标准公文格式起草一份工作请示报告',
-            ],
+          : canWrite
+            ? [
+                '列出等我处理的事项和待回复的批示',
+                `检索「${dept}」共享知识库中的核心业务制度与流程`,
+                '帮我按标准公文格式起草一份工作请示报告',
+              ]
+            : [
+                '列出等我处理的事项和待回复的批示',
+                `检索「${dept}」共享知识库中的核心业务制度与流程`,
+                '总结本部门当前的人员在岗工作态势',
+              ],
       }
     }
 
+    const canWriteOffice = hasContributorGuidanceAccess(identity)
     return {
       description: identity.isCompanyAdmin
         ? '当前位于企业数字办公室总部沙盘。我可以帮你巡检各部门工作态势、督办批示、审批公文或诊断知识库与运营指标。'
-        : '欢迎回到数字办公室。我可以帮你处理待办批示、循证检索企业知识库、起草标准公文或调度部门共享 AI 数字员工。',
+        : canWriteOffice
+          ? '欢迎回到数字办公室。我可以帮你处理待办批示、循证检索企业知识库、起草标准公文或调度部门共享 AI 数字员工。'
+          : '欢迎回到数字办公室。我可以帮你查看协同待办、循证检索企业知识库或查询本月模型配额用量。',
       starters: identity.isCompanyAdmin
         ? [
             '汇总全公司各部门当前工作态势与待反馈批示概况',
             '列出待我审批的公文，并逐条提炼核心审阅要点',
             '看一下本周全公司 AI 运营统计与零命中知识缺口',
           ]
-        : [
-            '列出等我处理的协同事项和待回复批示',
-            '帮我按 GB/T 9704 规范起草一份通知公文并提交审批',
-            '我这个月用了多少模型 Token 配额？',
-          ],
+        : canWriteOffice
+          ? [
+              '列出等我处理的协同事项和待回复批示',
+              '帮我按 GB/T 9704 规范起草一份通知公文并提交审批',
+              '我这个月用了多少模型 Token 配额？',
+            ]
+          : [
+              '列出等我处理的协同事项和待回复批示',
+              '检索我可见的企业与部门知识库核心制度目录',
+              '我这个月用了多少模型 Token 配额？',
+            ],
     }
   }
 
@@ -575,21 +651,31 @@ export function resolveEnterpriseWelcome(params: {
           '查看我近期已闭环的协同事项记录',
         ],
       }
-    case 'documentWorkflows':
+    case 'documentWorkflows': {
+      const canWriteDoc = hasContributorGuidanceAccess(identity)
       return {
-        description: '当前位于公文与文档工作流中心。我可以按企业标准格式为你起草公文送审，或辅助提炼待审公文的合规风险点。',
+        description: canWriteDoc
+          ? '当前位于公文与文档工作流中心。我可以按企业标准格式为你起草公文送审，或辅助提炼待审公文的合规风险点。'
+          : '当前位于公文与文档工作流中心（只读视角）。我可以协助你查询可见公文的流转状态或检索企业公文格式规范。',
         starters: identity.isAdmin
           ? [
               '列出当前待我审批的公文，逐份总结核心诉求与合规要点',
               '帮我起草一份标准部门工作通知公文并提交审批流',
               '核查近期公文流转中有哪些被退回修改的记录及原因',
             ]
-          : [
-              '帮我按标准公文要素起草一份项目立项请示并进入审批',
-              '查看我提交的公文当前处于哪个审批节点',
-              '起草正式通知公告时需要包含哪些标准格式要素？',
-            ],
+          : canWriteDoc
+            ? [
+                '帮我按标准公文要素起草一份项目立项请示并进入审批',
+                '查看我提交的公文当前处于哪个审批节点',
+                '起草正式通知公告时需要包含哪些标准格式要素？',
+              ]
+            : [
+                '查看当前我可见的公文审批流转状态',
+                '检索企业正式通知公告的标准格式要素与制度规范',
+                '列出等我处理的协同事项和待回复批示',
+              ],
       }
+    }
     case 'knowledgeQuality':
       return {
         description: '当前位于知识质量治理台。我可以协助分析员工点踩反馈根因、定位过期失效文档，并识别高频搜索但零命中的知识盲区。',

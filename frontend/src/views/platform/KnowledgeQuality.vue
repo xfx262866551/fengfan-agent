@@ -161,10 +161,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@/stores/auth'
+import { get, post } from '@/utils/request'
 import { listKnowledgeBases } from '@/api/knowledge-base'
 import {
   FEEDBACK_REASONS,
@@ -173,6 +174,7 @@ import {
   promoteFeedbackToFAQ,
   type PendingFeedbackQueue,
   type PendingFeedbackRow,
+  type PromoteFAQResult,
   type ZeroHitDocList,
 } from '@/api/feedback'
 
@@ -183,6 +185,15 @@ import {
 
 const { t } = useI18n()
 const authStore = useAuthStore()
+
+const targetTenantId = computed(
+  () => Number(authStore.companyRootTenantId || authStore.effectiveTenantId || authStore.currentTenantId) || 0,
+)
+const tenantRequestConfig = computed(() =>
+  targetTenantId.value && targetTenantId.value !== Number(authStore.effectiveTenantId)
+    ? { headers: { 'X-Tenant-ID': String(targetTenantId.value) } }
+    : undefined,
+)
 
 const reasons = FEEDBACK_REASONS
 const activeTab = ref<'queue' | 'zero-hit'>('queue')
@@ -225,15 +236,21 @@ const queueColumns = computed(() => [
 ])
 
 const loadQueue = async () => {
-  const tenantId = authStore.effectiveTenantId
+  const tenantId = targetTenantId.value
   if (!tenantId) return
   loadingQueue.value = true
   try {
-    const resp = await listPendingFeedback(tenantId, {
+    const params = {
       reason: reasonFilter.value || undefined,
       limit: pageSize,
       offset: (page.value - 1) * pageSize,
-    })
+    }
+    const resp = tenantRequestConfig.value
+      ? await get<{ success: boolean; data: PendingFeedbackQueue }>(
+          `/api/v1/tenants/${tenantId}/feedback/pending`,
+          { params, ...tenantRequestConfig.value },
+        )
+      : await listPendingFeedback(tenantId, params)
     forbidden.value = false
     queue.value = resp.data
   } catch (error) {
@@ -281,11 +298,17 @@ const zeroHitColumns = computed(() => [
 ])
 
 const loadZeroHit = async () => {
-  const tenantId = authStore.effectiveTenantId
+  const tenantId = targetTenantId.value
   if (!tenantId) return
   loadingZeroHit.value = true
   try {
-    const resp = await listZeroHitDocs(tenantId, { max_hits: maxHits.value, limit: 200 })
+    const params = { max_hits: maxHits.value, limit: 200 }
+    const resp = tenantRequestConfig.value
+      ? await get<{ success: boolean; data: ZeroHitDocList }>(
+          `/api/v1/tenants/${tenantId}/analytics/zero-hit-docs`,
+          { params, ...tenantRequestConfig.value },
+        )
+      : await listZeroHitDocs(tenantId, params)
     forbidden.value = false
     zeroHit.value = resp.data
   } catch (error) {
@@ -318,7 +341,7 @@ const loadKnowledgeBases = async () => {
   if (kbsLoaded.value) return
   loadingKBs.value = true
   try {
-    const resp = await listKnowledgeBases()
+    const resp = await listKnowledgeBases(undefined, tenantRequestConfig.value)
     const rows = (resp as any)?.data || []
     // 转 FAQ 目标必须过滤为 faq 类型库，避免列出文档/Wiki 库导致提交 400（任务156 审计 P2-1）。
     kbOptions.value = (Array.isArray(rows) ? rows : [])
@@ -347,7 +370,7 @@ const openPromote = async (row: PendingFeedbackRow) => {
 }
 
 const submitPromote = async () => {
-  const tenantId = authStore.effectiveTenantId
+  const tenantId = targetTenantId.value
   const { feedbackId, question, answer, kb_id: kbId } = promoteForm.value
   if (!tenantId) return
   if (!question.trim() || !answer.trim() || !kbId) {
@@ -356,11 +379,20 @@ const submitPromote = async () => {
   }
   promoting.value = true
   try {
-    await promoteFeedbackToFAQ(tenantId, feedbackId, {
+    const payload = {
       kb_id: kbId,
       question: question.trim(),
       answer: answer.trim(),
-    })
+    }
+    if (tenantRequestConfig.value) {
+      await post<PromoteFAQResult>(
+        `/api/v1/tenants/${tenantId}/feedback/${feedbackId}/promote-faq`,
+        payload,
+        tenantRequestConfig.value,
+      )
+    } else {
+      await promoteFeedbackToFAQ(tenantId, feedbackId, payload)
+    }
     MessagePlugin.success(t('knowledgeQuality.promoteSuccess'))
     promoteVisible.value = false
     await loadQueue()
@@ -402,6 +434,11 @@ const expiryLabel = (value: string | null | undefined) => {
 const reloadAll = async () => {
   await Promise.all([loadQueue(), loadZeroHit()])
 }
+
+watch(targetTenantId, () => {
+  kbsLoaded.value = false
+  void reloadAll()
+})
 
 onMounted(reloadAll)
 </script>

@@ -361,3 +361,40 @@ export async function reviewPromptCandidate(
   )
   return resp?.data ?? resp
 }
+
+export interface EvalTargetPromptVersionItem {
+  version: number
+  label: string
+  status: string
+}
+
+export interface EvalTargetAgentItem {
+  id: string
+  name: string
+  tenant_id: number
+  tenant_name: string
+  prompt_versions: EvalTargetPromptVersionItem[]
+}
+
+export interface EvalTargetWorkflowItem {
+  id: string
+  name: string
+  version: number
+  status: string
+  tenant_id: number
+  tenant_name: string
+}
+
+export interface EvalTargetCatalog {
+  agents: EvalTargetAgentItem[]
+  workflows: EvalTargetWorkflowItem[]
+}
+
+export async function getEvalTargetCatalog(): Promise<EvalTargetCatalog> {
+  const resp: any = await get('/api/v1/eval/target-catalog')
+  const data = resp?.data ?? resp
+  return {
+    agents: Array.isArray(data?.agents) ? data.agents : [],
+    workflows: Array.isArray(data?.workflows) ? data.workflows : [],
+  }
+}

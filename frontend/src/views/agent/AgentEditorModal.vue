@@ -1979,10 +1979,14 @@
         </div>
       </div>
 
-      <!-- 共享管理（仅编辑模式且非内置智能体） -->
-      <div v-if="editorMode === 'edit' && editorAgent?.id && !editorAgent?.is_builtin"
-        v-show="currentSection === 'share'" class="section">
-        <AgentShareSettings :agent-id="editorAgent.id" :agent="editorAgent" />
+      <!-- 共享管理（仅可写编辑模式且非内置智能体，按需挂载防只读 403） -->
+      <div v-if="!props.readOnly && currentSection === 'share' && editorMode === 'edit' && editorAgent?.id && !editorAgent?.is_builtin"
+        class="section">
+        <AgentShareSettings
+          v-if="!props.readOnly && currentSection === 'share' && editorMode === 'edit' && editorAgent?.id && !editorAgent?.is_builtin"
+          :agent-id="editorAgent.id"
+          :agent="editorAgent"
+        />
         <AgentApiReferencePanel :agent-id="editorAgent.id" />
       </div>
     </div>
@@ -3096,8 +3100,8 @@ const navItems = computed(() => {
     items.push({ key: 'mcp', icon: 'server', label: t('agentEditor.mcp.label') });
     items.push({ key: 'skills', icon: SKILL_ICON, label: t('agent.editor.skillsConfig') });
   }
-  // 发布（仅编辑模式）
-  if (editorMode.value === 'edit' && editorAgent.value?.id && !editorAgent.value?.is_builtin && !authStore.isLiteMode) {
+  // 发布（仅非只读编辑模式）
+  if (!props.readOnly && editorMode.value === 'edit' && editorAgent.value?.id && !editorAgent.value?.is_builtin && !authStore.isLiteMode) {
     items.push({ key: 'share', icon: 'share', label: t('knowledgeEditor.sidebar.share') });
   }
   return items;

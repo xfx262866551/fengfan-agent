@@ -112,11 +112,15 @@ export interface ModelConfig {
   deleted_at?: string | null;
 }
 
+export interface ModelRequestConfig {
+  headers?: Record<string, string>;
+}
+
 // 复制模型（任务85 方案 C）：name 必填，是新模型的行名兼调用名；
 // display_name 省略时后端默认与 name 相同。凭证从源记录复制。
-export function copyModelConfig(id: string, name: string): Promise<ModelConfig> {
+export function copyModelConfig(id: string, name: string, config?: ModelRequestConfig): Promise<ModelConfig> {
   return new Promise((resolve, reject) => {
-    post(`/api/v1/models/${id}/copy`, { name })
+    post(`/api/v1/models/${id}/copy`, { name }, config)
       .then((response: any) => {
         if (response.success && response.data) {
           resolve(response.data);
@@ -132,9 +136,9 @@ export function copyModelConfig(id: string, name: string): Promise<ModelConfig> 
 }
 
 // 创建模型
-export function createModel(data: ModelConfig): Promise<ModelConfig> {
+export function createModel(data: ModelConfig, config?: ModelRequestConfig): Promise<ModelConfig> {
   return new Promise((resolve, reject) => {
-    post('/api/v1/models', data)
+    post('/api/v1/models', data, config)
       .then((response: any) => {
         if (response.success && response.data) {
           resolve(response.data);
@@ -150,10 +154,10 @@ export function createModel(data: ModelConfig): Promise<ModelConfig> {
 }
 
 // 获取模型列表
-export function listModels(type?: string): Promise<ModelConfig[]> {
+export function listModels(type?: string, config?: ModelRequestConfig): Promise<ModelConfig[]> {
   return new Promise((resolve, reject) => {
     const url = `/api/v1/models`;
-    get(url)
+    get(url, config)
       .then((response: any) => {
         if (response.success && response.data) {
           if (type) {
@@ -179,9 +183,9 @@ export function listModels(type?: string): Promise<ModelConfig[]> {
 }
 
 // 获取单个模型
-export function getModel(id: string): Promise<ModelConfig> {
+export function getModel(id: string, config?: ModelRequestConfig): Promise<ModelConfig> {
   return new Promise((resolve, reject) => {
-    get(`/api/v1/models/${id}`)
+    get(`/api/v1/models/${id}`, config)
       .then((response: any) => {
         if (response.success && response.data) {
           resolve(response.data);
@@ -197,9 +201,9 @@ export function getModel(id: string): Promise<ModelConfig> {
 }
 
 // 更新模型
-export function updateModel(id: string, data: Partial<ModelConfig>): Promise<ModelConfig> {
+export function updateModel(id: string, data: Partial<ModelConfig>, config?: ModelRequestConfig): Promise<ModelConfig> {
   return new Promise((resolve, reject) => {
-    put(`/api/v1/models/${id}`, data)
+    put(`/api/v1/models/${id}`, data, config)
       .then((response: any) => {
         if (response.success && response.data) {
           resolve(response.data);
@@ -216,9 +220,9 @@ export function updateModel(id: string, data: Partial<ModelConfig>): Promise<Mod
 
 // 设为工作区默认模型（任务83/A64⑦）。只提交默认标记（default-only PUT），
 // 不携带 name/parameters，避免整行覆盖把接入配置清空。同类型旧默认由后端取消。
-export function setModelDefault(id: string, isDefault = true): Promise<ModelConfig> {
+export function setModelDefault(id: string, isDefault = true, config?: ModelRequestConfig): Promise<ModelConfig> {
   return new Promise((resolve, reject) => {
-    put(`/api/v1/models/${id}`, { is_default: isDefault })
+    put(`/api/v1/models/${id}`, { is_default: isDefault }, config)
       .then((response: any) => {
         if (response.success && response.data) {
           resolve(response.data);
@@ -234,9 +238,9 @@ export function setModelDefault(id: string, isDefault = true): Promise<ModelConf
 }
 
 // 删除模型
-export function deleteModel(id: string): Promise<void> {
+export function deleteModel(id: string, config?: ModelRequestConfig): Promise<void> {
   return new Promise((resolve, reject) => {
-    del(`/api/v1/models/${id}`)
+    del(`/api/v1/models/${id}`, undefined, config)
       .then((response: any) => {
         if (response.success) {
           resolve();
@@ -324,16 +328,18 @@ export interface ModelCredentialsResponse {
 export async function putModelCredentials(
   id: string,
   body: Partial<Record<ModelCredentialField, string>>,
+  config?: ModelRequestConfig,
 ): Promise<ModelCredentialsResponse> {
-  const response: any = await put(`/api/v1/models/${id}/credentials`, body)
+  const response: any = await put(`/api/v1/models/${id}/credentials`, body, config)
   return (response.data ?? response) as ModelCredentialsResponse
 }
 
 export async function deleteModelCredentialField(
   id: string,
   field: ModelCredentialField,
+  config?: ModelRequestConfig,
 ): Promise<void> {
-  await del(`/api/v1/models/${id}/credentials/${field}`)
+  await del(`/api/v1/models/${id}/credentials/${field}`, undefined, config)
 }
 
 export interface InitializeWeKnoraCloudRequest {

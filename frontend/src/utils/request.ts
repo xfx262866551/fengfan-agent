@@ -95,7 +95,8 @@ instance.interceptors.request.use(
     // 换之后只有第一批请求带 X-Tenant-ID"调成永久状态。
     // 后端 IsTenantAccessible 已经允许 header 指向 home 空间（自家），
     // 所以无脑附不会引入新风险。
-    if (!isEmbedAuth && !isEmbedPath) {
+    const explicitTenantId = config.headers?.['X-Tenant-ID'] ?? config.headers?.['x-tenant-id'];
+    if (!isEmbedAuth && !isEmbedPath && !explicitTenantId) {
       const selectedTenantId = localStorage.getItem('weknora_selected_tenant_id');
       if (selectedTenantId) {
         config.headers["X-Tenant-ID"] = selectedTenantId;
@@ -115,7 +116,17 @@ instance.interceptors.request.use(
 // must surface to the page (e.g. expired token), not trigger the
 // refresh-then-redirect-to-login flow (issue #1617). '/auth/register' already
 // covers '/auth/register-by-invite' via substring match.
-const PUBLIC_AUTH_PATHS = ['/auth/auto-setup', '/auth/login', '/auth/register', '/auth/oidc/', '/auth/invitations/lookup', '/api/v1/embed/'];
+const PUBLIC_AUTH_PATHS = [
+  '/auth/auto-setup',
+  '/auth/login',
+  '/auth/register',
+  '/auth/oidc/',
+  '/auth/dingtalk/callback',
+  '/auth/feishu/callback',
+  '/auth/wecom/callback',
+  '/auth/invitations/lookup',
+  '/api/v1/embed/',
+];
 
 function isPublicAuthRequest(url?: string): boolean {
   if (!url) return false;
@@ -159,13 +170,17 @@ instance.interceptors.response.use(
       }
     }
 
-    // 公开接口（auto-setup / login / register / oidc）的 401 不走 refresh 逻辑，直接返回错误
+    // 公开接口（auto-setup / login / register / oidc / IM SSO callback）的 401/403 不走 refresh 逻辑，直接返回错误并保留 reason 等扩展字段
     if ((error.response.status === 401 || error.response.status === 403) && isPublicAuthRequest(originalRequest?.url)) {
       const { status, data } = error.response;
-      const msg = typeof data === 'object'
+      const msg = typeof data === 'object' && data !== null
         ? (typeof data?.error === 'string' ? data.error : (data?.error?.message || data?.message))
         : data;
-      return Promise.reject(withHttpStatus({ status, message: msg || t('error.invalidCredentials') }, status));
+      return Promise.reject(withHttpStatus({
+        ...(typeof data === 'object' && data !== null ? data : {}),
+        status,
+        message: msg || t('error.invalidCredentials'),
+      }, status));
     }
 
     // Embed 调试页/挂件：无 JWT 时直接拒绝，勿走 refresh → /login
@@ -236,9 +251,10 @@ export function get<T = any>(url: string, config?: any): Promise<WithStatus<T>> 
   return instance.get<T>(url, config) as unknown as Promise<WithStatus<T>>;
 }
 
-export async function getDown(url: string): Promise<Blob> {
+export async function getDown(url: string, config?: any): Promise<Blob> {
   const res = await instance.get<Blob>(url, {
     responseType: "blob",
+    ...(config || {}),
   }) as unknown as Blob;
   return res
 }
@@ -287,6 +303,9 @@ export function patch<T = any>(url: string, data = {}, config?: any): Promise<Wi
   return instance.patch<T>(url, data, config) as unknown as Promise<WithStatus<T>>;
 }
 
-export function del<T = any>(url: string, data?: any): Promise<WithStatus<T>> {
-  return instance.delete<T>(url, { data }) as unknown as Promise<WithStatus<T>>;
+export function del<T = any>(url: string, data?: any, config?: any): Promise<WithStatus<T>> {
+  return instance.delete<T>(url, {
+    ...(config || {}),
+    ...(data !== undefined ? { data } : {}),
+  }) as unknown as Promise<WithStatus<T>>;
 }

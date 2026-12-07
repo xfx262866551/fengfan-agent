@@ -200,6 +200,7 @@ const props = defineProps<{
   visible: boolean
   workflowId: string
   graph: WorkflowGraph
+  selectedRunId?: string
   beforeRun?: () => Promise<string | null>
   readOnly?: boolean
 }>()
@@ -286,12 +287,16 @@ watch(
 )
 
 watch(
-  () => props.visible,
-  (open) => {
-    if (open && props.workflowId) {
+  () => [props.visible, props.workflowId, props.selectedRunId] as const,
+  ([open, wfId, targetRunId]) => {
+    if (open && wfId) {
       void refreshHistory()
+      if (targetRunId && currentRun.value?.id !== targetRunId) {
+        void selectHistoryRun(targetRunId)
+      }
     }
   },
+  { immediate: true },
 )
 
 const pendingApprovalNodes = computed(() =>

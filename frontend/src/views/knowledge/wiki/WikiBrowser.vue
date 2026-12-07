@@ -331,7 +331,7 @@
                   <template v-for="item in activeTreeRows" :key="item.rowKey">
                     <div v-if="item.kind === 'directory'"
                       :class="['wiki-directory-item', { 'wiki-directory-item--drop': dropTargetKey === item.pathKey }]"
-                      :style="{ '--wiki-tree-depth': item.depth }" :draggable="editingFolderId !== item.folderId"
+                      :style="{ '--wiki-tree-depth': item.depth }" :draggable="props.canEdit && editingFolderId !== item.folderId"
                       @click="toggleDirectory(item.pathKey)"
                       @dragstart="onFolderDragStart($event, item.folderId, item.path)" @dragend="onPageDragEnd"
                       @dragover.prevent.stop="onDirectoryDragOver($event, item.pathKey)"
@@ -347,7 +347,7 @@
                         <span class="wiki-directory-title">{{ item.label }}</span>
                         <div class="wiki-tree-trailing">
                           <span class="wiki-directory-count">{{ item.count }}</span>
-                          <WikiFolderActions v-if="item.folderId" :name="item.label" :page-count="item.count"
+                          <WikiFolderActions v-if="props.canEdit && item.folderId" :name="item.label" :page-count="item.count"
                             :has-children="item.hasChildren"
                             @create="(name: string) => createFolder(item.folderId, item.path, name)"
                             @rename="() => startRenameFolder(item.folderId, item.label)"
@@ -366,7 +366,7 @@
                     </div>
                     <div v-else
                       :class="['wiki-page-item', 'wiki-page-item--tree', { active: selectedPage?.id === item.page.id }]"
-                      :style="{ '--wiki-tree-depth': item.depth }" :title="item.page.title" draggable="true"
+                      :style="{ '--wiki-tree-depth': item.depth }" :title="item.page.title" :draggable="props.canEdit"
                       @click="selectPage(item.page)" @dragstart="onPageDragStart($event, item.page)"
                       @dragend="onPageDragEnd">
                       <t-icon :name="getPageIcon(item.page)"
@@ -738,7 +738,7 @@
                   <t-icon name="arrow-right-circle" style="margin-right: 4px;" />{{
                     $t('knowledgeEditor.wikiBrowser.issueGoFix') }}
                 </span>
-                <span class="wiki-issue-popup-action" style="color: var(--td-text-color-placeholder);"
+                <span v-if="props.canEdit" class="wiki-issue-popup-action" style="color: var(--td-text-color-placeholder);"
                   @click="handleGlobalIssueIgnore(issue.id)">{{ $t('knowledgeEditor.wikiBrowser.issueIgnore') }}</span>
               </div>
             </div>
@@ -1129,6 +1129,7 @@ async function navigateToSlugAndFix(slug: string) {
 }
 
 async function handleGlobalIssueIgnore(issueId: string) {
+  if (!props.canEdit) return
   try {
     await updateWikiIssueStatus(props.knowledgeBaseId, issueId, 'ignored')
     // Refresh list
@@ -2428,12 +2429,13 @@ function primeDragData(e: DragEvent) {
 }
 
 function onPageDragStart(e: DragEvent, page: WikiPage) {
+  if (!props.canEdit) return
   draggedItem.value = { kind: 'page', page }
   primeDragData(e)
 }
 
 function onFolderDragStart(e: DragEvent, folderId: string, path: string[]) {
-  if (!folderId) return
+  if (!props.canEdit || !folderId) return
   draggedItem.value = { kind: 'folder', folderId, path }
   primeDragData(e)
 }
@@ -2444,7 +2446,7 @@ function onPageDragEnd() {
 }
 
 function onDirectoryDragOver(e: DragEvent, pathKey: string) {
-  if (!draggedItem.value) return
+  if (!props.canEdit || !draggedItem.value) return
   if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
   dropTargetKey.value = pathKey
 }
@@ -2453,7 +2455,7 @@ function onDirectoryDragOver(e: DragEvent, pathKey: string) {
 // dragover from bubbling here, so reaching this handler means the cursor is
 // over empty list space (or a page row) — i.e. a "move to root" target.
 function onRootDragOver(e: DragEvent) {
-  if (!draggedItem.value) return
+  if (!props.canEdit || !draggedItem.value) return
   if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
   dropTargetKey.value = '__root__'
 }
@@ -2474,7 +2476,7 @@ function onDropOnDirectory(e: DragEvent, folderId: string, path: string[]) {
   const item = draggedItem.value
   draggedItem.value = null
   dropTargetKey.value = ''
-  if (!item) return
+  if (!props.canEdit || !item) return
   const targetPath = path.join('/')
 
   if (item.kind === 'page') {
@@ -2505,7 +2507,7 @@ function cancelPendingMove() {
 async function confirmPendingMove() {
   const move = pendingMove.value
   pendingMove.value = null
-  if (!move) return
+  if (!props.canEdit || !move) return
   const { item, folderId } = move
 
   if (item.kind === 'page') {

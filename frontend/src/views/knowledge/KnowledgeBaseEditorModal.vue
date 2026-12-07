@@ -587,13 +587,13 @@
         />
       </div>
 
-      <!-- 文档过期检索策略（任务177/A88：仅编辑模式；写权限同由层级写门判定） -->
-      <div v-if="editorMode === 'edit' && activeKbId && currentSection === 'expiryPolicy'" class="section">
+      <!-- 文档过期检索策略（任务177/A88：仅编辑模式；无写权限时不挂载该页签） -->
+      <div v-if="editorMode === 'edit' && activeKbId && canManageAliases && currentSection === 'expiryPolicy'" class="section">
         <ExpiryPolicySettings :kb-id="activeKbId" :can-write="canManageAliases" />
       </div>
 
-      <!-- 只读知识门户（任务179/A90：个人库禁发，面板内也提前告知） -->
-      <div v-if="editorMode === 'edit' && activeKbId && currentSection === 'portal'" class="section">
+      <!-- 只读知识门户（任务179/A90：仅具备写权限时挂载，个人库在面板内提前告知禁发） -->
+      <div v-if="editorMode === 'edit' && activeKbId && canManageAliases && currentSection === 'portal'" class="section">
         <PortalSettings
           :kb-id="activeKbId"
           :can-write="canManageAliases"
@@ -704,6 +704,7 @@ import { copyWithToast } from '@/utils/clipboard'
 import { useEditorResourcesStore } from '@/stores/editorResources'
 import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
+import { useOrganizationStore } from '@/stores/organization'
 import { listDepartments } from '@/api/organization/departments'
 import KBModelConfig from './settings/KBModelConfig.vue'
 import KBParserSettings from './settings/KBParserSettings.vue'
@@ -725,6 +726,7 @@ import AssistantActionButton from '@/components/assistant/AssistantActionButton.
 
 const uiStore = useUIStore()
 const authStore = useAuthStore()
+const orgStore = useOrganizationStore()
 const chatResources = useChatResourcesStore()
 const editorResources = useEditorResourcesStore()
 const { t, te } = useI18n()
@@ -821,33 +823,44 @@ const dsCount = ref(0)
 // only tenant Admin+ can mutate their share settings.
 const kbCreatorId = ref<string>('')
 const kbTenantId = ref<number>(0)
+const kbMyPermission = ref<string>('')
 // KB tier (personal/department/enterprise) from the detail response; the share
 // panel uses it to hide "editable" for enterprise KBs (A32③).
 const kbHierarchy = ref<string>('')
 
+const isViaShare = computed(() => {
+  if (!activeKbId.value) return false
+  return orgStore.sharedKnowledgeBases.some((s) => s.knowledge_base?.id === activeKbId.value)
+})
+
+const isSameActiveTenant = computed(() => {
+  const activeTid = Number(authStore.effectiveTenantId || authStore.currentTenantId || 0)
+  const targetTid = Number(kbTenantId.value || 0)
+  return !targetTid || !activeTid || targetTid === activeTid
+})
+
 // Backend gate for /knowledge-bases/:id/shares (POST/PUT/DELETE) is
-// g.OwnedKBOrAdmin(): only the KB creator or tenant Admin+ may mutate
-// shares. Org-admins on a shared KB do NOT pass this guard, so they
-// would only see 403s if we let them try. Mirror the matrix here so
-// the buttons disappear instead of failing.
+// g.OwnedKBOrAdmin() within the KB's home tenant, and organization shares do
+// not apply to personal KBs or cross-share views.
 const canShareKB = computed(() => {
   if (!activeKbId.value) return false
+  if (!isSameActiveTenant.value || kbHierarchy.value === 'personal' || isViaShare.value) return false
+  if (kbMyPermission.value === 'viewer') return false
   const userId = authStore.user?.id || ''
-  if (kbCreatorId.value && userId && kbCreatorId.value === userId) return true
+  if (kbCreatorId.value && userId && kbCreatorId.value === userId && authStore.hasRole('contributor')) return true
   return authStore.hasRole('admin')
 })
 
-// 任务176/A87：实体别名词表的写权限。服务端用层级写门判定（公司库仅公司管理员、
-// 部门库仅该部门管理员、个人库仅本人）。这里按同一口径预判，只为不让普通成员
-// 点到必然 403 的按钮——真正的权威判定仍在服务端。
+// 任务176/A87：实体别名词表 / 过期策略 / 只读门户的写权限。服务端用层级写门判定
+// （公司库仅公司管理员、部门库仅该部门管理员、个人库仅本人）。
 const canManageAliases = computed(() => {
-  if (!activeKbId.value) return false
-  const activeTid = Number(authStore.effectiveTenantId || authStore.currentTenantId || 0)
+  if (!activeKbId.value || isViaShare.value || kbMyPermission.value === 'viewer') return false
+  const sameTenant = isSameActiveTenant.value
   const targetTid = Number(kbTenantId.value || 0)
-  const sameTenant = !targetTid || !activeTid || targetTid === activeTid
+  const userId = authStore.user?.id || ''
   switch (kbHierarchy.value) {
     case 'personal':
-      return sameTenant && Boolean(kbCreatorId.value) && kbCreatorId.value === (authStore.user?.id || '')
+      return sameTenant && Boolean(kbCreatorId.value) && kbCreatorId.value === userId && authStore.hasRole('contributor')
     case 'department': {
       if (!sameTenant || !authStore.hasRole('admin')) return false
       const memberships = (authStore as any).memberships
@@ -861,7 +874,7 @@ const canManageAliases = computed(() => {
     case 'enterprise':
       return sameTenant && authStore.hasRole('admin') && authStore.isCompanyAdmin
     default:
-      return false
+      return sameTenant && ((Boolean(kbCreatorId.value) && kbCreatorId.value === userId && authStore.hasRole('contributor')) || authStore.hasRole('admin'))
   }
 })
 
@@ -959,11 +972,11 @@ const navItems = computed(() => {
       // 任务176/A87：实体别名词表。普通成员也进得来（看得到检索怎么扩展），
       // 但面板内的写操作会由服务端层级写门返回 403。
       items.push({ key: 'entityAliases', icon: 'share', label: t('entityAlias.navTitle') })
-      // 任务177/A88：过期检索策略。与别名同组（都属于检索行为配置）。
-      items.push({ key: 'expiryPolicy', icon: 'time', label: t('expiryPolicy.navTitle') })
-      // 任务179/A90：只读知识门户。个人库在这里也能进来看到「禁发」说明，
-      // 与服务端 403 的口径一致（不让管理员点下去才撞墙）。
-      items.push({ key: 'portal', icon: 'link', label: t('portalSettings.title') })
+      if (canManageAliases.value) {
+        // 任务177/A88 & 任务179/A90：仅具备写权限时暴露并挂载过期检索策略与只读知识门户配置。
+        items.push({ key: 'expiryPolicy', icon: 'time', label: t('expiryPolicy.navTitle') })
+        items.push({ key: 'portal', icon: 'link', label: t('portalSettings.title') })
+      }
     }
   }
   if (editorMode.value === 'edit' && activeKbId.value && !authStore.isLiteMode) {
@@ -1069,7 +1082,7 @@ async function loadHierarchyIdentity() {
 watch(
   () => authStore.effectiveTenantId,
   (nextTid) => {
-    if (editorMode.value === 'create') {
+    if (editorMode.value !== 'edit') {
       kbScopeTenantId.value = Number(nextTid || authStore.currentTenantId || 0)
       void loadHierarchyIdentity()
     }
@@ -1295,6 +1308,7 @@ const loadKBData = async (
     kbCreatorId.value = (kb as any).creator_id || ''
     kbTenantId.value = Number((kb as any).tenant_id || 0)
     kbHierarchy.value = String((kb as any).hierarchy || '')
+    kbMyPermission.value = String((kb as any).my_permission || '')
     // 任务176/A87：实体别名词表按 (tenant_id, kb_id) 定位行。
     if ((kb as any).tenant_id) kbScopeTenantId.value = Number((kb as any).tenant_id)
 

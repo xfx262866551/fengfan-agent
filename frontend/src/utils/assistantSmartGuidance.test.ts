@@ -11,6 +11,7 @@ import {
 } from './assistantSmartGuidance.ts'
 
 const adminIdentity = { isCompanyAdmin: true, isDepartmentAdmin: false, isAdmin: true }
+const contributorIdentity = { isCompanyAdmin: false, isDepartmentAdmin: false, isAdmin: false, isContributor: true }
 const viewerIdentity = { isCompanyAdmin: false, isDepartmentAdmin: false, isAdmin: false }
 
 test('智能态势简报：存在未回复批示时对管理员主动浮出待办督办提醒，普通员工不越权展示督办', () => {
@@ -42,11 +43,17 @@ test('智能态势简报：存在未回复批示时对管理员主动浮出待�
   assert.equal(viewerBrief.badge, '研发部')
 })
 
-test('智能快捷胶囊与结构化模板：严格遵守 RBAC，普通员工绝不出现真人下批示模板', () => {
+test('智能快捷胶囊与结构化模板：严格遵守 RBAC，普通员工绝不出现真人下批示模板，viewer 仅展示只读引导', () => {
   const viewerTemplates = visiblePromptTemplates(viewerIdentity)
   assert.ok(!viewerTemplates.some((t) => t.key === 'office.directive'))
-  assert.ok(viewerTemplates.some((t) => t.key === 'docs.submit'))
+  assert.ok(!viewerTemplates.some((t) => t.key === 'docs.submit'))
   assert.ok(viewerTemplates.some((t) => t.key === 'ai.delegate'))
+  assert.ok(viewerTemplates.some((t) => t.key === 'kb.ask'))
+
+  const contributorTemplates = visiblePromptTemplates(contributorIdentity)
+  assert.ok(!contributorTemplates.some((t) => t.key === 'office.directive'))
+  assert.ok(contributorTemplates.some((t) => t.key === 'docs.submit'))
+  assert.ok(contributorTemplates.some((t) => t.key === 'ai.delegate'))
 
   const viewerChips = buildContextualQuickActions({
     identity: viewerIdentity,
@@ -73,8 +80,10 @@ test('交互式填空槽位拼装与输入实时意图识别准确工作', () =>
   assert.match(docPrompt, /【请示报告】/)
   assert.match(docPrompt, /采购两台研发推理服务器/)
 
-  const hint = matchLiveDraftIntent('帮我写一份放假通知', viewerIdentity)
-  assert.equal(hint?.templateKey, 'docs.submit')
+  const viewerHint = matchLiveDraftIntent('帮我写一份放假通知', viewerIdentity)
+  assert.equal(viewerHint?.templateKey, 'kb.ask')
+  const contributorHint = matchLiveDraftIntent('帮我写一份放假通知', contributorIdentity)
+  assert.equal(contributorHint?.templateKey, 'docs.submit')
   assert.equal(matchLiveDraftIntent('给同事发一条督办批示', viewerIdentity), null)
   assert.equal(matchLiveDraftIntent('给同事发一条督办批示', adminIdentity)?.templateKey, 'office.directive')
 })

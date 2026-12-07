@@ -39,7 +39,7 @@
             {{ $t('modelCatalog.title') }}
           </t-button>
           <t-button
-            v-if="authStore.hasRole('admin')"
+            v-if="canManageWorkspaceModels"
             type="button"
             theme="default"
             variant="text"
@@ -50,7 +50,7 @@
             <template #icon><play-circle-icon /></template>
             {{ $t('modelSettings.actions.debugModel') }}
           </t-button>
-          <t-button v-if="authStore.hasRole('admin')" theme="default" variant="text" size="small"
+          <t-button v-if="canManageWorkspaceModels" theme="default" variant="text" size="small"
             class="model-header-action" @click="openAddDialog">
             <template #icon><add-icon /></template>
             {{ $t('modelSettings.actions.addModel') }}
@@ -84,7 +84,7 @@
           <t-empty :description="$t('common.noResult')" />
           <t-button variant="outline" @click="modelQuery = ''">{{ $t('common.clear') }}</t-button>
         </div>
-        <div v-else-if="!loading && filteredModels.length === 0 && !authStore.hasRole('admin')" class="empty-state">
+        <div v-else-if="!loading && filteredModels.length === 0 && !canManageWorkspaceModels" class="empty-state">
           <t-empty :description="emptyHint" />
         </div>
         <div v-else-if="!loading" class="model-grid">
@@ -172,7 +172,7 @@
             </div>
           </div>
           <button
-            v-if="authStore.hasRole('admin')"
+            v-if="canManageWorkspaceModels"
             type="button"
             class="model-card model-card--add"
             data-guide="settings-add-model"
@@ -596,6 +596,17 @@ const isWorkspaceDefault = (model: any): boolean => {
   return (model.defaultFor || []).includes(nativeType) || model.isDefault === true
 }
 
+const canManageWorkspaceModels = computed(
+  () => authStore.isCompanyAdmin || authStore.hasRole('admin'),
+)
+const rootModelRequestConfig = computed(() =>
+  authStore.isCompanyAdmin &&
+  authStore.companyRootTenantId &&
+  Number(authStore.companyRootTenantId) !== Number(authStore.effectiveTenantId)
+    ? { headers: { 'X-Tenant-ID': String(authStore.companyRootTenantId) } }
+    : undefined,
+)
+
 const settingDefaultModelId = ref<string | null>(null)
 
 // 「设为默认」只提交默认标记（default-only PUT），不动接入配置。
@@ -604,7 +615,7 @@ const setAsDefault = async (model: any) => {
   if (!authStore.isCompanyAdmin || !model?.id || settingDefaultModelId.value) return
   settingDefaultModelId.value = model.id
   try {
-    await setModelDefaultAPI(model.id)
+    await setModelDefaultAPI(model.id, true, rootModelRequestConfig.value)
     MessagePlugin.success(t('modelSettings.toasts.defaultSet'))
     await loadModels()
   } catch (error: any) {
@@ -647,7 +658,7 @@ const loadModels = async () => {
   // 厂商图标 / 本地化名称来自目录 store；与模型列表并行加载，失败不影响卡片渲染。
   void providersStore.ensureLoaded('').catch(() => {})
   try {
-    const models = await listModels()
+    const models = await listModels(undefined, rootModelRequestConfig.value)
     allModels.value = models
     // 设置页自己 listModels 之后立刻写回空间级缓存。否则对话输入栏 /
     // 智能体编辑器会继续拿 60s TTL 里的旧 context_window，刷新页面才对。
@@ -670,7 +681,7 @@ const openAddDialog = () => {
 // Tenant Admin+ manages tenant models; only SystemAdmin manages shared
 // built-in models. The backend repeats this distinction authoritatively.
 const canEditModel = (model: any) =>
-  model.isBuiltin ? authStore.isSystemAdmin : authStore.hasRole('admin')
+  model.isBuiltin ? authStore.isSystemAdmin : canManageWorkspaceModels.value
 
 const isModelCardClickable = (model: any) => canEditModel(model)
 
@@ -679,7 +690,7 @@ const canManageModel = (model: any) => canEditModel(model)
 // Built-in lifecycle remains deployment-managed (YAML / SQL). The UI only
 // exposes configuration and credential editing to SystemAdmin.
 const canDeleteModel = (model: any) =>
-  authStore.hasRole('admin') && !model.isBuiltin
+  canManageWorkspaceModels.value && !model.isBuiltin
 
 const onModelCardClick = (event: Event, type: ModelType, model: any) => {
   if (!isModelCardClickable(model)) return
@@ -699,7 +710,7 @@ const editModel = (type: ModelType, model: any) => {
     MessagePlugin.warning(t('modelSettings.toasts.builtinCannotEdit'))
     return
   }
-  if (!model.isBuiltin && !authStore.hasRole('admin')) {
+  if (!model.isBuiltin && !canManageWorkspaceModels.value) {
     return
   }
   currentModelType.value = type
@@ -864,10 +875,10 @@ const handleModelSave = async (modelData: any) => {
     }
 
     if (editingModel.value && editingModel.value.id) {
-      await updateModelAPI(editingModel.value.id, apiModelData)
+      await updateModelAPI(editingModel.value.id, apiModelData, rootModelRequestConfig.value)
       MessagePlugin.success(t('modelSettings.toasts.updated'))
     } else {
-      await createModel(apiModelData)
+      await createModel(apiModelData, rootModelRequestConfig.value)
       MessagePlugin.success(t('modelSettings.toasts.added'))
     }
 
@@ -887,7 +898,7 @@ const deleteModel = async (_type: ModelType, modelId: string) => {
   }
 
   try {
-    await deleteModelAPI(modelId)
+    await deleteModelAPI(modelId, rootModelRequestConfig.value)
     MessagePlugin.success(t('modelSettings.toasts.deleted'))
     await loadModels()
   } catch (error: any) {
@@ -971,7 +982,7 @@ const getModelOptions = (type: ModelType, model: any) => {
   // backend gates every mutation behind Admin+ (see RegisterModelRoutes).
   // Non-Admins get an empty action menu — viewing is fine, but editing,
   // copying (POST /models/:id/copy), and deleting are not.
-  if (!authStore.hasRole('admin')) {
+  if (!canManageWorkspaceModels.value) {
     return options
   }
 
@@ -1083,7 +1094,7 @@ const confirmCopy = async () => {
   }
   copyingModelId.value = source.id
   try {
-    await copyModelConfig(source.id, copyNameTrimmed.value)
+    await copyModelConfig(source.id, copyNameTrimmed.value, rootModelRequestConfig.value)
     MessagePlugin.success(t('modelSettings.toasts.copied'))
     showCopyDialog.value = false
     await loadModels()

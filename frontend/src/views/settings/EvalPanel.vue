@@ -489,35 +489,6 @@
     <!-- ==================== Tab 3: S2-b NL2SQL 24 题企业问数评测 ==================== -->
     <template v-else-if="activeTab === 'nl2sql'">
       <div class="eval-toolbar">
-        <t-select
-          v-model="selectedEvalAgentId"
-          clearable
-          filterable
-          size="small"
-          class="eval-target-select"
-          :options="evalAgentOptions"
-          :placeholder="polishCopy.eval.targetAgentPlaceholder"
-          @change="handleEvalAgentChange"
-        />
-        <t-select
-          v-if="selectedEvalAgentId"
-          v-model="selectedEvalPromptVersion"
-          clearable
-          size="small"
-          class="eval-ver-select"
-          :options="evalPromptVersionOptions"
-          :placeholder="opsCopy.gate.targetVersionPlaceholder"
-        />
-        <t-select
-          v-model="selectedEvalWorkflowId"
-          clearable
-          filterable
-          size="small"
-          class="eval-target-select"
-          :options="evalWorkflowOptions"
-          :placeholder="opsCopy.gate.targetWorkflowPlaceholder"
-          @change="handleEvalWorkflowChange"
-        />
         <t-button theme="primary" :loading="deepRunning" @click="triggerDeepSuite('nl2sql')">
           <template #icon><t-icon name="play-circle" /></template>
           {{ t('evalPanel.s2.runNl2sql') }}
@@ -755,6 +726,7 @@ import {
   getDeepEvalRunDetail,
   getEvalRunDetail,
   getEvalStatus,
+  getEvalTargetCatalog,
   getLangfuseTemplates,
   getRAGASHealth,
   getReleaseGatePolicy,
@@ -775,6 +747,7 @@ import {
   type EvalRun,
   type EvalScores,
   type EvalSuiteType,
+  type EvalTargetPromptVersionItem,
   type LangfuseTemplatesPayload,
   type RAGASHealthStatus,
   type ReleaseGatePolicy,
@@ -799,11 +772,28 @@ const gateModeOptions = computed(() => [
   { label: opsCopy.value.gate.modeRecord, value: 'record' },
 ])
 
-const evalAgents = ref<Array<{ id: string; name: string }>>([])
+const evalAgents = ref<
+  Array<{
+    id: string
+    name: string
+    tenant_id?: number
+    tenant_name?: string
+    prompt_versions?: EvalTargetPromptVersionItem[]
+  }>
+>([])
 const selectedEvalAgentId = ref('')
 const selectedEvalPromptVersion = ref<number | undefined>(undefined)
-const evalPromptVersions = ref<Array<{ version_number: number; description?: string }>>([])
-const evalWorkflows = ref<Array<{ id: string; name: string; version: number }>>([])
+const evalPromptVersions = ref<Array<{ version_number: number; description?: string; status?: string }>>([])
+const evalWorkflows = ref<
+  Array<{
+    id: string
+    name: string
+    version: number
+    status?: string
+    tenant_id?: number
+    tenant_name?: string
+  }>
+>([])
 const selectedEvalWorkflowId = ref('')
 
 const evalPromptVersionOptions = computed(() => [
@@ -815,7 +805,10 @@ const evalPromptVersionOptions = computed(() => [
 ])
 const evalWorkflowOptions = computed(() => [
   { label: opsCopy.value.gate.noWorkflowSelected, value: '' },
-  ...evalWorkflows.value.map((w) => ({ label: `${w.name} (v${w.version})`, value: w.id })),
+  ...evalWorkflows.value.map((w) => ({
+    label: w.tenant_name ? `[${w.tenant_name}] ${w.name} (v${w.version})` : `${w.name} (v${w.version})`,
+    value: w.id,
+  })),
 ])
 
 async function loadGatePolicyAndTargets() {
@@ -827,10 +820,30 @@ async function loadGatePolicyAndTargets() {
     // ignore if unavailable
   }
   try {
-    const wfRes = await listWorkflows({ page: 1, page_size: 50 })
-    evalWorkflows.value = (wfRes.items || []).map((w) => ({ id: w.id, name: w.name, version: w.version }))
+    const catalog = await getEvalTargetCatalog()
+    evalAgents.value = (catalog.agents || []).map((a) => ({
+      id: a.id,
+      name: a.name,
+      tenant_id: a.tenant_id,
+      tenant_name: a.tenant_name,
+      prompt_versions: a.prompt_versions,
+    }))
+    evalWorkflows.value = (catalog.workflows || []).map((w) => ({
+      id: w.id,
+      name: w.name,
+      version: w.version,
+      status: w.status,
+      tenant_id: w.tenant_id,
+      tenant_name: w.tenant_name,
+    }))
   } catch {
-    evalWorkflows.value = []
+    await loadEvalAgents()
+    try {
+      const wfRes = await listWorkflows({ page: 1, page_size: 50 })
+      evalWorkflows.value = (wfRes.items || []).map((w) => ({ id: w.id, name: w.name, version: w.version }))
+    } catch {
+      evalWorkflows.value = []
+    }
   }
 }
 
@@ -855,6 +868,15 @@ async function handleEvalAgentChange() {
     selectedEvalWorkflowId.value = ''
   }
   if (!selectedEvalAgentId.value) return
+  const catalogAgent = evalAgents.value.find((a) => a.id === selectedEvalAgentId.value)
+  if (catalogAgent && Array.isArray(catalogAgent.prompt_versions)) {
+    evalPromptVersions.value = catalogAgent.prompt_versions.map((pv) => ({
+      version_number: pv.version,
+      description: pv.label && pv.label !== `v${pv.version}` ? pv.label : undefined,
+      status: pv.status,
+    }))
+    return
+  }
   try {
     const res = await listAgentPromptVersions(selectedEvalAgentId.value)
     evalPromptVersions.value = res.versions || []
@@ -872,7 +894,10 @@ function handleEvalWorkflowChange() {
 }
 const evalAgentOptions = computed(() => [
   { label: polishCopy.value.eval.allDefaultAgent, value: '' },
-  ...evalAgents.value.map((a) => ({ label: a.name, value: a.id })),
+  ...evalAgents.value.map((a) => ({
+    label: a.tenant_name ? `[${a.tenant_name}] ${a.name}` : a.name,
+    value: a.id,
+  })),
 ])
 
 const trajectoryOutcomeFilter = ref<string>('all')
@@ -1114,12 +1139,18 @@ const expandedDeepDiff = computed(() => {
 const triggerDeepSuite = async (suite: EvalSuiteType) => {
   deepRunning.value = true
   try {
-    const run = await triggerDeepEvalRun(suite, {
-      agentId: selectedEvalAgentId.value || '',
-      promptVersion: selectedEvalAgentId.value ? (selectedEvalPromptVersion.value || 0) : 0,
-      workflowId: selectedEvalWorkflowId.value || '',
-      sync: false,
-    })
+    const isNl2sql = suite === 'nl2sql'
+    const run = await triggerDeepEvalRun(
+      suite,
+      isNl2sql
+        ? { agentId: '', promptVersion: 0, workflowId: '', sync: false }
+        : {
+            agentId: selectedEvalAgentId.value || '',
+            promptVersion: selectedEvalAgentId.value ? (selectedEvalPromptVersion.value || 0) : 0,
+            workflowId: selectedEvalWorkflowId.value || '',
+            sync: false,
+          },
+    )
     MessagePlugin.success(t('evalPanel.s2.startedDeep'))
     await loadS2Data()
     if (run?.id) {
@@ -1375,7 +1406,6 @@ const formatDuration = (ms: number): string => {
 }
 
 onMounted(async () => {
-  void loadEvalAgents()
   void loadGatePolicyAndTargets()
   await loadRuns()
   if (running.value) startPolling()

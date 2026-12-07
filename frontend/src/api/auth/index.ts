@@ -12,6 +12,7 @@ export interface LoginRequest {
 export interface LoginResponse {
   success: boolean
   message?: string
+  reason?: string
   user?: {
     id: string
     username: string
@@ -298,7 +299,8 @@ export async function dingTalkCallback(data: { auth_code: string; state: string 
   } catch (error: any) {
     return {
       success: false,
-      message: error.message || t('error.auth.loginFailed')
+      message: error?.message || t('error.auth.loginFailed'),
+      ...(error?.reason ? { reason: error.reason } : {}),
     }
   }
 }

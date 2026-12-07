@@ -448,10 +448,11 @@
 // 阶段 1d（任务66/A49③、A50、A51）部门管理页。
 // 说明：本组件文案暂用中文直写（本仓 i18n 六语言键位审计成本高，界面文案
 // 后续统一迁移）；权限判定以后端为准，这里只做入口可见性。
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@/stores/auth'
+import { del, get, post, put } from '@/utils/request'
 import MemberLifecycleDialog, { type LifecycleMemberTarget } from '@/components/settings/MemberLifecycleDialog.vue'
 import OfficeConfigDrawer from '@/components/office3d/OfficeConfigDrawer.vue'
 import { OFFICE_JOB_CATEGORIES, updateOfficeMemberProfile, type OfficeMemberProfile } from '@/api/officeConfig'
@@ -472,7 +473,7 @@ import {
   listDepartmentManagers,
   listDepartments,
   listPendingBorrowRequests,
-  listPendingJoinRequests,
+  listPendingJoinRequests as listPendingJoinRequestsAPI,
   reviewBorrowRequest,
   reviewJoinRequest,
   setDepartmentManager,
@@ -497,6 +498,16 @@ const isCompanyAdmin = computed(() => authStore.isCompanyAdmin === true)
 const isDepartmentAdmin = computed(() => authStore.isDepartmentAdmin === true)
 const canManageMembers = computed(() => isCompanyAdmin.value || isDepartmentAdmin.value)
 const tenantId = computed(() => authStore.effectiveTenantId ?? 0)
+const companyRootTenantId = computed(
+  () => Number(authStore.companyRootTenantId || authStore.effectiveTenantId || authStore.currentTenantId) || 0,
+)
+const companyAdminRequestConfig = computed(() =>
+  isCompanyAdmin.value &&
+  companyRootTenantId.value > 0 &&
+  companyRootTenantId.value !== Number(authStore.effectiveTenantId)
+    ? { headers: { 'X-Tenant-ID': String(companyRootTenantId.value) } }
+    : undefined,
+)
 const currentUserId = computed(() => authStore.user?.id || '')
 const configVisible = ref(false)
 const configInitialTab = ref<'brand' | 'seats'>('brand')
@@ -524,10 +535,16 @@ function formatSyncTime(raw: string): string {
 }
 
 const refreshIMSyncStatus = async () => {
-  if (!tenantId.value) return
+  const targetId = isCompanyAdmin.value ? companyRootTenantId.value : tenantId.value
+  if (!targetId) return
   imSyncLoading.value = true
   try {
-    const resp = await getIMDirectorySyncStatus(tenantId.value)
+    const resp = companyAdminRequestConfig.value
+      ? await get<{ success: boolean; providers?: IMDirectorySyncProviderStatus[] }>(
+          `/api/v1/tenants/${targetId}/im-sync/status`,
+          companyAdminRequestConfig.value,
+        ).catch(() => ({ success: false, providers: [] }))
+      : await getIMDirectorySyncStatus(targetId)
     imSyncProviders.value = resp.success ? (resp.providers ?? []) : []
   } finally {
     imSyncLoading.value = false
@@ -535,13 +552,24 @@ const refreshIMSyncStatus = async () => {
 }
 
 const triggerIMSync = async (provider: string) => {
-  if (!tenantId.value || imSyncTriggering.value) return
+  const targetId = isCompanyAdmin.value ? companyRootTenantId.value : tenantId.value
+  if (!targetId || imSyncTriggering.value) return
   imSyncTriggering.value = provider
   try {
-    const resp = await triggerIMDirectorySync(
-      tenantId.value,
-      provider as IMDirectoryProvider,
-    )
+    const resp = companyAdminRequestConfig.value
+      ? await post<any>(
+          `/api/v1/tenants/${targetId}/im-sync/${encodeURIComponent(provider)}/trigger`,
+          {},
+          companyAdminRequestConfig.value,
+        ).catch((error: any) => ({
+          success: false,
+          status: Number(error?.response?.status || error?.status || 0),
+          message: error?.message || '',
+        }))
+      : await triggerIMDirectorySync(
+          targetId,
+          provider as IMDirectoryProvider,
+        )
     if (resp.success) {
       // 结果摘要直接展示关键计数，管理员不必再去翻日志。
       const r = resp.result
@@ -743,11 +771,18 @@ const managerOptions = computed(() =>
 
 const kbName = (id: string) => departmentKBMap.value[id] || id
 
+const listPendingJoinRequests = () =>
+  companyAdminRequestConfig.value
+    ? get('/api/v1/tenants/join-requests', companyAdminRequestConfig.value)
+    : listPendingJoinRequestsAPI()
+
 async function refreshAll() {
   loading.value = true
   try {
     const [deptResp, joinResp, borrowResp, kbResp, deptGrantsResp] = await Promise.all([
-      listDepartments(),
+      companyAdminRequestConfig.value
+        ? get('/api/v1/tenants/departments', companyAdminRequestConfig.value)
+        : listDepartments(),
       isCompanyAdmin.value ? listPendingJoinRequests().catch(() => null) : Promise.resolve(null),
       listPendingBorrowRequests().catch(() => null),
       // 目录接口同时用于把 kb_id 映射成名称（仅元数据）。
@@ -775,7 +810,9 @@ async function refreshAll() {
 async function loadManageableMembers(): Promise<CompanyMember[]> {
   if (isCompanyAdmin.value) {
     // 公司管理员沿用原公司成员接口，保持原有成员集合与字段不变。
-    const resp = await listCompanyMembers()
+    const resp = companyAdminRequestConfig.value
+      ? await get('/api/v1/tenants/company-members', companyAdminRequestConfig.value)
+      : await listCompanyMembers()
     return resp?.data?.members || resp?.members || []
   }
   if (isDepartmentAdmin.value && tenantId.value > 0) {
@@ -859,7 +896,16 @@ async function saveSpace() {
   }
   savingSpace.value = true
   try {
-    await updateOfficeDepartment(tenantId.value, spaceDepartmentId.value, spaceForm.value)
+    const targetId = isCompanyAdmin.value ? companyRootTenantId.value : tenantId.value
+    if (companyAdminRequestConfig.value) {
+      await put(
+        `/api/v1/tenants/${targetId}/office/departments/${spaceDepartmentId.value}`,
+        spaceForm.value,
+        companyAdminRequestConfig.value,
+      )
+    } else {
+      await updateOfficeDepartment(targetId, spaceDepartmentId.value, spaceForm.value)
+    }
     MessagePlugin.success(t('officeCollaboration.config.space.saved'))
     spaceVisible.value = false
     await refreshAll()
@@ -883,7 +929,11 @@ async function submitCreate() {
   }
   creating.value = true
   try {
-    await createDepartment(name)
+    if (companyAdminRequestConfig.value) {
+      await post('/api/v1/tenants/departments', { name }, companyAdminRequestConfig.value)
+    } else {
+      await createDepartment(name)
+    }
     MessagePlugin.success('部门已创建')
     createVisible.value = false
     await refreshAll()
@@ -896,7 +946,11 @@ async function submitCreate() {
 
 async function toggleStatus(row: Department, status: 'active' | 'disabled') {
   try {
-    await setDepartmentStatus(row.id, status)
+    if (companyAdminRequestConfig.value) {
+      await put(`/api/v1/tenants/departments/${row.id}/status`, { status }, companyAdminRequestConfig.value)
+    } else {
+      await setDepartmentStatus(row.id, status)
+    }
     MessagePlugin.success(status === 'active' ? '部门已恢复' : '部门已停用')
     await refreshAll()
   } catch (err: any) {
@@ -927,7 +981,9 @@ async function loadCompanyMembers() {
 async function loadManagers() {
   if (!activeDepartmentId.value) return
   try {
-    const resp = await listDepartmentManagers(activeDepartmentId.value)
+    const resp = companyAdminRequestConfig.value
+      ? await get(`/api/v1/tenants/departments/${activeDepartmentId.value}/managers`, companyAdminRequestConfig.value)
+      : await listDepartmentManagers(activeDepartmentId.value)
     managers.value = resp?.data?.managers || resp?.managers || []
   } catch (err: any) {
     MessagePlugin.error(err?.message || '加载管理者失败')
@@ -942,7 +998,15 @@ async function addManager() {
   }
   addingManager.value = true
   try {
-    await setDepartmentManager(activeDepartmentId.value, userId)
+    if (companyAdminRequestConfig.value) {
+      await post(
+        `/api/v1/tenants/departments/${activeDepartmentId.value}/managers`,
+        { user_id: userId },
+        companyAdminRequestConfig.value,
+      )
+    } else {
+      await setDepartmentManager(activeDepartmentId.value, userId)
+    }
     MessagePlugin.success('已设为部门管理者（立即生效）')
     managerUserId.value = ''
     await loadManagers()
@@ -956,7 +1020,15 @@ async function addManager() {
 async function removeManager(userId: string) {
   if (!activeDepartmentId.value) return
   try {
-    await unsetDepartmentManager(activeDepartmentId.value, userId)
+    if (companyAdminRequestConfig.value) {
+      await del(
+        `/api/v1/tenants/departments/${activeDepartmentId.value}/managers/${userId}`,
+        undefined,
+        companyAdminRequestConfig.value,
+      )
+    } else {
+      await unsetDepartmentManager(activeDepartmentId.value, userId)
+    }
     MessagePlugin.success('已取消管理者')
     await loadManagers()
   } catch (err: any) {
@@ -966,7 +1038,15 @@ async function removeManager(userId: string) {
 
 async function reviewJoin(row: DepartmentJoinRequest, action: 'approve' | 'reject') {
   try {
-    await reviewJoinRequest(row.id, action)
+    if (companyAdminRequestConfig.value) {
+      await post(
+        `/api/v1/tenants/join-requests/${row.id}/review`,
+        { action },
+        companyAdminRequestConfig.value,
+      )
+    } else {
+      await reviewJoinRequest(row.id, action)
+    }
     MessagePlugin.success(action === 'approve' ? '已批准' : '已拒绝')
     await refreshAll()
   } catch (err: any) {
@@ -1093,6 +1173,15 @@ function handleLifecycleCompleted() {
 
 // 挂载时同时拉部门列表与 IM 同步状态（后者仅公司管理员可见，
 // 非管理员调用也只会拿到 403 并被归一成空列表，不阻塞页面）。
+watch(
+  () => authStore.effectiveTenantId,
+  () => {
+    companyMembers.value = []
+    void refreshAll()
+    if (isCompanyAdmin.value) void refreshIMSyncStatus()
+  },
+)
+
 onMounted(async () => {
   await refreshAll()
   if (isCompanyAdmin.value) await refreshIMSyncStatus()

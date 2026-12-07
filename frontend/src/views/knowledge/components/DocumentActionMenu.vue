@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { getActivePinia } from 'pinia';
+import { useAuthStore } from '@/stores/auth';
+import { useOrganizationStore } from '@/stores/organization';
 
 interface KnowledgeItem {
   id: string;
@@ -7,6 +10,8 @@ interface KnowledgeItem {
   title?: string;
   type?: string;
   parse_status?: string;
+  tenant_id?: number | string;
+  knowledge_base_id?: string;
 }
 
 const props = defineProps<{
@@ -17,6 +22,8 @@ const props = defineProps<{
   traceVisible: boolean;
   /** Whether the knowledge base has a folder structure to file documents into. */
   foldersAvailable?: boolean;
+  isViaShare?: boolean;
+  kbTenantId?: number | string;
 }>();
 
 const emit = defineEmits<{
@@ -43,6 +50,29 @@ const isParseInFlight = computed(() =>
 );
 
 const fileName = computed(() => props.item.file_name || props.item.title || props.item.id);
+
+const resolvedIsViaShare = computed(() => {
+  if (props.isViaShare !== undefined) return props.isViaShare;
+  if (!getActivePinia()) return false;
+  const orgStore = useOrganizationStore();
+  const kbId = props.item?.knowledge_base_id;
+  if (!kbId) return false;
+  return orgStore.sharedKnowledgeBases.some((s) => s.knowledge_base?.id === kbId);
+});
+
+const isSameActiveTenant = computed(() => {
+  const kbTid = props.kbTenantId ?? props.item?.tenant_id;
+  if (kbTid === undefined || kbTid === null || String(kbTid) === '') return true;
+  if (!getActivePinia()) return true;
+  const authStore = useAuthStore();
+  const activeTid = authStore.effectiveTenantId || authStore.currentTenantId;
+  if (activeTid === undefined || activeTid === null || String(activeTid) === '') return true;
+  return String(kbTid) === String(activeTid);
+});
+
+const canMoveToOtherKB = computed(
+  () => props.canMutateKnowledge && !resolvedIsViaShare.value && isSameActiveTenant.value,
+);
 </script>
 
 <template>
@@ -105,7 +135,7 @@ const fileName = computed(() => props.item.file_name || props.item.title || prop
   </div>
 
   <!-- 移动到其他知识库 -->
-  <div v-if="canMutateKnowledge" class="doc-action-menu-item" @click.stop="emit('move')">
+  <div v-if="canMoveToOtherKB" class="doc-action-menu-item" @click.stop="emit('move')">
     <t-icon class="icon" name="swap" />
     <span>{{ $t('knowledgeBase.moveDocument') }}</span>
   </div>

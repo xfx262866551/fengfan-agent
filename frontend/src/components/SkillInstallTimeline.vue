@@ -77,6 +77,7 @@ import { getMessageList } from '@/api/chat'
 import { configSkillTranscriptUrl, getConfigSkillGuidance, steerConfigSkill, reinstallConfigSkill, type SkillInstallGuidanceState } from '@/api/system'
 import { getApiBaseUrl } from '@/utils/api-base'
 import { generateRandomString } from '@/utils/index'
+import { refreshAccessTokenShared } from '@/utils/request'
 import { makeSteerClientId } from '@/utils/steerId'
 import SandboxCommandProgress from './SandboxCommandProgress.vue'
 import AgentStreamDisplay from '@/views/chat/components/AgentStreamDisplay.vue'
@@ -233,62 +234,90 @@ function stop() {
 // expired and the durable history is the only remaining source.
 async function follow(run: number): Promise<boolean> {
   const url = `${getApiBaseUrl()}${configSkillTranscriptUrl(props.configId, props.skillId)}`
-  const token = localStorage.getItem('weknora_token')
-  const tenantId = localStorage.getItem('weknora_selected_tenant_id')
-  const ac = new AbortController()
-  controller = ac
-  if (run !== openRun) {
-    ac.abort()
-    return false
-  }
   let served = false
+  let overrideToken: string | undefined
+  let authRefreshed = false
 
-  await fetchEventSource(url, {
-    method: 'GET',
-    headers: {
-      Authorization: token ? `Bearer ${token}` : '',
-      'Accept-Language': i18n.global.locale?.value || localStorage.getItem('locale') || 'zh-CN',
-      'X-Request-ID': generateRandomString(12),
-      ...(tenantId ? { 'X-Tenant-ID': tenantId } : {}),
-    },
-    signal: ac.signal,
-    openWhenHidden: true,
-    onopen: async (response) => {
-      if (response.ok) {
-        served = true
-        return
+  while (true) {
+    const token = overrideToken || localStorage.getItem('weknora_token')
+    const tenantId = localStorage.getItem('weknora_selected_tenant_id')
+    const ac = new AbortController()
+    controller = ac
+    if (run !== openRun) {
+      ac.abort()
+      return false
+    }
+    let shouldRetryWithFreshToken = false
+    let nextToken: string | null = null
+
+    try {
+      await fetchEventSource(url, {
+        method: 'GET',
+        headers: {
+          Authorization: token ? `Bearer ${token}` : '',
+          'Accept-Language': i18n.global.locale?.value || localStorage.getItem('locale') || 'zh-CN',
+          'X-Request-ID': generateRandomString(12),
+          ...(tenantId ? { 'X-Tenant-ID': tenantId } : {}),
+        },
+        signal: ac.signal,
+        openWhenHidden: true,
+        onopen: async (response) => {
+          if (response.ok) {
+            served = true
+            return
+          }
+          if (response.status === 401 && !authRefreshed) {
+            authRefreshed = true
+            try {
+              const fresh = await refreshAccessTokenShared()
+              if (fresh && run === openRun && !closed) {
+                shouldRetryWithFreshToken = true
+                nextToken = fresh
+              }
+            } catch {
+              // fall through to terminal error
+            }
+          }
+          // Anything else is terminal for this attempt; fetchEventSource must not
+          // retry, so the error is thrown for the caller to fall back on.
+          throw new Error(`transcript stream refused: ${response.status}`)
+        },
+        onmessage(ev) {
+          // Live tail and post-refresh replay share this stream. The old guard
+          // dropped every frame when the skill was already ready, which is why
+          // reopening the popup after a refresh showed an empty transcript.
+          if (run !== openRun) return
+          if (!ev.data) return
+          let frame: any
+          try {
+            frame = JSON.parse(ev.data)
+          } catch {
+            return
+          }
+          if (frame.response_type === 'install_output') {
+            commandOutput.value = frame.data || null
+            return
+          }
+          if (frame.response_type === 'install_prompt') {
+            applyPrompt(frame.content || '')
+            return
+          }
+          processStreamChunk(frame)
+        },
+        onerror(err) {
+          // Rethrowing stops fetchEventSource's own retry loop.
+          throw err
+        },
+      })
+    } catch (err) {
+      if (shouldRetryWithFreshToken && nextToken && run === openRun && !closed) {
+        overrideToken = nextToken
+        continue
       }
-      // Anything else is terminal for this attempt; fetchEventSource must not
-      // retry, so the error is thrown for the caller to fall back on.
-      throw new Error(`transcript stream refused: ${response.status}`)
-    },
-    onmessage(ev) {
-      // Live tail and post-refresh replay share this stream. The old guard
-      // dropped every frame when the skill was already ready, which is why
-      // reopening the popup after a refresh showed an empty transcript.
-      if (run !== openRun) return
-      if (!ev.data) return
-      let frame: any
-      try {
-        frame = JSON.parse(ev.data)
-      } catch {
-        return
-      }
-      if (frame.response_type === 'install_output') {
-        commandOutput.value = frame.data || null
-        return
-      }
-      if (frame.response_type === 'install_prompt') {
-        applyPrompt(frame.content || '')
-        return
-      }
-      processStreamChunk(frame)
-    },
-    onerror(err) {
-      // Rethrowing stops fetchEventSource's own retry loop.
       throw err
-    },
-  })
+    }
+    break
+  }
 
   return served
 }

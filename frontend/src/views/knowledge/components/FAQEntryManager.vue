@@ -903,6 +903,7 @@ import KBSwitcherDropdown from '@/components/KBSwitcherDropdown.vue'
 import FAQBatchBar from './FAQBatchBar.vue'
 import KbTagManageDrawer from './KbTagManageDrawer.vue'
 import { useUIStore } from '@/stores/ui'
+import { permissionCanEditKB, permissionCanManageKB } from '@/utils/kbPermission'
 
 interface FAQEntry {
   id: number
@@ -981,24 +982,39 @@ const currentSharedKb = computed(() =>
 // tenants); share-list presence is the authoritative signal.
 const isViaShare = computed(() => !!currentSharedKb.value)
 
-// Can edit: when accessed via an organization share, ONLY the share grant
-// counts — even if the current user happens to be the original creator of
-// the KB. The backend's RBAC middleware authorizes based on the active
-// tenant, not on creator_id, so a creator viewing their own KB from a
-// different tenant context will be 403'd on write. Otherwise: KB creator
-// (Contributor+) or tenant Admin+ in the home tenant.
+const effectiveKBPermission = computed(
+  () => orgStore.getKBPermission(props.kbId) || (kbInfo.value as any)?.my_permission || '',
+)
+
+// Can edit: when accessed via an organization share or explicit backend my_permission,
+// ONLY the resolved permission counts — a home-workspace Admin viewing a read-only
+// company/borrowed KB (my_permission === 'viewer') MUST remain read-only.
 const canEdit = computed(() => {
+  if ((kbInfo.value as any)?.my_permission === 'viewer') return false
+  const permission = effectiveKBPermission.value
+  if (permission) return permissionCanEditKB(permission)
   if (isViaShare.value) return orgStore.canEditKB(props.kbId, false)
+  const kbTid = (kbInfo.value as any)?.tenant_id
+  const activeTid = authStore.effectiveTenantId || authStore.currentTenantId
+  if (kbTid != null && String(kbTid) !== '' && activeTid != null && String(activeTid) !== '') {
+    if (String(kbTid) !== String(activeTid)) return false
+  }
   if (isOwner.value) return true
   if (authStore.hasRole('admin')) return true
   return orgStore.canEditKB(props.kbId, false)
 })
 
-// Can manage (delete, settings, share): same isViaShare-first rule. For
-// shared KBs only an 'admin' share grant qualifies — editor/viewer (and
-// even being the creator viewed via share) never grant delete/settings.
+// Can manage (delete, settings, share): same my_permission / isViaShare-first rule.
 const canManage = computed(() => {
+  if ((kbInfo.value as any)?.my_permission === 'viewer') return false
+  const permission = effectiveKBPermission.value
+  if (permission) return permissionCanManageKB(permission)
   if (isViaShare.value) return orgStore.canManageKB(props.kbId, false)
+  const kbTid = (kbInfo.value as any)?.tenant_id
+  const activeTid = authStore.effectiveTenantId || authStore.currentTenantId
+  if (kbTid != null && String(kbTid) !== '' && activeTid != null && String(activeTid) !== '') {
+    if (String(kbTid) !== String(activeTid)) return false
+  }
   if (isOwner.value) return true
   if (authStore.hasRole('admin')) return true
   return orgStore.canManageKB(props.kbId, false)

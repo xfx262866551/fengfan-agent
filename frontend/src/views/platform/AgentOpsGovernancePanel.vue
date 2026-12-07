@@ -532,15 +532,24 @@ function goKnowledgeQuality() {
   void router.push('/platform/knowledge-quality')
 }
 
+const adminScopeTenantId = computed(
+  () => Number(authStore.preferredAdminTenantId || authStore.effectiveTenantId || authStore.currentTenantId) || 0,
+)
+const adminScopeConfig = computed(() =>
+  adminScopeTenantId.value && adminScopeTenantId.value !== Number(authStore.effectiveTenantId)
+    ? { headers: { 'X-Tenant-ID': String(adminScopeTenantId.value) } }
+    : undefined,
+)
+
 async function loadOutcomesAndBlindSpots() {
-  const tenantId = authStore.currentTenantId
+  const tenantId = adminScopeTenantId.value
   if (!tenantId) return
   outcomesLoading.value = true
   blindSpotsLoading.value = true
   try {
     const [oRes, bRes] = await Promise.all([
-      getOpsOutcomes(tenantId, { days: props.days, departmentTenantId: props.departmentTenantId }),
-      getOpsBlindSpots(tenantId, { days: props.days, departmentTenantId: props.departmentTenantId }),
+      getOpsOutcomes(tenantId, { days: props.days, departmentTenantId: props.departmentTenantId }, adminScopeConfig.value),
+      getOpsBlindSpots(tenantId, { days: props.days, departmentTenantId: props.departmentTenantId }, adminScopeConfig.value),
     ])
     outcomes.value = oRes.data
     blindSpots.value = bRes.data
@@ -553,7 +562,7 @@ async function loadOutcomesAndBlindSpots() {
 }
 
 async function loadTraces() {
-  const tenantId = authStore.currentTenantId
+  const tenantId = adminScopeTenantId.value
   if (!tenantId) return
   tracesLoading.value = true
   try {
@@ -567,7 +576,7 @@ async function loadTraces() {
       sessionId: traceSessionFilter.value.trim() || undefined,
       requestId: traceRequestFilter.value.trim() || undefined,
       limit: 50,
-    })
+    }, adminScopeConfig.value)
     traces.value = res.data || []
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('operations.loadFailed'))
@@ -577,7 +586,7 @@ async function loadTraces() {
 }
 
 async function openTimeline(row: OpsTraceListItem) {
-  const tenantId = authStore.currentTenantId
+  const tenantId = adminScopeTenantId.value
   if (!tenantId) return
   timelineVisible.value = true
   timelineLoading.value = true
@@ -587,7 +596,7 @@ async function openTimeline(row: OpsTraceListItem) {
     const queryParams = row.request_id
       ? { requestId: row.request_id }
       : { sessionId: row.session_id, workflowRunId: row.workflow_run_id }
-    const res = await getOpsTraceTimeline(tenantId, queryParams)
+    const res = await getOpsTraceTimeline(tenantId, queryParams, adminScopeConfig.value)
     timeline.value = res.data
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('operations.loadFailed'))

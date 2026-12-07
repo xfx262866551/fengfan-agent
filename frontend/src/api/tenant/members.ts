@@ -1,8 +1,8 @@
 import { get, post, put, del } from '@/utils/request'
 
-// TenantRole mirrors internal/types/tenant_member.go's four-role enum.
+// TenantRole mirrors internal/types/tenant_member.go's five-role enum.
 // Keep the string values aligned with the Go constants.
-export type TenantRole = 'owner' | 'admin' | 'contributor' | 'viewer'
+export type TenantRole = 'owner' | 'admin' | 'contributor' | 'auditor' | 'viewer'
 
 export type TenantMemberStatus = 'active' | 'invited' | 'suspended'
 

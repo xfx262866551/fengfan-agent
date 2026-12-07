@@ -7,12 +7,12 @@
       </div>
       <div class="ext-ds-header__actions">
         <!-- 任务124/137/A21：一键装载本地只读 OA 演练库（受后端 ENABLE_DEMO_SEED 控制，生产默认隐藏） -->
-        <t-button v-if="demoSeedEnabled" variant="outline" :loading="seeding" @click="handleSeedDemo">
+        <t-button v-if="isCompanyAdmin && demoSeedEnabled" variant="outline" :loading="seeding" @click="handleSeedDemo">
           <template #icon><t-icon name="flash" /></template>
           {{ t('datacenter.seedDemo') }}
         </t-button>
         <!-- 任务134/137/A21,A24,A25：一键装载本地只读 ERP 演练库（受后端 ENABLE_DEMO_SEED 控制，生产默认隐藏） -->
-        <t-button v-if="demoSeedEnabled" variant="outline" :loading="seedingErp" @click="handleSeedErpDemo">
+        <t-button v-if="isCompanyAdmin && demoSeedEnabled" variant="outline" :loading="seedingErp" @click="handleSeedErpDemo">
           <template #icon><t-icon name="flash" /></template>
           {{ t('datacenter.seedErpDemo') }}
         </t-button>
@@ -21,7 +21,7 @@
           <template #icon><t-icon name="search" /></template>
           {{ t('datacenter.playground') }}
         </t-button>
-        <t-button theme="primary" @click="openCreate">
+        <t-button v-if="isCompanyAdmin" theme="primary" @click="openCreate">
           <template #icon><t-icon name="add" /></template>
           {{ t('externalDataSources.create') }}
         </t-button>
@@ -108,41 +108,43 @@
         <template #actions="{ row }">
           <div class="ext-ds-actions">
             <!-- 测试是启用前置：未通过只读校验不允许启用 -->
-            <t-button size="small" variant="outline" @click="runTest(row)">
+            <t-button v-if="isCompanyAdmin" size="small" variant="outline" @click="runTest(row)">
               {{ t('externalDataSources.test') }}
             </t-button>
-            <t-button size="small" variant="outline" @click="runScan(row)">
+            <t-button v-if="isCompanyAdmin" size="small" variant="outline" @click="runScan(row)">
               {{ t('externalDataSources.scan') }}
             </t-button>
             <t-button size="small" variant="outline" @click="openWhitelist(row)">
               {{ t('externalDataSources.whitelist') }}
             </t-button>
-            <t-button
-              v-if="!row.enabled"
-              size="small"
-              theme="success"
-              variant="outline"
-              :disabled="row.last_test_ok !== true"
-              @click="toggleEnabled(row, true)"
-            >
-              {{ t('externalDataSources.enable') }}
-            </t-button>
-            <t-button
-              v-else
-              size="small"
-              variant="outline"
-              @click="toggleEnabled(row, false)"
-            >
-              {{ t('externalDataSources.disable') }}
-            </t-button>
-            <t-button size="small" variant="text" @click="openEdit(row)">
-              {{ t('common.edit') }}
-            </t-button>
-            <t-popconfirm :content="t('externalDataSources.deleteConfirm')" @confirm="remove(row)">
-              <t-button size="small" theme="danger" variant="text">
-                {{ t('common.delete') }}
+            <template v-if="isCompanyAdmin">
+              <t-button
+                v-if="!row.enabled"
+                size="small"
+                theme="success"
+                variant="outline"
+                :disabled="row.last_test_ok !== true"
+                @click="toggleEnabled(row, true)"
+              >
+                {{ t('externalDataSources.enable') }}
               </t-button>
-            </t-popconfirm>
+              <t-button
+                v-else
+                size="small"
+                variant="outline"
+                @click="toggleEnabled(row, false)"
+              >
+                {{ t('externalDataSources.disable') }}
+              </t-button>
+              <t-button size="small" variant="text" @click="openEdit(row)">
+                {{ t('common.edit') }}
+              </t-button>
+              <t-popconfirm :content="t('externalDataSources.deleteConfirm')" @confirm="remove(row)">
+                <t-button size="small" theme="danger" variant="text">
+                  {{ t('common.delete') }}
+                </t-button>
+              </t-popconfirm>
+            </template>
           </div>
         </template>
       </t-table>
@@ -248,6 +250,7 @@
           <template #enabled="{ row }">
             <t-switch
               :value="row.enabled"
+              :disabled="!isCompanyAdmin"
               @change="(v: boolean) => setTableEnabled(row, v)"
             />
           </template>
@@ -281,11 +284,13 @@
                   class="ext-ds-col-business"
                   size="small"
                   :value="col.business_name"
+                  :disabled="!isCompanyAdmin"
                   :placeholder="t('externalDataSources.businessNameHint')"
                   @blur="(v: string) => setColumnBusinessName(col, v)"
                 />
                 <t-checkbox
                   :checked="col.sensitive"
+                  :disabled="!isCompanyAdmin"
                   @change="(v: boolean) => setColumnSensitive(col, v)"
                 >
                   {{ t('externalDataSources.sensitive') }}
@@ -358,10 +363,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@/stores/auth'
+import { post } from '@/utils/request'
 import {
   createExternalDataSource,
   deleteExternalDataSource,
@@ -381,19 +387,24 @@ import {
   type ExternalDataSource,
   type ExternalDataSourceInput
 } from '@/api/external-datasource'
-import {
-  runPlayground,
-  seedDemoERPDataCenter,
-  seedDemoOADataCenter,
-  type PlaygroundResult,
-  type SeedDemoResult,
+import type {
+  DataCenterApiResponse,
+  PlaygroundResult,
+  SeedDemoResult,
 } from '@/api/datacenter'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
 
-// 与运营统计页一致：用当前选中工作区（后端按 tenant 作用域校验）
-const tenantId = computed(() => authStore.currentTenantId || 0)
+const isCompanyAdmin = computed(() => authStore.isCompanyAdmin === true)
+const targetTenantId = computed(
+  () => Number(authStore.companyRootTenantId || authStore.effectiveTenantId || authStore.currentTenantId) || 0,
+)
+const tenantRequestConfig = computed(() =>
+  targetTenantId.value && targetTenantId.value !== Number(authStore.effectiveTenantId)
+    ? { headers: { 'X-Tenant-ID': String(targetTenantId.value) } }
+    : undefined,
+)
 
 const loading = ref(false)
 const rows = ref<ExternalDataSource[]>([])
@@ -441,9 +452,9 @@ async function refreshStats() {
   stats.sensitiveColumns = 0
   for (const ds of enabled) {
     try {
-      const tables = await listExternalDBTables(tenantId.value, ds.id)
+      const tables = await listExternalDBTables(targetTenantId.value, ds.id, tenantRequestConfig.value)
       stats.enabledTables += (tables.data || []).filter((x) => x.enabled).length
-      const cols = await listExternalDBColumns(tenantId.value, ds.id)
+      const cols = await listExternalDBColumns(targetTenantId.value, ds.id, tenantRequestConfig.value)
       for (const c of cols.data || []) {
         if (c.business_name) stats.dictFields += 1
         if (c.sensitive) stats.sensitiveColumns += 1
@@ -456,10 +467,14 @@ async function refreshStats() {
 
 /** 一键装载本地只读 OA 演练数据中台（幂等；仅公司管理员）。 */
 async function handleSeedDemo() {
-  if (!tenantId.value) return
+  if (!isCompanyAdmin.value || !targetTenantId.value) return
   seeding.value = true
   try {
-    const resp = await seedDemoOADataCenter(tenantId.value)
+    const resp = await post<DataCenterApiResponse<SeedDemoResult>>(
+      `/api/v1/tenants/${targetTenantId.value}/external-data-sources/seed-demo`,
+      {},
+      tenantRequestConfig.value,
+    )
     const data = resp.data ?? (resp as unknown as SeedDemoResult)
     MessagePlugin.success(
       t('datacenter.seedSuccess', {
@@ -478,10 +493,14 @@ async function handleSeedDemo() {
 
 /** 一键装载本地只读 ERP 演练数据中台（金蝶/用友口径，幂等；仅公司管理员）。 */
 async function handleSeedErpDemo() {
-  if (!tenantId.value) return
+  if (!isCompanyAdmin.value || !targetTenantId.value) return
   seedingErp.value = true
   try {
-    const resp = await seedDemoERPDataCenter(tenantId.value)
+    const resp = await post<DataCenterApiResponse<SeedDemoResult>>(
+      `/api/v1/tenants/${targetTenantId.value}/external-data-sources/seed-erp-demo`,
+      {},
+      tenantRequestConfig.value,
+    )
     const data = resp.data ?? (resp as unknown as SeedDemoResult)
     MessagePlugin.success(
       t('datacenter.seedSuccess', {
@@ -520,15 +539,19 @@ function runSample(sample: { label: string; target: 'OA' | 'ERP' }) {
 /** 端到端问数：命中白名单才返回结构化结果，否则展示安全拦截原因。 */
 async function runQuestion() {
   const question = pgQuestion.value.trim()
-  if (!question || !tenantId.value) return
+  if (!question || !targetTenantId.value) return
   pgLoading.value = true
   pgError.value = ''
   pgResult.value = null
   try {
-    const resp = await runPlayground(tenantId.value, {
-      question,
-      data_source_id: pgDataSourceId.value || undefined,
-    })
+    const resp = await post<DataCenterApiResponse<PlaygroundResult>>(
+      `/api/v1/tenants/${targetTenantId.value}/external-data-sources/playground`,
+      {
+        question,
+        data_source_id: pgDataSourceId.value || undefined,
+      },
+      tenantRequestConfig.value,
+    )
     const raw = resp as unknown as {
       success?: boolean
       error?: string
@@ -577,10 +600,10 @@ function formatDate(value?: string) {
 }
 
 async function load() {
-  if (!tenantId.value) return
+  if (!targetTenantId.value) return
   loading.value = true
   try {
-    const resp = await listExternalDataSources(tenantId.value)
+    const resp = await listExternalDataSources(targetTenantId.value, tenantRequestConfig.value)
     rows.value = resp.data || []
     if (typeof resp.demo_seed_enabled === 'boolean') {
       demoSeedEnabled.value = resp.demo_seed_enabled
@@ -628,12 +651,14 @@ function handleDriverChange(nextDriver: unknown) {
 }
 
 function openCreate() {
+  if (!isCompanyAdmin.value) return
   editing.value = null
   form.value = emptyForm()
   formVisible.value = true
 }
 
 function openEdit(row: ExternalDataSource) {
+  if (!isCompanyAdmin.value) return
   editing.value = row
   form.value = {
     name: row.name,
@@ -649,6 +674,7 @@ function openEdit(row: ExternalDataSource) {
 }
 
 async function save() {
+  if (!isCompanyAdmin.value) return
   if (!form.value.name || !form.value.host || !form.value.username) {
     MessagePlugin.warning(t('externalDataSources.requiredFields'))
     return
@@ -656,9 +682,9 @@ async function save() {
   saving.value = true
   try {
     if (editing.value) {
-      await updateExternalDataSource(tenantId.value, editing.value.id, form.value)
+      await updateExternalDataSource(targetTenantId.value, editing.value.id, form.value, tenantRequestConfig.value)
     } else {
-      await createExternalDataSource(tenantId.value, form.value)
+      await createExternalDataSource(targetTenantId.value, form.value, tenantRequestConfig.value)
     }
     formVisible.value = false
     MessagePlugin.success(t('common.saved'))
@@ -671,8 +697,9 @@ async function save() {
 }
 
 async function remove(row: ExternalDataSource) {
+  if (!isCompanyAdmin.value) return
   try {
-    await deleteExternalDataSource(tenantId.value, row.id)
+    await deleteExternalDataSource(targetTenantId.value, row.id, tenantRequestConfig.value)
     MessagePlugin.success(t('externalDataSources.deleted'))
     await load()
   } catch (err: any) {
@@ -686,8 +713,9 @@ const testVisible = ref(false)
 const testResult = ref<ExternalDBTestResult | null>(null)
 
 async function runTest(row: ExternalDataSource) {
+  if (!isCompanyAdmin.value) return
   try {
-    const resp = await testExternalDataSource(tenantId.value, row.id)
+    const resp = await testExternalDataSource(targetTenantId.value, row.id, tenantRequestConfig.value)
     testResult.value = resp
     testVisible.value = true
     await load()
@@ -705,11 +733,12 @@ async function runTest(row: ExternalDataSource) {
 }
 
 async function toggleEnabled(row: ExternalDataSource, enabled: boolean) {
+  if (!isCompanyAdmin.value) return
   try {
     if (enabled) {
-      await enableExternalDataSource(tenantId.value, row.id)
+      await enableExternalDataSource(targetTenantId.value, row.id, tenantRequestConfig.value)
     } else {
-      await disableExternalDataSource(tenantId.value, row.id)
+      await disableExternalDataSource(targetTenantId.value, row.id, tenantRequestConfig.value)
     }
     await load()
   } catch (err: any) {
@@ -718,8 +747,9 @@ async function toggleEnabled(row: ExternalDataSource, enabled: boolean) {
 }
 
 async function runScan(row: ExternalDataSource) {
+  if (!isCompanyAdmin.value) return
   try {
-    const resp = await scanExternalDBSchema(tenantId.value, row.id)
+    const resp = await scanExternalDBSchema(targetTenantId.value, row.id, tenantRequestConfig.value)
     MessagePlugin.success(
       t('externalDataSources.scanDone', [String(resp.tables), String(resp.columns)])
     )
@@ -777,8 +807,8 @@ async function loadWhitelist() {
   whitelistLoading.value = true
   try {
     const [tResp, cResp] = await Promise.all([
-      listExternalDBTables(tenantId.value, whitelistID.value),
-      listExternalDBColumns(tenantId.value, whitelistID.value)
+      listExternalDBTables(targetTenantId.value, whitelistID.value, tenantRequestConfig.value),
+      listExternalDBColumns(targetTenantId.value, whitelistID.value, tenantRequestConfig.value)
     ])
     tables.value = tResp.data || []
     cols.value = cResp.data || []
@@ -790,11 +820,12 @@ async function loadWhitelist() {
 }
 
 async function setTableEnabled(row: ExternalDBTable, enabled: boolean) {
+  if (!isCompanyAdmin.value) return
   // 先本地翻转，失败再回滚：开关操作需要即时反馈
   const prev = row.enabled
   row.enabled = enabled
   try {
-    await setExternalDBTableEnabled(tenantId.value, whitelistID.value, row.table_name, enabled)
+    await setExternalDBTableEnabled(targetTenantId.value, whitelistID.value, row.table_name, enabled, tenantRequestConfig.value)
     await refreshStats()
   } catch (err: any) {
     row.enabled = prev
@@ -803,12 +834,13 @@ async function setTableEnabled(row: ExternalDBTable, enabled: boolean) {
 }
 
 async function setColumnBusinessName(col: ExternalDBColumn, value: string) {
+  if (!isCompanyAdmin.value) return
   if (value === col.business_name) return
   try {
-    await updateExternalDBColumnMeta(tenantId.value, whitelistID.value, col.table_name, col.column_name, {
+    await updateExternalDBColumnMeta(targetTenantId.value, whitelistID.value, col.table_name, col.column_name, {
       business_name: value,
       sensitive: col.sensitive
-    })
+    }, tenantRequestConfig.value)
     col.business_name = value
     await refreshStats()
   } catch (err: any) {
@@ -817,19 +849,24 @@ async function setColumnBusinessName(col: ExternalDBColumn, value: string) {
 }
 
 async function setColumnSensitive(col: ExternalDBColumn, value: boolean) {
+  if (!isCompanyAdmin.value) return
   const prev = col.sensitive
   col.sensitive = value
   try {
-    await updateExternalDBColumnMeta(tenantId.value, whitelistID.value, col.table_name, col.column_name, {
+    await updateExternalDBColumnMeta(targetTenantId.value, whitelistID.value, col.table_name, col.column_name, {
       business_name: col.business_name,
       sensitive: value
-    })
+    }, tenantRequestConfig.value)
     await refreshStats()
   } catch (err: any) {
     col.sensitive = prev
     MessagePlugin.error(err?.message || t('externalDataSources.saveFailed'))
   }
 }
+
+watch(targetTenantId, () => {
+  void load()
+})
 
 onMounted(load)
 </script>

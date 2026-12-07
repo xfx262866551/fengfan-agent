@@ -111,7 +111,7 @@
                       <t-icon class="menu-icon" name="setting" />
                       <span>{{ $t('organization.settings.editTitle') }}</span>
                     </div>
-                    <div v-if="!org.is_owner" class="popup-menu-item delete" @click.stop="handleLeave(org)">
+                    <div v-if="!org.is_owner && canManageOrg" class="popup-menu-item delete" @click.stop="handleLeave(org)">
                       <t-icon class="menu-icon" name="logout" />
                       <span>{{ $t('organization.leave') }}</span>
                     </div>

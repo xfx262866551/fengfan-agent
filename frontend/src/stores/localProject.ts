@@ -107,7 +107,7 @@ export const useLocalProjectStore = defineStore('localProject', () => {
 
   function currentUserScopeKey(): string {
     const uid = authStore.currentUserId || authStore.user?.id || ''
-    const tid = authStore.currentTenantId || authStore.effectiveTenantId || 0
+    const tid = authStore.effectiveTenantId || authStore.currentTenantId || 0
     return uid ? `${uid}:${tid}` : ''
   }
 
@@ -354,7 +354,7 @@ export const useLocalProjectStore = defineStore('localProject', () => {
 
   // 任务203/R4-#23 & 任务207/A113：切换账号/租户空间时自动隔离并尝试恢复对应用户的持久化句柄。
   watch(
-    () => `${authStore.currentUserId || authStore.user?.id || ''}:${authStore.currentTenantId || authStore.effectiveTenantId || ''}`,
+    () => `${authStore.currentUserId || authStore.user?.id || ''}:${authStore.effectiveTenantId || authStore.currentTenantId || ''}`,
     (nextKey, prevKey) => {
       if (prevKey && nextKey !== prevKey) {
         disconnectProject(false)

@@ -71,68 +71,107 @@ function base(tenantId: number | string) {
   return `/api/v1/tenants/${enc(String(tenantId))}/external-data-sources`
 }
 
-export function listExternalDataSources(tenantId: number | string) {
-  return get<{ success: boolean; data: ExternalDataSource[]; demo_seed_enabled?: boolean }>(base(tenantId))
+export interface ExternalDataSourceRequestConfig {
+  headers?: Record<string, string>
 }
 
-export function getExternalDataSource(tenantId: number | string, id: string) {
-  return get<{ success: boolean; data: ExternalDataSource }>(`${base(tenantId)}/${enc(id)}`)
+export function listExternalDataSources(tenantId: number | string, config?: ExternalDataSourceRequestConfig) {
+  return get<{ success: boolean; data: ExternalDataSource[]; demo_seed_enabled?: boolean }>(base(tenantId), config)
 }
 
-export function createExternalDataSource(tenantId: number | string, input: ExternalDataSourceInput) {
-  return post<{ success: boolean; data: ExternalDataSource }>(base(tenantId), input)
+export function getExternalDataSource(tenantId: number | string, id: string, config?: ExternalDataSourceRequestConfig) {
+  return get<{ success: boolean; data: ExternalDataSource }>(`${base(tenantId)}/${enc(id)}`, config)
+}
+
+export function createExternalDataSource(
+  tenantId: number | string,
+  input: ExternalDataSourceInput,
+  config?: ExternalDataSourceRequestConfig,
+) {
+  return post<{ success: boolean; data: ExternalDataSource }>(base(tenantId), input, config)
 }
 
 export function updateExternalDataSource(
   tenantId: number | string,
   id: string,
-  input: ExternalDataSourceInput
+  input: ExternalDataSourceInput,
+  config?: ExternalDataSourceRequestConfig,
 ) {
-  return put<{ success: boolean; data: ExternalDataSource }>(`${base(tenantId)}/${enc(id)}`, input)
+  return put<{ success: boolean; data: ExternalDataSource }>(`${base(tenantId)}/${enc(id)}`, input, config)
 }
 
-export function deleteExternalDataSource(tenantId: number | string, id: string) {
-  return del<{ success: boolean }>(`${base(tenantId)}/${enc(id)}`)
+export function deleteExternalDataSource(
+  tenantId: number | string,
+  id: string,
+  config?: ExternalDataSourceRequestConfig,
+) {
+  return del<{ success: boolean }>(`${base(tenantId)}/${enc(id)}`, undefined, config)
 }
 
 /** 建连 + 只读校验。read_only=false 时不得启用该数据源。 */
-export function testExternalDataSource(tenantId: number | string, id: string) {
-  return post<ExternalDBTestResult>(`${base(tenantId)}/${enc(id)}/test`, {})
+export function testExternalDataSource(
+  tenantId: number | string,
+  id: string,
+  config?: ExternalDataSourceRequestConfig,
+) {
+  return post<ExternalDBTestResult>(`${base(tenantId)}/${enc(id)}/test`, {}, config)
 }
 
-export function enableExternalDataSource(tenantId: number | string, id: string) {
-  return post<{ success: boolean }>(`${base(tenantId)}/${enc(id)}/enable`, {})
+export function enableExternalDataSource(
+  tenantId: number | string,
+  id: string,
+  config?: ExternalDataSourceRequestConfig,
+) {
+  return post<{ success: boolean }>(`${base(tenantId)}/${enc(id)}/enable`, {}, config)
 }
 
-export function disableExternalDataSource(tenantId: number | string, id: string) {
-  return post<{ success: boolean }>(`${base(tenantId)}/${enc(id)}/disable`, {})
+export function disableExternalDataSource(
+  tenantId: number | string,
+  id: string,
+  config?: ExternalDataSourceRequestConfig,
+) {
+  return post<{ success: boolean }>(`${base(tenantId)}/${enc(id)}/disable`, {}, config)
 }
 
 /** 探测表/列结构；已配好的白名单与敏感标记不会被覆盖。 */
-export function scanExternalDBSchema(tenantId: number | string, id: string) {
+export function scanExternalDBSchema(
+  tenantId: number | string,
+  id: string,
+  config?: ExternalDataSourceRequestConfig,
+) {
   return post<{ success: boolean; tables: number; columns: number }>(
     `${base(tenantId)}/${enc(id)}/scan`,
-    {}
+    {},
+    config,
   )
 }
 
 // 表白名单 ---------------------------------------------------------------
 
-export function listExternalDBTables(tenantId: number | string, id: string) {
-  return get<{ success: boolean; data: ExternalDBTable[] }>(`${base(tenantId)}/${enc(id)}/tables`)
+export function listExternalDBTables(
+  tenantId: number | string,
+  id: string,
+  config?: ExternalDataSourceRequestConfig,
+) {
+  return get<{ success: boolean; data: ExternalDBTable[] }>(`${base(tenantId)}/${enc(id)}/tables`, config)
 }
 
-export function listExternalDBColumns(tenantId: number | string, id: string) {
-  return get<{ success: boolean; data: ExternalDBColumn[] }>(`${base(tenantId)}/${enc(id)}/columns`)
+export function listExternalDBColumns(
+  tenantId: number | string,
+  id: string,
+  config?: ExternalDataSourceRequestConfig,
+) {
+  return get<{ success: boolean; data: ExternalDBColumn[] }>(`${base(tenantId)}/${enc(id)}/columns`, config)
 }
 
 export function setExternalDBTableEnabled(
   tenantId: number | string,
   id: string,
   tableName: string,
-  enabled: boolean
+  enabled: boolean,
+  config?: ExternalDataSourceRequestConfig,
 ) {
-  return put<{ success: boolean }>(`${base(tenantId)}/${enc(id)}/tables/${enc(tableName)}`, { enabled })
+  return put<{ success: boolean }>(`${base(tenantId)}/${enc(id)}/tables/${enc(tableName)}`, { enabled }, config)
 }
 
 export function updateExternalDBColumnMeta(
@@ -140,10 +179,12 @@ export function updateExternalDBColumnMeta(
   id: string,
   tableName: string,
   columnName: string,
-  meta: { business_name: string; sensitive: boolean }
+  meta: { business_name: string; sensitive: boolean },
+  config?: ExternalDataSourceRequestConfig,
 ) {
   return put<{ success: boolean }>(
     `${base(tenantId)}/${enc(id)}/tables/${enc(tableName)}/columns/${enc(columnName)}`,
-    meta
+    meta,
+    config,
   )
 }

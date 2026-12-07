@@ -108,28 +108,40 @@ export interface BudgetQuotaUpdatePayload {
   enabled?: boolean
 }
 
-export function listBudgetQuotas(tenantId: number | string) {
+export interface BudgetQuotaRequestConfig {
+  headers?: Record<string, string>
+}
+
+export function listBudgetQuotas(tenantId: number | string, config?: BudgetQuotaRequestConfig) {
   return get<{ success: boolean; data: BudgetQuotaListResult }>(
     `/api/v1/tenants/${tenantId}/budget-quotas`,
+    config,
   )
 }
 
-export function getMyBudgetStatus(tenantId: number | string) {
+export function getMyBudgetStatus(tenantId: number | string, config?: BudgetQuotaRequestConfig) {
   return get<{ success: boolean; data: MyBudgetStatusResult }>(
     `/api/v1/tenants/${tenantId}/budget-quotas/my`,
+    config,
   )
 }
 
-export function listBudgetDowngradePools(tenantId: number | string) {
+export function listBudgetDowngradePools(tenantId: number | string, config?: BudgetQuotaRequestConfig) {
   return get<{ success: boolean; data: BudgetDowngradePoolOption[] }>(
     `/api/v1/tenants/${tenantId}/budget-quotas/downgrade-pools`,
+    config,
   )
 }
 
-export function createBudgetQuota(tenantId: number | string, payload: BudgetQuotaCreatePayload) {
+export function createBudgetQuota(
+  tenantId: number | string,
+  payload: BudgetQuotaCreatePayload,
+  config?: BudgetQuotaRequestConfig,
+) {
   return post<{ success: boolean; data: BudgetQuotaView }>(
     `/api/v1/tenants/${tenantId}/budget-quotas`,
     payload,
+    config,
   )
 }
 
@@ -137,15 +149,21 @@ export function updateBudgetQuota(
   tenantId: number | string,
   quotaId: string,
   payload: BudgetQuotaUpdatePayload,
+  config?: BudgetQuotaRequestConfig,
 ) {
   return put<{ success: boolean; data: BudgetQuotaView }>(
     `/api/v1/tenants/${tenantId}/budget-quotas/${quotaId}`,
     payload,
+    config,
   )
 }
 
-export function deleteBudgetQuota(tenantId: number | string, quotaId: string) {
-  return del<{ success: boolean }>(`/api/v1/tenants/${tenantId}/budget-quotas/${quotaId}`)
+export function deleteBudgetQuota(
+  tenantId: number | string,
+  quotaId: string,
+  config?: BudgetQuotaRequestConfig,
+) {
+  return del<{ success: boolean }>(`/api/v1/tenants/${tenantId}/budget-quotas/${quotaId}`, undefined, config)
 }
 
 export {

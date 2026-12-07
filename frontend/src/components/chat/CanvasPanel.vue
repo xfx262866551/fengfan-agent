@@ -31,7 +31,7 @@
                   size="small" theme="success" variant="light">
                 {{ canvasCopy.approved }}
               </t-tag>
-              <t-button v-else theme="primary" variant="outline" size="small"
+              <t-button v-else-if="canWriteWorkflow" theme="primary" variant="outline" size="small"
                   :loading="submittingReview" @click="handleSubmitForReview">
                 {{ submittingReview ? canvasCopy.submitting : canvasCopy.submitReview }}
               </t-button>
@@ -128,9 +128,10 @@
               </t-button>
             </div>
             <div v-else-if="canvas.content.kind === 'text'" class="canvas-doc-editor-wrap">
-              <div class="canvas-doc-toolbar">
+              <div v-if="canWriteWorkflow || canShowRevisionDiff" class="canvas-doc-toolbar">
                 <div class="canvas-doc-toolbar__left">
                   <t-button
+                    v-if="canWriteWorkflow"
                     size="small"
                     :variant="isEditingDoc ? 'base' : 'outline'"
                     :theme="isEditingDoc ? 'primary' : 'default'"
@@ -152,7 +153,7 @@
                     <span class="is-del">-{{ revisionDiffStats.deleted }}</span>
                   </span>
                 </div>
-                <div v-if="isEditingDoc" class="canvas-doc-toolbar__right">
+                <div v-if="isEditingDoc && canWriteWorkflow" class="canvas-doc-toolbar__right">
                   <t-button size="small" variant="text" @click="cancelDocEdit">
                     {{ t('officeCollaboration.drawer.knock.canvasCancelBtn') }}
                   </t-button>
@@ -251,6 +252,7 @@ const canvasCopy = computed(() => getEnterpriseCopy(locale.value).canvas)
 // 任务124/125 返工 P1-4：数据中台透视表（dataView 有列）不是公文，
 // 顶部不显示「提交审批 / 待审批」。判定与下载门禁同源，抽在 canvasGate.ts。
 const showWorkflowGate = computed(() => shouldShowWorkflowGate(canvas.content))
+const canWriteWorkflow = computed(() => authStore.hasRole('contributor'))
 
 const submittingReview = ref(false)
 const VALID_DOC_TYPES = new Set<DocumentType>(['general', 'gongwen', 'weekly', 'report', 'contract'])
@@ -304,7 +306,7 @@ function exportDataViewCsv() {
 
 async function handleSubmitForReview() {
   const payload = canvas.content
-  if (submittingReview.value || !payload || payload.kind !== 'text') return
+  if (!canWriteWorkflow.value || submittingReview.value || !payload || payload.kind !== 'text') return
   const tenantId = Number(authStore.effectiveTenantId || authStore.currentTenantId || authStore.tenant?.id || 0)
   if (!tenantId) {
     MessagePlugin.error(canvasCopy.value.submitFailed)
@@ -465,7 +467,7 @@ const revisionDiffStats = computed(() => {
 })
 
 function toggleDocEdit() {
-  if (!canvas.content || canvas.content.kind !== 'text') return
+  if (!canWriteWorkflow.value || !canvas.content || canvas.content.kind !== 'text') return
   if (isEditingDoc.value) {
     cancelDocEdit()
     return
@@ -482,7 +484,7 @@ function cancelDocEdit() {
 
 async function saveDocRevisionAsNewVersion() {
   const cur = canvas.content
-  if (!cur || cur.kind !== 'text' || savingDocRevision.value) return
+  if (!canWriteWorkflow.value || !cur || cur.kind !== 'text' || savingDocRevision.value) return
   const revisedText = docDraftText.value
   if (revisedText === cur.data) {
     isEditingDoc.value = false

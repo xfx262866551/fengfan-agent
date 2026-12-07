@@ -302,7 +302,14 @@ const activityHeader = computed(() =>
     ? t('operations.activities.title', { name: userDisplayName(activeUser.value) })
     : t('operations.activities.titleFallback'))
 
-const tenantId = computed(() => authStore.currentTenantId)
+const adminScopeTenantId = computed(
+  () => Number(authStore.preferredAdminTenantId || authStore.effectiveTenantId || authStore.currentTenantId) || 0,
+)
+const adminScopeConfig = computed(() =>
+  adminScopeTenantId.value && adminScopeTenantId.value !== Number(authStore.effectiveTenantId)
+    ? { headers: { 'X-Tenant-ID': String(adminScopeTenantId.value) } }
+    : undefined,
+)
 
 /**
  * 任务175/P2：员工展示名兜底。
@@ -318,9 +325,9 @@ function userDisplayName(row: { user_name?: string; user_id?: string }): string 
 }
 
 async function loadOverview() {
-  if (!tenantId.value) return
+  if (!adminScopeTenantId.value) return
   try {
-    const resp = await getOpsOverview(tenantId.value, { days: props.days })
+    const resp = await getOpsOverview(adminScopeTenantId.value, { days: props.days }, adminScopeConfig.value)
     overview.value = resp.data || null
   } catch (error) {
     // 部门管理员允许看本部门总览；403 只可能来自无权限角色。
@@ -330,15 +337,15 @@ async function loadOverview() {
 }
 
 async function loadUsers() {
-  if (!tenantId.value) return
+  if (!adminScopeTenantId.value) return
   usersLoading.value = true
   try {
-    const resp = await getOpsUsers(tenantId.value, {
+    const resp = await getOpsUsers(adminScopeTenantId.value, {
       days: props.days,
       orderBy: userOrder.value,
       search: userSearch.value.trim() || undefined,
       departmentTenantId: authStore.isCompanyAdmin ? departmentFilter.value : undefined,
-    })
+    }, adminScopeConfig.value)
     users.value = resp.data || []
   } catch (error: any) {
     console.error('Failed to load ops users', error)
@@ -350,10 +357,10 @@ async function loadUsers() {
 }
 
 async function loadModels() {
-  if (!tenantId.value) return
+  if (!adminScopeTenantId.value) return
   modelsLoading.value = true
   try {
-    const resp = await getOpsModels(tenantId.value, { days: props.days })
+    const resp = await getOpsModels(adminScopeTenantId.value, { days: props.days }, adminScopeConfig.value)
     models.value = resp.data || []
   } catch (error: any) {
     console.error('Failed to load ops models', error)
@@ -364,13 +371,18 @@ async function loadModels() {
 }
 
 async function openActivities({ row }: { row: OpsUserRow }) {
-  if (!tenantId.value || !row?.user_id) return
+  if (!adminScopeTenantId.value || !row?.user_id) return
   activeUser.value = row
   activitiesVisible.value = true
   activitiesLoading.value = true
   activities.value = []
   try {
-    const resp = await getOpsUserActivities(tenantId.value, row.user_id, { days: props.days })
+    const resp = await getOpsUserActivities(
+      adminScopeTenantId.value,
+      row.user_id,
+      { days: props.days },
+      adminScopeConfig.value,
+    )
     activities.value = resp.data || []
   } catch (error: any) {
     // 越权由后端 403 拒绝；这里透出可读提示。
@@ -422,7 +434,7 @@ async function reloadAll() {
 
 defineExpose({ reload: reloadAll })
 
-watch(() => props.days, () => {
+watch([() => props.days, adminScopeTenantId], () => {
   reloadAll()
 })
 

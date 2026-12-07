@@ -16,7 +16,7 @@
           <t-radio-button value="tenant">{{ t('system.globalSettings.audit.scopeTenant') }}</t-radio-button>
           <t-radio-button value="system">{{ t('system.globalSettings.audit.scopeSystem') }}</t-radio-button>
         </t-radio-group>
-        <template v-if="authStore.isCompanyAdmin">
+        <template v-if="authStore.isCompanyAdmin || (auditScope === 'tenant' && authStore.canViewTenantAudit)">
           <t-button
             size="small"
             variant="outline"
@@ -36,6 +36,7 @@
             {{ t('system.globalSettings.audit.exportJsonl') }}
           </t-button>
           <t-button
+            v-if="authStore.isCompanyAdmin"
             size="small"
             variant="outline"
             theme="danger"
@@ -262,13 +263,40 @@ const authStore = useAuthStore()
 const route = useRoute()
 const { t, tm, te, locale } = useI18n()
 
-const activeTenantId = computed(() => Number(authStore.effectiveTenantId ?? authStore.currentTenantId ?? 0))
+const hasTenantAuditInCurrentScope = computed(() => {
+  if ('canViewTenantAudit' in authStore && authStore.canViewTenantAudit !== undefined) {
+    return Boolean(authStore.canViewTenantAudit)
+  }
+  return Boolean(authStore.isCompanyAdmin)
+})
+
+const activeTenantId = computed(() => {
+  if (
+    !hasTenantAuditInCurrentScope.value &&
+    authStore.isCompanyAdmin &&
+    authStore.companyRootTenantId
+  ) {
+    return Number(authStore.companyRootTenantId)
+  }
+  return Number(authStore.effectiveTenantId ?? authStore.currentTenantId ?? 0)
+})
+
+const tenantAuditRequestConfig = computed(() =>
+  activeTenantId.value > 0 && activeTenantId.value !== Number(authStore.effectiveTenantId ?? 0)
+    ? { headers: { 'X-Tenant-ID': String(activeTenantId.value) } }
+    : undefined,
+)
+
 const auditScope = ref<'tenant' | 'system'>(
-  route.path === '/platform/audit' && activeTenantId.value > 0
-    ? 'tenant'
-    : authStore.isSystemAdmin
+  authStore.isSystemAdmin && !hasTenantAuditInCurrentScope.value && !authStore.companyRootTenantId
+    ? 'system'
+    : authStore.isSystemAdmin && !hasTenantAuditInCurrentScope.value
       ? 'system'
-      : 'tenant',
+      : route.path === '/platform/audit' && activeTenantId.value > 0
+        ? 'tenant'
+        : authStore.isSystemAdmin
+          ? 'system'
+          : 'tenant',
 )
 const exportingFormat = ref<'csv' | 'jsonl' | null>(null)
 const purgeDialogVisible = ref(false)
@@ -649,7 +677,19 @@ async function loadAuditLog(reset: boolean) {
     }
     const resp =
       auditScope.value === 'tenant' && activeTenantId.value > 0
-        ? await listTenantAuditLog(activeTenantId.value, query)
+        ? tenantAuditRequestConfig.value
+          ? await (async () => {
+              const { get } = await import('@/utils/request')
+              const qs = new URLSearchParams()
+              if (query.after_id) qs.append('after_id', String(query.after_id))
+              if (query.limit) qs.append('limit', String(query.limit))
+              const tail = qs.toString()
+              return get<any>(
+                `/api/v1/tenants/${activeTenantId.value}/audit-log${tail ? `?${tail}` : ''}`,
+                tenantAuditRequestConfig.value,
+              )
+            })()
+          : await listTenantAuditLog(activeTenantId.value, query)
         : await listSystemAuditLog(query)
     if (resp.success) {
       const rows = resp.data || []
@@ -677,7 +717,15 @@ async function handleExport(format: 'csv' | 'jsonl') {
     exportingFormat.value = format
     const blob =
       auditScope.value === 'tenant' && activeTenantId.value > 0
-        ? await exportTenantAuditLog(activeTenantId.value, format)
+        ? tenantAuditRequestConfig.value
+          ? await (async () => {
+              const { getDown } = await import('@/utils/request')
+              return getDown(
+                `/api/v1/tenants/${activeTenantId.value}/audit-log/export?format=${encodeURIComponent(format)}`,
+                tenantAuditRequestConfig.value,
+              )
+            })()
+          : await exportTenantAuditLog(activeTenantId.value, format)
         : await exportSystemAuditLog(format)
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
@@ -701,7 +749,16 @@ async function handlePurge() {
     purging.value = true
     const resp =
       auditScope.value === 'tenant' && activeTenantId.value > 0
-        ? await purgeTenantAuditLog(activeTenantId.value, purgeRetentionDays.value)
+        ? tenantAuditRequestConfig.value
+          ? await (async () => {
+              const { post } = await import('@/utils/request')
+              return post<any>(
+                `/api/v1/tenants/${activeTenantId.value}/audit-log/purge`,
+                purgeRetentionDays.value ? { retention_days: purgeRetentionDays.value } : {},
+                tenantAuditRequestConfig.value,
+              )
+            })()
+          : await purgeTenantAuditLog(activeTenantId.value, purgeRetentionDays.value)
         : await purgeSystemAuditLog(purgeRetentionDays.value)
     if (!resp?.success) {
       MessagePlugin.error(resp?.message || t('system.globalSettings.audit.purgeFailed'))

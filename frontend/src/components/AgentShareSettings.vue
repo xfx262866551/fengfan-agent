@@ -120,7 +120,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useOrganizationStore } from '@/stores/organization'
@@ -278,10 +278,6 @@ async function handleUnshare(share: AgentShareResponse) {
 watch(() => props.agentId, async (newId) => {
   if (newId) await Promise.all([loadOrganizations(), loadShares()])
 }, { immediate: true })
-
-onMounted(async () => {
-  if (props.agentId) await Promise.all([loadOrganizations(), loadShares()])
-})
 
 defineExpose({ loadShares })
 </script>

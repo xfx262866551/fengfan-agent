@@ -240,9 +240,19 @@ function formatGateBadge(v: ReleaseGateVerdict): string {
   return opsCopy.value.gate.badgeMissingEval
 }
 
+const canManageAgent = computed(() => {
+  if (authStore.hasRole('admin') || authStore.isCompanyAdmin) return true
+  if (!authStore.hasRole('contributor')) return false
+  if (!props.createdBy) return true
+  return props.createdBy === authStore.currentUserId
+})
+
+const isReadOnly = computed(() => Boolean(props.readOnly) || !canManageAgent.value)
+
 let gateBadgeEpoch = 0
 
 async function refreshGateBadges() {
+  if (isReadOnly.value) return
   const targetAgentId = props.agentId
   const epoch = ++gateBadgeEpoch
   for (const k of Object.keys(versionGateMap)) {
@@ -262,15 +272,6 @@ async function refreshGateBadges() {
     }),
   )
 }
-
-const canManageAgent = computed(() => {
-  if (authStore.hasRole('admin') || authStore.isCompanyAdmin) return true
-  if (!authStore.hasRole('contributor')) return false
-  if (!props.createdBy) return true
-  return props.createdBy === authStore.currentUserId
-})
-
-const isReadOnly = computed(() => Boolean(props.readOnly) || !canManageAgent.value)
 
 const emit = defineEmits<{
   (e: 'apply-prompt', content: string): void

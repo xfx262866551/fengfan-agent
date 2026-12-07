@@ -112,7 +112,11 @@ export async function imSSOCallback(
     const response = await post(`/api/v1/auth/${provider}/callback`, data)
     return response as unknown as IMSSOCallbackResponse
   } catch (error: any) {
-    return { success: false, message: error?.message || '' } as IMSSOCallbackResponse
+    return {
+      success: false,
+      message: error?.message || '',
+      ...(error?.reason ? { reason: error.reason } : {}),
+    } as IMSSOCallbackResponse
   }
 }
 

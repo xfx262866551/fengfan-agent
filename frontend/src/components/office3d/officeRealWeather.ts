@@ -18,6 +18,7 @@
  */
 
 import type { WeatherKind } from './officeAtmosphere'
+import type { OfficeWeatherBackendSnapshot } from '@/api/officeConfig'
 
 // ─── 公开类型 ────────────────────────────────────────────────
 
@@ -219,9 +220,22 @@ const DEFAULT_LON = 121.47
 let lastFailureAt = 0
 const NEGATIVE_CACHE_TTL_MS = 5 * 60 * 1000
 
+const VALID_BACKEND_SCENE_WEATHERS = new Set(['clear', 'breeze', 'blossom', 'rain', 'snow'])
+
+/** 将服务端返回的 scene_weather 校验并对齐到前端四态 WeatherKind（breeze 对应落英微风 blossom）。 */
+export function normalizeBackendSceneWeather(sceneWeather?: string | null): WeatherKind | null {
+  if (!sceneWeather || !VALID_BACKEND_SCENE_WEATHERS.has(sceneWeather)) return null
+  if (sceneWeather === 'breeze') return 'blossom'
+  return sceneWeather as WeatherKind
+}
+
 export async function fetchRealWeather(
   lat?: number,
   lon?: number,
+  proxyFetcher?: (
+    lat: number,
+    lon: number,
+  ) => Promise<{ data?: Partial<OfficeWeatherBackendSnapshot> } | null>,
 ): Promise<RealWeatherSnapshot | null> {
   const now = Date.now()
   if (cachedSnapshot && now - cacheTimestamp < CACHE_TTL_MS) {
@@ -246,36 +260,43 @@ export async function fetchRealWeather(
       : DEFAULT_LON
 
   try {
-    // 优先走同源后端带缓存代理 /api/v1/office/weather（免外网阻塞、国内多源回退且无 CORS 超时报错）
-    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    // 优先走同源后端带缓存代理 getOfficeWeather（兼容子路径部署 getApiBaseUrl()、X-Tenant-ID 与 401 自动刷新）
+    const roundedLat = Number(effLat.toFixed(2))
+    const roundedLon = Number(effLon.toFixed(2))
+    let envelope: { data?: Partial<OfficeWeatherBackendSnapshot> } | null = null
+    if (proxyFetcher) {
+      envelope = await proxyFetcher(roundedLat, roundedLon)
+    } else if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
       const token = localStorage.getItem('weknora_token')
       if (token) {
-        const proxyUrl = `/api/v1/office/weather?lat=${encodeURIComponent(effLat.toFixed(2))}&lon=${encodeURIComponent(effLon.toFixed(2))}`
-        const proxyResp = await fetch(proxyUrl, {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: AbortSignal.timeout(4500),
-        })
-        if (proxyResp.ok) {
-          const envelope = await proxyResp.json()
-          const d = envelope?.data
-          if (d && typeof d.temperature_c === 'number') {
-            const curHour = new Date().getHours()
-            const snapshot = parseRealWeatherRaw({
-              temperature_2m: d.temperature_c,
-              relative_humidity_2m: typeof d.humidity_pct === 'number' ? d.humidity_pct : 55,
-              weather_code: typeof d.weather_code === 'number' ? d.weather_code : 0,
-              wind_speed_10m: typeof d.wind_speed_kmh === 'number' ? d.wind_speed_kmh : 10,
-              is_day: curHour >= 6 && curHour < 19 ? 1 : 0,
-            })
-            snapshot.conditionLabel = d.condition_label || wmoDescription(snapshot.wmoCode)
-            snapshot.degraded = Boolean(d.degraded)
-            cachedSnapshot = snapshot
-            cacheTimestamp = now
-            lastFailureAt = 0
-            return snapshot
-          }
+        try {
+          const { getOfficeWeather } = await import('@/api/officeConfig')
+          envelope = await getOfficeWeather(roundedLat, roundedLon)
+        } catch {
+          envelope = null
         }
       }
+    }
+    const d = envelope?.data
+    if (d && typeof d.temperature_c === 'number') {
+      const curHour = new Date().getHours()
+      const snapshot = parseRealWeatherRaw({
+        temperature_2m: d.temperature_c,
+        relative_humidity_2m: typeof d.humidity_pct === 'number' ? d.humidity_pct : 55,
+        weather_code: typeof d.weather_code === 'number' ? d.weather_code : 0,
+        wind_speed_10m: typeof d.wind_speed_kmh === 'number' ? d.wind_speed_kmh : 10,
+        is_day: curHour >= 6 && curHour < 19 ? 1 : 0,
+      })
+      const validSceneWeather = normalizeBackendSceneWeather(d.scene_weather)
+      if (validSceneWeather) {
+        snapshot.weatherKind = validSceneWeather
+      }
+      snapshot.conditionLabel = d.condition_label || wmoDescription(snapshot.wmoCode)
+      snapshot.degraded = Boolean(d.degraded)
+      cachedSnapshot = snapshot
+      cacheTimestamp = now
+      lastFailureAt = 0
+      return snapshot
     }
 
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${effLat}&longitude=${effLon}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,is_day&timezone=auto`

@@ -405,6 +405,10 @@ const isSectionUnavailable = (key: string): boolean => {
 }
 
 const canSeeSection = (key: string): boolean => {
+  // 无空间（tenant_id == 0）用户仍可访问账户级 userprofile（改密 / 绑定三端 IM）与 general。
+  if (key === 'userprofile' || key === 'general') {
+    return true
+  }
   if (isIntegrationSection(key)) {
     const min = INTEGRATION_TAB_MIN_ROLE[integrationTabFromSection(key)]
     if (!min) return true
@@ -413,13 +417,21 @@ const canSeeSection = (key: string): boolean => {
   }
   if (SYSTEM_ADMIN_SECTIONS.has(key)) {
     if (key === 'system-audit-log') {
-      return authStore.isSystemAdmin || authStore.isCompanyAdmin
+      return authStore.isSystemAdmin || authStore.canViewTenantAudit || authStore.isCompanyAdmin
     }
     return authStore.isSystemAdmin
   }
   // 模型/默认模型是公司级配置（PRD 7.2-52/A64）：部门管理员与员工看不到。
   if (COMPANY_ADMIN_SETTINGS_SECTIONS.has(key)) {
     return authStore.isCompanyAdmin
+  }
+  if (key === 'departments') {
+    return (
+      authStore.isCompanyAdmin ||
+      authStore.isDepartmentAdmin ||
+      authStore.canAccessAllTenants ||
+      authStore.hasRole('admin')
+    )
   }
   const min = SETTINGS_SECTION_MIN_ROLE[key] ?? 'viewer'
   // canAccessAllTenants（superuser）和路由层一样必须 bypass，否则 cross-tenant
@@ -478,12 +490,8 @@ const navItems = computed(() => {
     { key: 'scenario-cards', icon: 'view-module', label: t('scenarioCardSettings.navTitle') },
     ...integrationItems,
   ]
-  // currentTenantRole 为空表示「membership 还没加载」—— 比起渲染整套
-  // viewer 入口然后角色一返回又消失，先卡住不渲染更稳，跟原先 members
-  // 入口的策略一致。
-  if (!authStore.currentTenantRole && !authStore.canAccessAllTenants) {
-    return [] as NavItem[]
-  }
+  // 无租户用户（!currentTenantRole）仅放行 canSeeSection 允许的账户/全局项（如 general、userprofile），
+  // 不会闪烁空间级 viewer 菜单，同时保留未分配部门用户的改密与 IM 扫码绑定能力。
   return all.filter((it) => canSeeSection(it.key) && isSectionSupported(it.key))
 })
 
@@ -602,6 +610,10 @@ const handleClose = () => {
   uiStore.closeSettings()
   // Only go back when Vue Router knows the previous route is inside the app.
   if (route.path === '/platform/settings') {
+    if (!authStore.hasValidTenant) {
+      router.push('/platform/office')
+      return
+    }
     const sec = route.query.section
     if (sec === 'model-catalog' || sec === 'system-global' || sec === 'runtime-queues' || sec === 'platform-api-keys' || sec === 'system-audit-log') {
       router.push('/platform/knowledge-bases')
@@ -625,11 +637,20 @@ const redirectToToolbox = (section: string, subSection?: string | null) => {
   return true
 }
 
+const isPendingEvalProbe = (sectionKey: string): boolean =>
+  sectionKey === 'eval' && authStore.isCompanyAdmin && !evalCapability.probed
+
 // 监听初始导航设置
 watch(() => uiStore.settingsInitialSection, (section) => {
   if (section && visible.value) {
     const normalizedSection = normalizeSettingsSection(section)
     if (redirectToToolbox(normalizedSection, uiStore.settingsInitialSubSection)) return
+    if (isPendingEvalProbe(normalizedSection)) {
+      currentSection.value = normalizedSection
+      currentSubSection.value = ''
+      syncSettingsRoute(normalizedSection)
+      return
+    }
     const notInNav =
       navItems.value.length > 0 && !navItems.value.some((item) => item.key === normalizedSection)
     if (isSectionUnavailable(normalizedSection) || notInNav) {
@@ -666,12 +687,20 @@ watch(() => uiStore.settingsInitialSection, (section) => {
 }, { immediate: true })
 
 watch(
-  () => [visible.value, route.path, route.query.section, deploymentCapabilities.loaded] as const,
+  () => [
+    visible.value,
+    route.path,
+    route.query.section,
+    deploymentCapabilities.loaded,
+    evalCapability.probed,
+  ] as const,
   ([isVisible, path, section]) => {
     if (!isVisible || path !== '/platform/settings') return
     if (typeof section !== 'string' || !section.trim()) {
       const fallback =
-        navItems.value.length > 0 && !navItems.value.some((item) => item.key === currentSection.value)
+        navItems.value.length > 0 &&
+        !isPendingEvalProbe(currentSection.value) &&
+        !navItems.value.some((item) => item.key === currentSection.value)
           ? navItems.value[0]?.key || 'general'
           : currentSection.value || navItems.value[0]?.key || 'general'
       currentSection.value = fallback
@@ -683,6 +712,12 @@ watch(
       typeof route.query.tab === 'string' ? route.query.tab : undefined,
     )
     if (redirectToToolbox(normalizedSection)) return
+    if (isPendingEvalProbe(normalizedSection)) {
+      currentSection.value = normalizedSection
+      currentSubSection.value = ''
+      syncSettingsRoute(normalizedSection)
+      return
+    }
     const notInNav =
       navItems.value.length > 0 && !navItems.value.some((item) => item.key === normalizedSection)
     if (isSectionUnavailable(normalizedSection) || notInNav) {
@@ -705,9 +740,10 @@ watch(
 // 切换空间后角色可能变化，原本可见的 admin-only 面板可能消失。
 // 如果 currentSection 落到了不再显示的 key 上，就回退到第一个可见项。
 watch(
-  navItems,
-  (items) => {
+  [navItems, () => evalCapability.probed] as const,
+  ([items]) => {
     if (items.length === 0) return
+    if (isPendingEvalProbe(currentSection.value)) return
     if (!items.some((item) => item.key === currentSection.value)) {
       const fallback = items[0]?.key || 'general'
       currentSection.value = fallback
@@ -730,6 +766,12 @@ const handleSettingsNav = (e: CustomEvent) => {
   if (section) {
     const normalizedSection = normalizeSettingsSection(section)
     if (redirectToToolbox(normalizedSection, subsection)) return
+    if (isPendingEvalProbe(normalizedSection)) {
+      currentSection.value = normalizedSection
+      currentSubSection.value = ''
+      syncSettingsRoute(normalizedSection)
+      return
+    }
     const notInNav =
       navItems.value.length > 0 && !navItems.value.some((item) => item.key === normalizedSection)
     if (isSectionUnavailable(normalizedSection) || notInNav) {

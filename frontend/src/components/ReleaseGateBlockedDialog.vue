@@ -46,7 +46,7 @@
 
     <template #footer>
       <div class="gate-dialog__footer">
-        <t-button variant="outline" @click="goEval">
+        <t-button v-if="authStore.isCompanyAdmin" variant="outline" @click="goEval">
           {{ copy.gate.goEvalConsole }}
         </t-button>
         <t-button theme="primary" @click="emit('close')">
@@ -63,6 +63,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import type { ReleaseGateVerdict } from '@/api/eval'
 import { fmtAgentOps, getAgentOpsCopy } from '@/i18n/agentOpsCopy'
+import { useAuthStore } from '@/stores/auth'
 
 defineProps<{
   visible: boolean
@@ -76,9 +77,11 @@ const emit = defineEmits<{
 
 const { locale } = useI18n()
 const router = useRouter()
+const authStore = useAuthStore()
 const copy = computed(() => getAgentOpsCopy(locale.value))
 
 function goEval() {
+  if (!authStore.isCompanyAdmin) return
   emit('close')
   emit('navigate-eval')
   void router.push({ path: '/platform/settings', query: { section: 'eval' } })

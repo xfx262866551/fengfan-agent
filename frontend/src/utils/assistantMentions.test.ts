@@ -101,15 +101,26 @@ test('业务动作按角色过滤：低角色看不到高角色动作', () => {
     isDepartmentAdmin: false,
     hasRole: (r: string) => r === 'viewer',
   }
+  const contributor = {
+    isCompanyAdmin: false,
+    isDepartmentAdmin: false,
+    hasRole: (r: string) => r === 'viewer' || r === 'contributor',
+  }
+  const auditor = {
+    isCompanyAdmin: false,
+    isDepartmentAdmin: false,
+    role: 'auditor',
+    hasRole: (r: string) => r === 'viewer' || r === 'auditor',
+  }
   const admin = {
     isCompanyAdmin: false,
     isDepartmentAdmin: false,
-    hasRole: (r: string) => r === 'viewer' || r === 'admin',
+    hasRole: (r: string) => r === 'viewer' || r === 'contributor' || r === 'admin',
   }
   const deptAdmin = {
     isCompanyAdmin: false,
     isDepartmentAdmin: true,
-    hasRole: (r: string) => r === 'viewer' || r === 'admin',
+    hasRole: (r: string) => r === 'viewer' || r === 'contributor' || r === 'admin',
   }
   const companyAdmin = {
     isCompanyAdmin: true,
@@ -118,9 +129,18 @@ test('业务动作按角色过滤：低角色看不到高角色动作', () => {
   }
 
   const viewerKeys = visibleBusinessActions(viewer as any).map((a) => a.key)
-  assert.ok(viewerKeys.includes('docs.submit'), '员工可起草公文')
-  assert.ok(!viewerKeys.includes('office.directive'), '员工不得看到发令动作')
-  assert.ok(!viewerKeys.includes('ops.overview'), '员工不得看到运营统计')
+  assert.ok(!viewerKeys.includes('docs.submit'), '只读 viewer 不得看到起草提交公文')
+  assert.ok(!viewerKeys.includes('audit.trail'), 'viewer 不得看到审计日志')
+  assert.ok(!viewerKeys.includes('office.directive'), 'viewer 不得看到发令动作')
+  assert.ok(!viewerKeys.includes('ops.overview'), 'viewer 不得看到运营统计')
+
+  const contributorKeys = visibleBusinessActions(contributor as any).map((a) => a.key)
+  assert.ok(contributorKeys.includes('docs.submit'), 'contributor 员工可起草公文')
+  assert.ok(!contributorKeys.includes('audit.trail'), 'contributor 不得看到审计日志')
+
+  const auditorKeys = visibleBusinessActions(auditor as any).map((a) => a.key)
+  assert.ok(auditorKeys.includes('audit.trail'), 'auditor 审计员可查审计日志')
+  assert.ok(!auditorKeys.includes('docs.submit'), 'auditor 不得起草公文')
 
   const adminKeys = visibleBusinessActions(admin as any).map((a) => a.key)
   assert.ok(adminKeys.includes('office.directive'), '管理员可发令')

@@ -79,8 +79,17 @@ export const useAuthStore = defineStore('auth', () => {
     return !!tenant.value && !!tenant.value.id
   })
 
+  const effectiveTenantId = computed(() => {
+    // 如果选择了其他空间，使用选择的空间ID，否则使用用户默认空间ID
+    return selectedTenantId.value || (tenant.value?.id ? Number(tenant.value.id) : null)
+  })
+
   const currentTenantId = computed(() => {
-    return tenant.value?.id || ''
+    return effectiveTenantId.value
+      ? String(effectiveTenantId.value)
+      : tenant.value?.id
+        ? String(tenant.value.id)
+        : ''
   })
 
   // currentTenantName resolves the active tenant's display name across the
@@ -203,17 +212,44 @@ export const useAuthStore = defineStore('auth', () => {
   // hasRole() for security decisions; the server is the source of truth.
   const ROLE_LEVEL: Record<string, number> = {
     viewer: 10,
+    auditor: 15,
     contributor: 20,
     admin: 30,
     owner: 40,
   }
-  const hasRole = (min: 'viewer' | 'contributor' | 'admin' | 'owner'): boolean => {
+  const hasRole = (min: 'viewer' | 'auditor' | 'contributor' | 'admin' | 'owner'): boolean => {
     return (ROLE_LEVEL[currentTenantRole.value] ?? 0) >= ROLE_LEVEL[min]
   }
 
-  const effectiveTenantId = computed(() => {
-    // 如果选择了其他空间，使用选择的空间ID，否则使用用户默认空间ID
-    return selectedTenantId.value || (tenant.value?.id ? Number(tenant.value.id) : null)
+  const canViewTenantAudit = computed(
+    () => currentTenantRole.value === 'auditor' || hasRole('admin') || canAccessAllTenants.value,
+  )
+
+  const companyRootTenantId = computed<number | null>(() => {
+    const fromMembership = memberships.value.find((m) => m.is_company_root === true)?.tenant_id
+    if (fromMembership) return Number(fromMembership)
+    if (tenant.value?.id && isCompanyAdmin.value) return Number(tenant.value.id)
+    return null
+  })
+
+  const preferredAdminTenantId = computed<number | null>(() => {
+    const activeId = effectiveTenantId.value
+    if (activeId) {
+      const activeRole = currentTenantRole.value
+      if (activeRole === 'owner' || activeRole === 'admin') {
+        return activeId
+      }
+    }
+    if (companyRootTenantId.value && isCompanyAdmin.value) {
+      return companyRootTenantId.value
+    }
+    const adminMembership = memberships.value.find(
+      (m) => m.role === 'owner' || m.role === 'admin',
+    )
+    if (adminMembership?.tenant_id) {
+      return Number(adminMembership.tenant_id)
+    }
+    return activeId
   })
 
   // 操作方法
@@ -326,7 +362,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   const setMemberships = (
-    list: Array<{ tenant_id: number; tenant_name?: string; role: string }>
+    list: Array<{ tenant_id: number; tenant_name?: string; role: string; is_company_root?: boolean }>
   ) => {
     memberships.value = Array.isArray(list) ? list : []
     localStorage.setItem('weknora_memberships', JSON.stringify(memberships.value))
@@ -631,6 +667,9 @@ export const useAuthStore = defineStore('auth', () => {
     isSystemAdmin,
     isCompanyAdmin,
     isDepartmentAdmin,
+    companyRootTenantId,
+    preferredAdminTenantId,
+    canViewTenantAudit,
     currentTenantRole,
     hasRole,
     effectiveTenantId,

@@ -60,7 +60,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
@@ -110,12 +110,21 @@ const reasonColumns = computed(() => [
   { colKey: 'count', title: t('operations.reasonCount'), width: 140 },
 ])
 
+const adminScopeTenantId = computed(
+  () => Number(authStore.preferredAdminTenantId || authStore.effectiveTenantId || authStore.currentTenantId) || 0,
+)
+const adminScopeConfig = computed(() =>
+  adminScopeTenantId.value && adminScopeTenantId.value !== Number(authStore.effectiveTenantId)
+    ? { headers: { 'X-Tenant-ID': String(adminScopeTenantId.value) } }
+    : undefined,
+)
+
 const load = async () => {
-  const tenantId = authStore.currentTenantId
+  const tenantId = adminScopeTenantId.value
   if (!tenantId) return
   loading.value = true
   try {
-    const resp = await getOperationsStats(tenantId, days.value)
+    const resp = await getOperationsStats(tenantId, days.value, adminScopeConfig.value)
     // request.get 直接返回响应体（WithStatus<T>），后端 opsStatsResponse
     // 也是顶层字段，没有 data 包裹层。曾写成 resp.data → 页面永远空表。
     stats.value = resp
@@ -130,6 +139,10 @@ const load = async () => {
 const refreshAll = async () => {
   await Promise.all([load(), dashboardRef.value?.reload?.(), budgetPanelRef.value?.reload?.()])
 }
+
+watch(adminScopeTenantId, () => {
+  void load()
+})
 
 onMounted(load)
 </script>

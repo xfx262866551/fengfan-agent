@@ -44,13 +44,13 @@ export function listKnowledgeBases(params?: {
    * mine/others — they fall out of both views by design.
    */
   creator?: 'all' | 'mine' | 'others';
-}) {
+}, config?: { headers?: Record<string, string> }) {
   const query = new URLSearchParams();
   if (params?.agent_id) query.set('agent_id', params.agent_id);
   if (params?.agent_source_tenant_id) query.set('agent_source_tenant_id', params.agent_source_tenant_id);
   if (params?.creator && params.creator !== 'all') query.set('creator', params.creator);
   const qs = query.toString();
-  return get(qs ? `/api/v1/knowledge-bases?${qs}` : '/api/v1/knowledge-bases');
+  return get(qs ? `/api/v1/knowledge-bases?${qs}` : '/api/v1/knowledge-bases', config);
 }
 
 // Read-only vector-store binding metadata enriched onto every KB
@@ -571,6 +571,7 @@ export interface ListKnowledgeFilesParams {
   file_type?: string;
   parse_status?: string;
   source?: string;
+  expiry?: string;
   start_time?: string;
   end_time?: string;
   sort_by?: KnowledgeListSortField;

@@ -452,13 +452,19 @@ router.beforeEach(async (to, from, next) => {
     return
   }
 
+  const isUnassignedAllowedSettingsRoute =
+    to.path === '/platform/settings' &&
+    (to.query.section === 'userprofile' || to.query.section === 'general')
+
   // 检查用户认证状态
   if (to.meta.requiresAuth !== false) {
     if (!authStore.isLoggedIn) {
       const restored = await hydrateSessionFromToken(authStore)
       if (restored) {
         next(
-          !authStore.hasValidTenant && to.meta.requiresTenant !== false
+          !authStore.hasValidTenant &&
+            to.meta.requiresTenant !== false &&
+            !isUnassignedAllowedSettingsRoute
             ? '/onboarding/workspace'
             : to.fullPath,
         )
@@ -495,7 +501,11 @@ router.beforeEach(async (to, from, next) => {
     }
   }
 
-  if (to.meta.requiresTenant !== false && !authStore.hasValidTenant) {
+  if (
+    to.meta.requiresTenant !== false &&
+    !authStore.hasValidTenant &&
+    !isUnassignedAllowedSettingsRoute
+  ) {
     next('/onboarding/workspace')
     return
   }
