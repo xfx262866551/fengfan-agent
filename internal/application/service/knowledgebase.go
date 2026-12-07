@@ -1949,6 +1949,7 @@ func (s *knowledgeBaseService) CopyKnowledgeBase(ctx context.Context,
 			Type:                  sourceKB.Type,
 			Description:           sourceKB.Description,
 			TenantID:              tenantID,
+			Hierarchy:             sourceKB.Hierarchy,
 			ChunkingConfig:        sourceKB.ChunkingConfig,
 			ImageProcessingConfig: sourceKB.ImageProcessingConfig,
 			EmbeddingModelID:      sourceKB.EmbeddingModelID,
@@ -1969,6 +1970,9 @@ func (s *knowledgeBaseService) CopyKnowledgeBase(ctx context.Context,
 			targetKB.CreatorID = uid
 		}
 		targetKB.EnsureDefaults()
+		if err := s.enforceClonedKBHierarchy(ctx, targetKB); err != nil {
+			return nil, nil, err
+		}
 		if err := s.repo.CreateKnowledgeBase(ctx, targetKB); err != nil {
 			return nil, nil, err
 		}
@@ -2026,8 +2030,14 @@ func (s *knowledgeBaseService) DuplicateKnowledgeBase(
 	targetKB.ProcessingCount = 0
 	targetKB.ShareCount = 0
 	targetKB.CreatorName = ""
+	if targetKB.Hierarchy == "" {
+		targetKB.Hierarchy = sourceKB.Hierarchy
+	}
 	targetKB.EnsureDefaults()
 	targetKB.Normalize()
+	if err := s.enforceClonedKBHierarchy(ctx, targetKB); err != nil {
+		return nil, err
+	}
 
 	if targetKB.HasVectorStore() {
 		if err := s.validateVectorStoreBinding(ctx, tenantID, *targetKB.VectorStoreID); err != nil {
@@ -2043,6 +2053,33 @@ func (s *knowledgeBaseService) DuplicateKnowledgeBase(
 			"source_kb_id": sourceKB.ID, "name": targetKB.Name,
 		})
 	return targetKB, nil
+}
+
+func (s *knowledgeBaseService) enforceClonedKBHierarchy(ctx context.Context, targetKB *types.KnowledgeBase) error {
+	gateCtx := ctx
+	if targetKB != nil {
+		caller := types.CallerFromContext(ctx)
+		changed := false
+		if caller.TenantID == 0 && targetKB.TenantID != 0 {
+			caller.TenantID = targetKB.TenantID
+			changed = true
+		}
+		if caller.UserID == "" && targetKB.CreatorID != "" {
+			caller.UserID = targetKB.CreatorID
+			changed = true
+		}
+		if changed {
+			gateCtx = types.WithCaller(ctx, caller)
+		}
+	}
+	if err := s.enforceKBHierarchyWhitelist(gateCtx, targetKB); err != nil {
+		if appErr, ok := apperrors.IsAppError(err); ok && appErr.HTTPCode == 403 {
+			targetKB.Hierarchy = types.KBHierarchyPersonal
+			return s.enforceKBHierarchyWhitelist(gateCtx, targetKB)
+		}
+		return err
+	}
+	return nil
 }
 
 func duplicateKBCopySuffix(locale string) string {

@@ -136,7 +136,9 @@ func (h *MessageHandler) attachPendingPrompts(ctx context.Context, sessionID str
 		if m == nil || p.TenantID != tenantID || (p.UserID != "" && p.UserID != caller) {
 			continue
 		}
-		if p.Kind != types.AgentPromptKindToolApproval && p.Kind != types.AgentPromptKindAskUser {
+		if p.Kind != types.AgentPromptKindToolApproval &&
+			p.Kind != types.AgentPromptKindAskUser &&
+			p.Kind != types.AgentPromptKindSecureForm {
 			continue
 		}
 		m.PromptHistory = append(m.PromptHistory, p.TimelineView())

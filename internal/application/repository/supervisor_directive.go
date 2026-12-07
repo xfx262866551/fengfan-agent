@@ -195,9 +195,12 @@ func (r *supervisorDirectiveRepository) ListDirectives(
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
+	const maxDirectiveQueryLimit = 5000
 	limit := q.Limit
-	if limit <= 0 || limit > 500 {
+	if limit <= 0 {
 		limit = 100
+	} else if limit > maxDirectiveQueryLimit {
+		limit = maxDirectiveQueryLimit
 	}
 	offset := q.Offset
 	if offset < 0 {

@@ -462,7 +462,9 @@ func (s *AgentCollaboration) PendingPrompts(
 					p.SessionID != m.SessionID {
 					continue
 				}
-				if p.Kind != types.AgentPromptKindToolApproval && p.Kind != types.AgentPromptKindAskUser {
+				if p.Kind != types.AgentPromptKindToolApproval &&
+					p.Kind != types.AgentPromptKindAskUser &&
+					p.Kind != types.AgentPromptKindSecureForm {
 					continue
 				}
 				view := p.TimelineView()

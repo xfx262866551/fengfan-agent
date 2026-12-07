@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"sort"
@@ -141,7 +142,7 @@ func (h *IMHandler) CreateIMChannel(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"data": channel})
+	c.JSON(http.StatusOK, gin.H{"data": im.SummarizeIMChannels([]im.IMChannel{*channel})[0]})
 }
 
 // ListIMChannels lists all IM channels for an agent.
@@ -264,8 +265,13 @@ func (h *IMHandler) UpdateIMChannel(c *gin.Context) {
 			return
 		}
 	}
-	if req.Credentials != nil {
-		channel.Credentials = req.Credentials
+	if len(req.Credentials) > 0 {
+		mergedCreds, err := mergeIMChannelCredentials(channel.Credentials, req.Credentials)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid credentials format"})
+			return
+		}
+		channel.Credentials = mergedCreds
 	}
 	if req.Enabled != nil {
 		channel.Enabled = *req.Enabled
@@ -291,7 +297,69 @@ func (h *IMHandler) UpdateIMChannel(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"data": channel})
+	c.JSON(http.StatusOK, gin.H{"data": im.SummarizeIMChannels([]im.IMChannel{*channel})[0]})
+}
+
+var imSecretCredentialKeys = map[string]bool{
+	"bot_token":          true,
+	"app_secret":         true,
+	"secret":             true,
+	"token":              true,
+	"aes_key":            true,
+	"encoding_aes_key":   true,
+	"client_secret":      true,
+	"app_token":          true,
+	"signing_secret":     true,
+	"corp_secret":        true,
+	"verification_token": true,
+	"encrypt_key":        true,
+	"outgoing_token":     true,
+}
+
+func mergeIMChannelCredentials(existing, rawIncoming types.JSON) (types.JSON, error) {
+	if len(rawIncoming) == 0 {
+		return existing, nil
+	}
+	trimmed := strings.TrimSpace(string(rawIncoming))
+	if trimmed == "" || trimmed == "null" {
+		return existing, nil
+	}
+	var incoming map[string]any
+	if err := json.Unmarshal(rawIncoming, &incoming); err != nil {
+		return nil, err
+	}
+	if len(incoming) == 0 {
+		return existing, nil
+	}
+	merged := make(map[string]any)
+	if len(existing) > 0 {
+		if existingTrimmed := strings.TrimSpace(string(existing)); existingTrimmed != "" && existingTrimmed != "null" {
+			_ = json.Unmarshal(existing, &merged)
+		}
+	}
+	if merged == nil {
+		merged = make(map[string]any)
+	}
+	for k, v := range incoming {
+		if s, ok := v.(string); ok {
+			if s == "******" {
+				continue
+			}
+			if s == "" && imSecretCredentialKeys[strings.ToLower(strings.TrimSpace(k))] {
+				if prev, exists := merged[k]; exists {
+					if prevStr, prevOK := prev.(string); prevOK && prevStr != "" {
+						continue
+					}
+				}
+			}
+		}
+		merged[k] = v
+	}
+	encoded, err := json.Marshal(merged)
+	if err != nil {
+		return nil, err
+	}
+	return types.JSON(encoded), nil
 }
 
 func normalizeIMLocale(locale string) (string, error) {
@@ -373,7 +441,7 @@ func (h *IMHandler) ToggleIMChannel(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"data": channel})
+	c.JSON(http.StatusOK, gin.H{"data": im.SummarizeIMChannels([]im.IMChannel{*channel})[0]})
 }
 
 func writeIMCallbackACK(c *gin.Context, platform string) {

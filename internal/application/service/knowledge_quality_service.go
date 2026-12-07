@@ -32,6 +32,7 @@ type knowledgeQualityTenantLookup interface {
 type KnowledgeQualityService struct {
 	repo    interfaces.KnowledgeQualityRepository
 	tenants knowledgeQualityTenantLookup
+	members CompanyRootMemberLookup
 	now     func() time.Time
 }
 
@@ -53,6 +54,12 @@ func NewKnowledgeQualityService(
 // WithClock overrides the clock (tests).
 func (s *KnowledgeQualityService) WithClock(now func() time.Time) *KnowledgeQualityService {
 	s.now = now
+	return s
+}
+
+// WithMemberLookup attaches a root-membership lookup (tests).
+func (s *KnowledgeQualityService) WithMemberLookup(members CompanyRootMemberLookup) *KnowledgeQualityService {
+	s.members = members
 	return s
 }
 
@@ -153,17 +160,20 @@ func (s *KnowledgeQualityService) CompanyScopeTenants(
 func (s *KnowledgeQualityService) resolveScopeTenants(
 	ctx context.Context, caller types.Caller,
 ) ([]uint64, error) {
-	return resolveCompanyScopeTenants(ctx, s.tenants, caller)
+	return resolveCompanyScopeTenants(ctx, s.tenants, caller, s.members)
 }
 
 // resolveCompanyScopeTenants 是「公司根管理员才能治理全公司」这一判定的
 // 唯一实现。零命中巡检与点踩队列/转 FAQ 共用它，保证两处口径不会漂移。
 //
 // 平台系统管理员同样按公司根展开（他们被授权管整个安装，只给活动租户
-// 反而看不到部门数据）；部门子租户的管理员即使在本租户是 admin 也一律
-// 403（§4 ⑥ 负对照）。
+// 反而看不到部门数据）；在根租户持有活跃 Owner/Admin 资格的公司管理员即便当前
+// 切到子部门也照常放行；普通部门子租户管理员即使在本租户是 admin 也一律 403（§4 ⑥ 负对照）。
 func resolveCompanyScopeTenants(
-	ctx context.Context, tenants knowledgeQualityTenantLookup, caller types.Caller,
+	ctx context.Context,
+	tenants knowledgeQualityTenantLookup,
+	caller types.Caller,
+	memberLookups ...CompanyRootMemberLookup,
 ) ([]uint64, error) {
 	if caller.TenantID == 0 {
 		return nil, werrors.NewForbiddenError("无权访问知识质量治理")
@@ -177,14 +187,6 @@ func resolveCompanyScopeTenants(
 	}
 	if tenant == nil {
 		return nil, werrors.NewNotFoundError("工作空间不存在")
-	}
-	systemAdmin := types.IsSystemAdminFromContext(ctx)
-	// 部门子租户：治理面与其下所有端面对部门管理员不开放。
-	if !systemAdmin && tenant.ParentID != nil && *tenant.ParentID != 0 {
-		return nil, werrors.NewForbiddenError("知识质量治理仅对公司管理员开放")
-	}
-	if !systemAdmin && !caller.Role.HasPermission(types.TenantRoleAdmin) {
-		return nil, werrors.NewForbiddenError("知识质量治理仅对公司管理员开放")
 	}
 	// 定位公司根：调用者若已在根租户就用它，否则沿 parent_id 走上去。
 	rootID := tenant.ID
@@ -200,6 +202,27 @@ func resolveCompanyScopeTenants(
 			break
 		}
 		rootID = *current.ParentID
+	}
+
+	systemAdmin := types.IsSystemAdminFromContext(ctx)
+	if !systemAdmin {
+		isRootTenant := tenant.ParentID == nil || *tenant.ParentID == 0
+		authorized := isRootTenant && caller.Role.HasPermission(types.TenantRoleAdmin)
+		if !authorized {
+			var members CompanyRootMemberLookup
+			if len(memberLookups) > 0 && memberLookups[0] != nil {
+				members = memberLookups[0]
+			} else {
+				members = LookupCompanyRootMemberReader(tenants)
+			}
+			ok, mErr := hasActiveCompanyRootAdminMembership(ctx, members, caller.UserID, rootID)
+			if mErr != nil {
+				return nil, mErr
+			}
+			if !ok {
+				return nil, werrors.NewForbiddenError("知识质量治理仅对公司管理员开放")
+			}
+		}
 	}
 	children, err := tenants.ListChildTenants(ctx, rootID)
 	if err != nil {

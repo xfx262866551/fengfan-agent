@@ -161,6 +161,7 @@ func RegisterEvalConsoleRoutes(r *gin.RouterGroup, h *handler.EvalHandler) {
 		routes.POST("/prompt-candidates/:id/review", h.ReviewPromptCandidate)
 		routes.GET("/release-gate/policy", h.GetReleaseGatePolicy)
 		routes.PUT("/release-gate/policy", h.UpdateReleaseGatePolicy)
+		routes.GET("/target-catalog", h.GetTargetCatalog)
 	}
 }
 

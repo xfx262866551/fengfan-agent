@@ -347,8 +347,13 @@ func (h *SupervisorDirectiveHandler) ListDirectiveEvents(c *gin.Context) {
 //
 // 任务192/A103：**刻意不纳入操作目录**。CSV/JSONL 是流式下载，模型拿不到
 // 有意义的投影字段；导出动作由用户在台账页自行完成。
+const maxDirectiveExportRows = 5000
+
 func (h *SupervisorDirectiveHandler) ExportDirectives(c *gin.Context) {
 	q := directiveQueryFromRequest(c)
+	if q.Limit <= 0 || q.Limit > maxDirectiveExportRows {
+		q.Limit = maxDirectiveExportRows
+	}
 	format := c.Query("format")
 	// 任务181/A92 返工 P2：CSV 中和下沉到服务层（第二个导出入口也不会漏），
 	// JSONL 保留原文——公式注入只对表格软件成立。

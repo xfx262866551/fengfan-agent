@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
@@ -85,6 +87,8 @@ func newOrgStructureService(
 	audit interfaces.AuditLogService,
 	db *gorm.DB,
 ) *orgStructureService {
+	registerCompanyRootMemberLookup(tenantRepo, memberSvc)
+	registerCompanyRootMemberLookup(tenantSvc, memberSvc)
 	return &orgStructureService{
 		tenantRepo:  tenantRepo,
 		tenantSvc:   tenantSvc,
@@ -154,10 +158,93 @@ func (s *orgStructureService) requireOrgStructure(ctx context.Context) error {
 	return nil
 }
 
+// CompanyRootMemberLookup resolves a user's membership on the company root tenant.
+type CompanyRootMemberLookup interface {
+	GetMembership(ctx context.Context, userID string, tenantID uint64) (*types.TenantMember, error)
+}
+
+var companyRootMembersByTenantRef sync.Map
+
+func registerCompanyRootMemberLookup(ref any, members CompanyRootMemberLookup) {
+	if ref == nil || members == nil {
+		return
+	}
+	rt := reflect.TypeOf(ref)
+	if rt == nil || !rt.Comparable() {
+		return
+	}
+	if rt.Kind() == reflect.Ptr && reflect.ValueOf(ref).IsNil() {
+		return
+	}
+	companyRootMembersByTenantRef.Store(ref, members)
+}
+
+// LookupCompanyRootMemberReader resolves the TenantMemberService bound to a
+// TenantRepository or TenantService instance when wired in the same container.
+func LookupCompanyRootMemberReader(ref any) CompanyRootMemberLookup {
+	if ref == nil {
+		return nil
+	}
+	rt := reflect.TypeOf(ref)
+	if rt == nil || !rt.Comparable() {
+		return nil
+	}
+	if rt.Kind() == reflect.Ptr && reflect.ValueOf(ref).IsNil() {
+		return nil
+	}
+	if v, ok := companyRootMembersByTenantRef.Load(ref); ok {
+		if m, ok := v.(CompanyRootMemberLookup); ok {
+			return m
+		}
+	}
+	return nil
+}
+
+func hasActiveCompanyRootAdminMembership(
+	ctx context.Context, members CompanyRootMemberLookup, userID string, rootID uint64,
+) (bool, error) {
+	if members == nil || userID == "" || rootID == 0 {
+		return false, nil
+	}
+	m, err := members.GetMembership(ctx, userID, rootID)
+	if err != nil {
+		return false, err
+	}
+	if m == nil || (m.Status != "" && m.Status != types.TenantMemberStatusActive) {
+		return false, nil
+	}
+	return m.Role == types.TenantRoleOwner || m.Role == types.TenantRoleAdmin, nil
+}
+
+func isContextSystemAdminForUser(ctx context.Context, userID string) bool {
+	if !types.IsSystemAdminFromContext(ctx) {
+		return false
+	}
+	caller := types.CallerFromContext(ctx)
+	if caller.UserID != "" {
+		return caller.UserID == userID
+	}
+	if ctxUID, ok := types.UserIDFromContext(ctx); ok && ctxUID != "" {
+		return ctxUID == userID
+	}
+	return true
+}
+
+func contextActorUserID(ctx context.Context) string {
+	if uid := types.CallerFromContext(ctx).UserID; uid != "" {
+		return uid
+	}
+	uid, _ := types.UserIDFromContext(ctx)
+	return uid
+}
+
 // IsCompanyAdmin reports whether the user holds an owner/admin membership
-// in the company root tenant (design D2). Roles resolve from the DB on
-// every call, so grants and demotions take effect immediately (A50②).
+// in the company root tenant (design D2) or is a platform SystemAdmin. Roles
+// resolve from the DB on every call, so grants and demotions take effect immediately (A50②).
 func (s *orgStructureService) IsCompanyAdmin(ctx context.Context, userID string) (bool, error) {
+	if isContextSystemAdminForUser(ctx, userID) {
+		return true, nil
+	}
 	if userID == "" {
 		return false, nil
 	}
@@ -167,7 +254,8 @@ func (s *orgStructureService) IsCompanyAdmin(ctx context.Context, userID string)
 	}
 	adminTenantIDs := make([]uint64, 0, len(memberships))
 	for _, m := range memberships {
-		if m.Role == types.TenantRoleOwner || m.Role == types.TenantRoleAdmin {
+		if (m.Status == "" || m.Status == types.TenantMemberStatusActive) &&
+			(m.Role == types.TenantRoleOwner || m.Role == types.TenantRoleAdmin) {
 			adminTenantIDs = append(adminTenantIDs, m.TenantID)
 		}
 	}

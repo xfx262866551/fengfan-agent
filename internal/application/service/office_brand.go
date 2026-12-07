@@ -271,12 +271,21 @@ func (s *OfficeBrandService) companyRootForRequest(
 	if requestTenant.ID != root.ID && (requestTenant.ParentID == nil || *requestTenant.ParentID != root.ID) {
 		return nil, werrors.NewForbiddenError("workspace does not belong to the company")
 	}
-	membership, err := s.members.GetMembership(ctx, caller.UserID, requestTenantID)
-	if err != nil {
-		return nil, err
-	}
-	if membership == nil || membership.Status != types.TenantMemberStatusActive {
-		return nil, werrors.NewForbiddenError("active company membership required")
+	if !types.IsSystemAdminFromContext(ctx) {
+		membership, err := s.members.GetMembership(ctx, caller.UserID, requestTenantID)
+		if err != nil {
+			return nil, err
+		}
+		if membership == nil || membership.Status != types.TenantMemberStatusActive {
+			rootMembership, rErr := s.members.GetMembership(ctx, caller.UserID, root.ID)
+			if rErr != nil {
+				return nil, rErr
+			}
+			if rootMembership == nil || rootMembership.Status != types.TenantMemberStatusActive ||
+				!isOfficeAdmin(rootMembership.Role) {
+				return nil, werrors.NewForbiddenError("active company membership required")
+			}
+		}
 	}
 	return root, nil
 }
@@ -284,6 +293,9 @@ func (s *OfficeBrandService) companyRootForRequest(
 func (s *OfficeBrandService) requireCompanyAdmin(
 	ctx context.Context, caller types.Caller, root *types.Tenant,
 ) error {
+	if types.IsSystemAdminFromContext(ctx) {
+		return nil
+	}
 	membership, err := s.members.GetMembership(ctx, caller.UserID, root.ID)
 	if err != nil {
 		return err

@@ -375,6 +375,319 @@ func (s *EvalS2Service) prepareDeepRunTarget(ctx context.Context, req *DeepEvalR
 	return nil
 }
 
+func isActiveCompanyTenant(t *types.Tenant) bool {
+	if t == nil || t.ID == 0 {
+		return false
+	}
+	st := strings.ToLower(strings.TrimSpace(t.Status))
+	return st == "" || st == "active"
+}
+
+// EvalTargetPromptVersionItem represents one immutable prompt version of a custom agent in the eval target catalog.
+type EvalTargetPromptVersionItem struct {
+	Version int    `json:"version"`
+	Label   string `json:"label"`
+	Status  string `json:"status"`
+}
+
+// EvalTargetAgentItem represents one custom non-builtin agent across the company hierarchy for release-gate evaluation.
+type EvalTargetAgentItem struct {
+	ID             string                        `json:"id"`
+	Name           string                        `json:"name"`
+	TenantID       uint64                        `json:"tenant_id"`
+	TenantName     string                        `json:"tenant_name"`
+	PromptVersions []EvalTargetPromptVersionItem `json:"prompt_versions"`
+}
+
+// EvalTargetWorkflowItem represents one workflow definition across the company hierarchy for release-gate evaluation.
+type EvalTargetWorkflowItem struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Version    int    `json:"version"`
+	Status     string `json:"status"`
+	TenantID   uint64 `json:"tenant_id"`
+	TenantName string `json:"tenant_name"`
+}
+
+// EvalTargetCatalog lists cross-department custom agents and workflows available to company admins in the Eval Console.
+type EvalTargetCatalog struct {
+	Agents    []EvalTargetAgentItem    `json:"agents"`
+	Workflows []EvalTargetWorkflowItem `json:"workflows"`
+}
+
+func resolveEvalCatalogTenants(
+	ctx context.Context,
+	tx *gorm.DB,
+	tenantSvc interfaces.TenantService,
+	primaryTenantID uint64,
+) ([]uint64, map[uint64]string) {
+	names := make(map[uint64]string)
+	seen := make(map[uint64]bool)
+	var ids []uint64
+	addTenant := func(id uint64, name string) {
+		if id == 0 {
+			return
+		}
+		if strings.TrimSpace(name) != "" {
+			names[id] = strings.TrimSpace(name)
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+
+	if tenantSvc != nil {
+		if root, err := tenantSvc.GetCompanyRootTenant(ctx); err == nil && root != nil && root.ID > 0 {
+			belongsToRoot := primaryTenantID == 0 || primaryTenantID == root.ID
+			allTenants, _ := tenantSvc.ListTenants(ctx)
+			byID := make(map[uint64]*types.Tenant, len(allTenants)+1)
+			byID[root.ID] = root
+			for _, t := range allTenants {
+				if t != nil && t.ID > 0 {
+					byID[t.ID] = t
+				}
+			}
+			if !belongsToRoot {
+				currID := primaryTenantID
+				for hops := 0; hops < 16 && currID != 0; hops++ {
+					t := byID[currID]
+					if t == nil {
+						t, _ = tenantSvc.GetTenantByID(ctx, currID)
+					}
+					if t == nil || t.ParentID == nil {
+						break
+					}
+					if *t.ParentID == root.ID {
+						belongsToRoot = true
+						break
+					}
+					currID = *t.ParentID
+				}
+			}
+			if belongsToRoot {
+				addTenant(root.ID, root.Name)
+				// BFS active child/descendant department tenants under root.
+				changed := true
+				for changed {
+					changed = false
+					for _, t := range allTenants {
+						if !isActiveCompanyTenant(t) || t.ParentID == nil {
+							continue
+						}
+						if seen[*t.ParentID] && !seen[t.ID] {
+							addTenant(t.ID, t.Name)
+							changed = true
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Fallback or supplement tenant names from DB `tenants` table when available.
+	if tx != nil && tx.Migrator().HasTable("tenants") {
+		var dbTenants []types.Tenant
+		if err := tx.WithContext(ctx).Find(&dbTenants).Error; err == nil && len(dbTenants) > 0 {
+			byID := make(map[uint64]*types.Tenant, len(dbTenants))
+			var root *types.Tenant
+			for i := range dbTenants {
+				t := &dbTenants[i]
+				byID[t.ID] = t
+				if strings.TrimSpace(t.Name) != "" && names[t.ID] == "" {
+					names[t.ID] = strings.TrimSpace(t.Name)
+				}
+				if t.ParentID == nil && root == nil && isActiveCompanyTenant(t) {
+					root = t
+				}
+			}
+			if len(ids) == 0 {
+				// Discover company root of primaryTenantID from DB rows.
+				if primaryTenantID > 0 {
+					curr := byID[primaryTenantID]
+					for hops := 0; hops < 16 && curr != nil && curr.ParentID != nil; hops++ {
+						parent := byID[*curr.ParentID]
+						if parent == nil {
+							break
+						}
+						curr = parent
+					}
+					if curr != nil {
+						root = curr
+					}
+				}
+				if root != nil {
+					addTenant(root.ID, root.Name)
+					changed := true
+					for changed {
+						changed = false
+						for i := range dbTenants {
+							t := &dbTenants[i]
+							if !isActiveCompanyTenant(t) || t.ParentID == nil {
+								continue
+							}
+							if seen[*t.ParentID] && !seen[t.ID] {
+								addTenant(t.ID, t.Name)
+								changed = true
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if len(ids) == 0 && primaryTenantID > 0 {
+		addTenant(primaryTenantID, "")
+	}
+	return ids, names
+}
+
+// BuildEvalTargetCatalogFromDB queries custom non-builtin agents (with prompt versions) and non-deleted
+// workflows across the company root and all active child department tenants.
+func BuildEvalTargetCatalogFromDB(
+	ctx context.Context,
+	tx *gorm.DB,
+	tenantSvc interfaces.TenantService,
+	primaryTenantID uint64,
+) (*EvalTargetCatalog, error) {
+	out := &EvalTargetCatalog{
+		Agents:    make([]EvalTargetAgentItem, 0),
+		Workflows: make([]EvalTargetWorkflowItem, 0),
+	}
+	if tx == nil {
+		return out, nil
+	}
+	tenantIDs, tenantNames := resolveEvalCatalogTenants(ctx, tx, tenantSvc, primaryTenantID)
+	if len(tenantIDs) == 0 {
+		return out, nil
+	}
+
+	if tx.Migrator().HasTable("custom_agents") {
+		var agents []types.CustomAgent
+		if err := tx.WithContext(ctx).
+			Model(&types.CustomAgent{}).
+			Select("id, name, tenant_id, active_prompt_version, ab_test_config").
+			Where("tenant_id IN ? AND is_builtin = ?", tenantIDs, false).
+			Order("tenant_id ASC, updated_at DESC, id ASC").
+			Find(&agents).Error; err != nil {
+			return nil, err
+		}
+
+		type agentKey struct {
+			tenantID uint64
+			agentID  string
+		}
+		versionsByAgent := make(map[agentKey][]types.AgentPromptVersion, len(agents))
+		if len(agents) > 0 && tx.Migrator().HasTable("agent_prompt_versions") {
+			agentIDs := make([]string, 0, len(agents))
+			seenAgentID := make(map[string]bool, len(agents))
+			for i := range agents {
+				if !seenAgentID[agents[i].ID] {
+					seenAgentID[agents[i].ID] = true
+					agentIDs = append(agentIDs, agents[i].ID)
+				}
+			}
+			var pvs []types.AgentPromptVersion
+			if err := tx.WithContext(ctx).
+				Model(&types.AgentPromptVersion{}).
+				Select("id, agent_id, tenant_id, version_number, description").
+				Where("tenant_id IN ? AND agent_id IN ?", tenantIDs, agentIDs).
+				Order("version_number DESC").
+				Find(&pvs).Error; err != nil {
+				return nil, err
+			}
+			for _, pv := range pvs {
+				k := agentKey{tenantID: pv.TenantID, agentID: pv.AgentID}
+				versionsByAgent[k] = append(versionsByAgent[k], pv)
+			}
+		}
+
+		for i := range agents {
+			ag := &agents[i]
+			pvs := versionsByAgent[agentKey{tenantID: ag.TenantID, agentID: ag.ID}]
+			pvItems := make([]EvalTargetPromptVersionItem, 0, len(pvs))
+			for _, pv := range pvs {
+				label := strings.TrimSpace(pv.Description)
+				if label == "" {
+					label = fmt.Sprintf("v%d", pv.VersionNumber)
+				}
+				status := "inactive"
+				if ag.ActivePromptVersion != nil && *ag.ActivePromptVersion == pv.VersionNumber {
+					status = "active"
+				} else if ag.ABTestConfig != nil && ag.ABTestConfig.Split > 0 &&
+					(ag.ABTestConfig.Variant == pv.VersionNumber || ag.ABTestConfig.Control == pv.VersionNumber) {
+					status = "ab_testing"
+				}
+				pvItems = append(pvItems, EvalTargetPromptVersionItem{
+					Version: pv.VersionNumber,
+					Label:   label,
+					Status:  status,
+				})
+			}
+			out.Agents = append(out.Agents, EvalTargetAgentItem{
+				ID:             ag.ID,
+				Name:           ag.Name,
+				TenantID:       ag.TenantID,
+				TenantName:     tenantNames[ag.TenantID],
+				PromptVersions: pvItems,
+			})
+		}
+	}
+
+	if tx.Migrator().HasTable("workflow_definitions") {
+		var wfs []types.WorkflowDefinition
+		if err := tx.WithContext(ctx).
+			Model(&types.WorkflowDefinition{}).
+			Select("id, name, version, is_published, tenant_id").
+			Where("tenant_id IN ?", tenantIDs).
+			Order("tenant_id ASC, is_published DESC, updated_at DESC, id ASC").
+			Find(&wfs).Error; err != nil {
+			return nil, err
+		}
+		for i := range wfs {
+			wf := &wfs[i]
+			status := "draft"
+			if wf.IsPublished {
+				status = "published"
+			}
+			out.Workflows = append(out.Workflows, EvalTargetWorkflowItem{
+				ID:         wf.ID,
+				Name:       wf.Name,
+				Version:    wf.Version,
+				Status:     status,
+				TenantID:   wf.TenantID,
+				TenantName: tenantNames[wf.TenantID],
+			})
+		}
+	}
+
+	return out, nil
+}
+
+// ListCompanyTargetCatalog lists all custom non-builtin agents (with prompt versions) and non-deleted
+// workflows across the company root and all active child department tenants (X-P1-16).
+func (s *EvalS2Service) ListCompanyTargetCatalog(
+	ctx context.Context, primaryTenantID uint64,
+) (*EvalTargetCatalog, error) {
+	if s == nil || s.repo == nil {
+		return &EvalTargetCatalog{
+			Agents:    make([]EvalTargetAgentItem, 0),
+			Workflows: make([]EvalTargetWorkflowItem, 0),
+		}, nil
+	}
+	var out *EvalTargetCatalog
+	err := s.repo.RunInTransaction(ctx, func(tx *gorm.DB) error {
+		var qErr error
+		out, qErr = BuildEvalTargetCatalogFromDB(ctx, tx, s.tenantSvc, primaryTenantID)
+		return qErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (s *EvalS2Service) companyCandidateTenants(ctx context.Context, primaryTenantID uint64) []uint64 {
 	if primaryTenantID == 0 {
 		return nil
@@ -399,7 +712,7 @@ func (s *EvalS2Service) companyCandidateTenants(ctx context.Context, primaryTena
 	}
 	if all, lErr := s.tenantSvc.ListTenants(ctx); lErr == nil {
 		for _, t := range all {
-			if t != nil && t.ParentID != nil && *t.ParentID == root.ID && !seen[t.ID] {
+			if isActiveCompanyTenant(t) && t.ParentID != nil && *t.ParentID == root.ID && !seen[t.ID] {
 				seen[t.ID] = true
 				out = append(out, t.ID)
 			}

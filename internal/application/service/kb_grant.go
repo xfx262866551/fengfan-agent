@@ -869,6 +869,9 @@ func (s *kbBorrowService) RevokeGrant(ctx context.Context, caller types.Caller, 
 
 // isCompanyAdmin 与 OrgStructureService.IsCompanyAdmin 同口径。
 func (s *kbBorrowService) isCompanyAdmin(ctx context.Context, userID string) (bool, error) {
+	if isContextSystemAdminForUser(ctx, userID) {
+		return true, nil
+	}
 	if userID == "" {
 		return false, nil
 	}
@@ -878,7 +881,8 @@ func (s *kbBorrowService) isCompanyAdmin(ctx context.Context, userID string) (bo
 	}
 	adminTenantIDs := make([]uint64, 0, len(memberships))
 	for _, m := range memberships {
-		if m.Role == types.TenantRoleOwner || m.Role == types.TenantRoleAdmin {
+		if (m.Status == "" || m.Status == types.TenantMemberStatusActive) &&
+			(m.Role == types.TenantRoleOwner || m.Role == types.TenantRoleAdmin) {
 			adminTenantIDs = append(adminTenantIDs, m.TenantID)
 		}
 	}

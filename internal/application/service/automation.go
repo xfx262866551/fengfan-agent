@@ -307,10 +307,10 @@ func (s *AutomationService) ListPendingRunsForUser(
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	// 只取调用者自己创建的自动化：`automations.created_by` 是本服务既有的
+	// 只取调用者自己创建的自动化：`automations.owner_user_id` 是本服务既有的
 	// 归属字段，用它做过滤面，避免把别人的待授权运行暴露给我。
 	owned := s.db.WithContext(ctx).Model(&types.Automation{}).
-		Select("id").Where("tenant_id = ? AND created_by = ?", caller.TenantID, caller.UserID)
+		Select("id").Where("tenant_id = ? AND owner_user_id = ?", caller.TenantID, caller.UserID)
 	out := make([]*types.AutomationRun, 0, limit)
 	err := s.db.WithContext(ctx).Model(&types.AutomationRun{}).
 		Where("tenant_id = ? AND status = ?", caller.TenantID, types.AutomationRunAwaitingApproval).

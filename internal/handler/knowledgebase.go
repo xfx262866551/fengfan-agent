@@ -173,10 +173,21 @@ func buildKBResponse(
 // Resolver failures degrade gracefully: every own-tenant bound KB renders
 // as unavailable instead of breaking the list response.
 func (h *KnowledgeBaseHandler) buildKBListResponse(
-	ctx context.Context, kbs []*types.KnowledgeBase, callerTenantID uint64,
+	c *gin.Context, kbs []*types.KnowledgeBase, callerTenantID uint64,
 ) []interface{} {
+	ctx := c.Request.Context()
 	defaultView := h.envDefaultStoreView(ctx)
 	storeViews := h.batchResolveKBStoreViews(ctx, kbs, callerTenantID)
+	caller := extractKBCallerIdentity(c, callerTenantID)
+	isCompAdmin := isCompanyAdminCallerForKB(c, h.orgService)
+	var sharePerms *access.KBSharePermissions
+	if h.kbShareService != nil && caller.TenantID != 0 && c.Query("agent_id") == "" {
+		shareRole := caller.Role
+		if shareRole == "" {
+			shareRole = types.TenantRoleViewer
+		}
+		sharePerms = access.NewKBSharePermissions(ctx, h.kbShareService, caller.TenantID, shareRole)
+	}
 	out := make([]interface{}, 0, len(kbs))
 	for _, kb := range kbs {
 		var view types.StoreDisplay
@@ -193,9 +204,120 @@ func (h *KnowledgeBaseHandler) buildKBListResponse(
 				view = v
 			}
 		}
-		out = append(out, buildKBResponse(kb, view, nil))
+		myPerm := h.resolveMyPermissionForKB(c, caller, kb, kb.Hierarchy, "", sharePerms, isCompAdmin)
+		out = append(out, buildKBResponse(kb, view, map[string]interface{}{
+			"my_permission": myPerm,
+		}))
 	}
 	return out
+}
+
+func extractKBCallerIdentity(c *gin.Context, fallbackTenantID uint64) types.Caller {
+	req := middleware.KBAccessRequest(c)
+	caller := req.Caller
+	if caller.TenantID == 0 {
+		caller.TenantID = fallbackTenantID
+	}
+	if caller.UserID == "" {
+		if uid, ok := types.UserIDFromContext(c.Request.Context()); ok && uid != "" {
+			caller.UserID = uid
+		} else if v, ok := c.Get(types.UserIDContextKey.String()); ok {
+			caller.UserID, _ = v.(string)
+		}
+	}
+	if caller.Role == "" {
+		if v, ok := c.Request.Context().Value(types.TenantRoleContextKey).(types.TenantRole); ok && v.IsValid() {
+			caller.Role = v
+		} else if v, ok := c.Get(types.TenantRoleContextKey.String()); ok {
+			if r, rOK := v.(types.TenantRole); rOK && r.IsValid() {
+				caller.Role = r
+			}
+		}
+	}
+	return caller
+}
+
+func (h *KnowledgeBaseHandler) resolveMyPermissionForKB(
+	c *gin.Context,
+	caller types.Caller,
+	kb *types.KnowledgeBase,
+	hierarchy types.KBHierarchy,
+	resolvedPerm types.OrgMemberRole,
+	sharePerms *access.KBSharePermissions,
+	isCompanyAdmin bool,
+) string {
+	if kb == nil {
+		return string(types.OrgRoleViewer)
+	}
+	evalCtx := c.Request.Context()
+	if types.CallerFromContext(evalCtx).TenantID == 0 && caller.TenantID != 0 {
+		evalCtx = types.WithCaller(evalCtx, caller)
+	}
+	effHierarchy := hierarchy
+	if effHierarchy == "" {
+		effHierarchy = kb.Hierarchy
+	}
+	// 1. Personal KB: only the creator has admin/write access; archived (CreatorID=="")
+	// and colleague-shared personal KBs (even within the same department tenant) are viewer-only.
+	if effHierarchy == types.KBHierarchyPersonal || kb.AccessSource == "personal" {
+		if kb.CreatorID != "" && caller.UserID != "" && kb.CreatorID == caller.UserID {
+			return string(types.OrgRoleAdmin)
+		}
+		return string(types.OrgRoleViewer)
+	}
+	// 2. Enterprise / company KB: only Company Admin (or SystemAdmin) can edit/manage.
+	if effHierarchy == types.KBHierarchyEnterprise || kb.AccessSource == "company" {
+		if isCompanyAdmin {
+			return string(types.OrgRoleAdmin)
+		}
+		return string(types.OrgRoleViewer)
+	}
+	// 3. Cross-tenant or grant-sourced (borrow/share/assign) KB.
+	if kb.TenantID != caller.TenantID || kb.AccessSource == "grant" {
+		perm := types.OrgRoleViewer
+		if c.Query("agent_id") != "" && kb.TenantID != caller.TenantID {
+			if resolvedPerm != "" {
+				perm = resolvedPerm
+			}
+		} else if resolvedPerm != "" && kb.TenantID != caller.TenantID {
+			perm = resolvedPerm
+		} else if sharePerms != nil {
+			if sp, shared, err := sharePerms.Permission(kb.ID); err == nil && shared {
+				perm = sp
+			}
+		}
+		if perm != types.OrgRoleViewer {
+			if checker, ok := h.service.(access.KBWriteTierChecker); ok && checker != nil {
+				if writable, err := checker.CheckWritableForKB(evalCtx, kb.ID, kb.TenantID); err != nil || !writable {
+					perm = types.OrgRoleViewer
+				}
+			}
+		}
+		return string(perm)
+	}
+	// 4. Same-tenant department / standard KB.
+	if checker, ok := h.service.(access.KBWriteTierChecker); ok && checker != nil {
+		if writable, err := checker.CheckWritableForKB(evalCtx, kb.ID, kb.TenantID); err == nil && !writable {
+			return string(types.OrgRoleViewer)
+		}
+	}
+	if types.IsSystemAdminFromContext(evalCtx) ||
+		caller.Role == types.TenantRoleOwner || caller.Role == types.TenantRoleAdmin {
+		return string(types.OrgRoleAdmin)
+	}
+	if caller.Role == types.TenantRoleViewer || caller.Role == types.TenantRoleAuditor {
+		return string(types.OrgRoleViewer)
+	}
+	if caller.Role == types.TenantRoleContributor {
+		if h.cfg != nil && !h.cfg.Tenant.IsRBACEnforced() {
+			return string(types.OrgRoleEditor)
+		}
+		if caller.UserID != "" && kb.CreatorID != "" && kb.CreatorID == caller.UserID {
+			return string(types.OrgRoleAdmin)
+		}
+		return string(types.OrgRoleViewer)
+	}
+	return string(types.OrgRoleViewer)
 }
 
 // sharedKBRow projects a SharedKnowledgeBaseInfo into a response payload
@@ -615,18 +737,21 @@ func (h *KnowledgeBaseHandler) GetKnowledgeBase(c *gin.Context) {
 		}
 		extras[key] = value
 	}
-	if kb.TenantID != tenantID && permission != "" {
-		// Include my_permission in data so frontend can show role (e.g. "只读") instead of "--" for agent-visible KBs
-		addExtra("my_permission", permission)
-	}
 	// A32③: the share panel must not offer "editable" for enterprise KBs.
 	// Expose the tier on the detail response; a tier lookup failure omits the
 	// field (the panel then falls back to its legacy two-option form).
+	resolvedHierarchy := kb.Hierarchy
 	if h.tierMeta != nil {
 		if meta, ok, tierErr := h.tierMeta.GetKBTierMeta(c.Request.Context(), kb.ID); tierErr == nil && ok && meta.Hierarchy != "" {
+			resolvedHierarchy = types.KBHierarchy(meta.Hierarchy)
 			addExtra("hierarchy", meta.Hierarchy)
 		}
 	}
+	caller := extractKBCallerIdentity(c, tenantID)
+	myPerm := h.resolveMyPermissionForKB(
+		c, caller, kb, resolvedHierarchy, permission, nil, isCompanyAdminCallerForKB(c, h.orgService),
+	)
+	addExtra("my_permission", myPerm)
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": buildKBResponse(kb, storeView, extras)})
 }
 
@@ -673,7 +798,7 @@ func (h *KnowledgeBaseHandler) ListKnowledgeBases(c *gin.Context) {
 
 		c.JSON(http.StatusOK, gin.H{
 			"success": true,
-			"data":    h.buildKBListResponse(ctx, kbs, currentTenantID),
+			"data":    h.buildKBListResponse(c, kbs, currentTenantID),
 		})
 		return
 	}
@@ -740,7 +865,7 @@ func (h *KnowledgeBaseHandler) ListKnowledgeBases(c *gin.Context) {
 	callerTenantID := c.GetUint64(types.TenantIDContextKey.String())
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"data":    h.buildKBListResponse(ctx, kbs, callerTenantID),
+		"data":    h.buildKBListResponse(c, kbs, callerTenantID),
 	})
 }
 

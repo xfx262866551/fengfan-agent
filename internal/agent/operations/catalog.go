@@ -214,6 +214,21 @@ type Withholding struct {
 	Role types.TenantRole
 }
 
+// operationAllowsRole reports whether callerRole satisfies op's workspace role gate.
+//
+// `audit.list` declares `role:"admin"` in x-agent metadata to align with the
+// 4-tier `[viewer, contributor, admin, owner]` route-guard probe ladder, while
+// the router protects `/tenants/:id/audit-log` with `g.Auditor()` (`auditor`,
+// `admin`, `owner`). Granting `TenantRoleAuditor` explicitly on `audit.list`
+// lets auditors inspect audit logs via the assistant without admitting
+// `TenantRoleContributor` (level 20) or `TenantRoleViewer` (level 10).
+func operationAllowsRole(op Operation, callerRole types.TenantRole) bool {
+	if op.ID == "audit.list" && callerRole == types.TenantRoleAuditor {
+		return true
+	}
+	return callerRole.HasPermission(op.Role)
+}
+
 // Withheld reports why a leaves op out of c, if it does. A mutation whose
 // approval target is withheld is withheld for the same reason, so every
 // offered mutation can still show the user what it acts on.
@@ -224,7 +239,7 @@ func (c *Catalog) Withheld(a Access, op Operation) (Withholding, bool) {
 	if op.SystemAdmin && !a.SystemAdmin {
 		return Withholding{SystemAdmin: true}, true
 	}
-	if !op.SystemAdmin && a.EnforceRole && !a.Role.HasPermission(op.Role) {
+	if !op.SystemAdmin && a.EnforceRole && !operationAllowsRole(op, a.Role) {
 		return Withholding{Role: op.Role}, true
 	}
 	if t := op.Target; t != nil {

@@ -341,8 +341,18 @@ func NewRouter(params RouterParams) *gin.Engine {
 	// 一律拦成 401，三档门控全部失效。鉴权由服务层 ResolvePortalAccess 按
 	// access_mode 完成（令牌常量时间比对 / 本部门成员 / 本公司成员）。
 	if params.WikiPortalHandler != nil {
-		RegisterPublicPortalRoutes(r.Group("/api/v1"), params.WikiPortalHandler,
-			params.UserService, params.TenantService, params.TenantMemberService)
+		RegisterPublicPortalRoutes(
+			r.Group("/api/v1"),
+			params.WikiPortalHandler,
+			params.UserService,
+			params.TenantService,
+			params.TenantMemberService,
+			PortalFileProxyDeps{
+				FileService:     params.FileService,
+				StorageResolver: params.StorageBackendResolver,
+				ResourceCatalog: params.ResourceCatalog,
+			},
+		)
 	}
 	// S1: 外部 Webhook 触发端点走独立 X-Workflow-Secret 常量时间鉴权，必须在全局 Auth 之前挂载。
 	if params.AgentWorkflowHandler != nil {

@@ -43,8 +43,8 @@ type setDepartmentManagerRequest struct {
 }
 
 type createJoinRequestRequest struct {
-	DeptTenantID uint64 `json:"dept_tenant_id" binding:"required" extensions:"x-agent"`          // 目标部门ID
-	Reason       string `json:"reason" binding:"required" extensions:"x-agent,x-agent-required"` // 申请理由
+	DeptTenantID uint64 `json:"dept_tenant_id" binding:"required" extensions:"x-agent"` // 目标部门ID
+	Reason       string `json:"reason" extensions:"x-agent"`                            // 申请理由
 }
 
 type reviewJoinRequestRequest struct {

@@ -315,3 +315,37 @@ func (h *EvalHandler) ListTrajectories(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"data": rows, "success": true})
 }
+
+// GetTargetCatalog GET /api/v1/eval/target-catalog
+//
+// 返回全公司范围（根租户 + 所有活跃下属部门）可供评测门禁绑定的自定义智能体（含 Prompt 版本）
+// 与未删除可视化工作流目录。与其它评测接口共用同一开关（关闭 → 404）与角色门（仅公司管理员 → 403）。
+func (h *EvalHandler) GetTargetCatalog(c *gin.Context) {
+	if !h.guard(c) {
+		return
+	}
+	ctx := c.Request.Context()
+	tenantID := evalTenantID(ctx)
+
+	var (
+		catalog *service.EvalTargetCatalog
+		err     error
+	)
+	switch {
+	case h.s2Svc != nil:
+		catalog, err = h.s2Svc.ListCompanyTargetCatalog(ctx, tenantID)
+	case h.db != nil:
+		catalog, err = service.BuildEvalTargetCatalogFromDB(ctx, h.db, nil, tenantID)
+	default:
+		catalog = &service.EvalTargetCatalog{
+			Agents:    []service.EvalTargetAgentItem{},
+			Workflows: []service.EvalTargetWorkflowItem{},
+		}
+	}
+	if err != nil {
+		logger.Errorf(ctx, "[eval] list target catalog: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "failed to load eval target catalog"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": catalog})
+}

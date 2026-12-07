@@ -8,6 +8,8 @@ import (
 var (
 	// ErrPortalInvalid 表示入参校验失败（400）。
 	ErrPortalInvalid = errors.New("invalid wiki portal")
+	// ErrPortalUnauthorized 表示门户要求登录态（company_auth / department_auth）但请求未携带有效登录凭证（401）。
+	ErrPortalUnauthorized = errors.New("portal authentication required")
 	// ErrPortalForbidden 表示当前调用者无权发布/管理/访问该门户（403）。
 	ErrPortalForbidden = errors.New("wiki portal access denied")
 	// ErrPortalNotFound 表示门户不存在或已删除（404）。
@@ -162,6 +164,7 @@ type PortalCatalogNode struct {
 
 // PortalPageView 是门户单页的只读视图。
 type PortalPageView struct {
+	KBID      string           `json:"kb_id,omitempty"`
 	Slug      string           `json:"slug"`
 	Title     string           `json:"title"`
 	Summary   string           `json:"summary"`

@@ -125,12 +125,57 @@ func NewKnowledgeHandler(
 // requireKBOwnershipOrAdmin enforces the same "KB creator OR Admin+" matrix
 // used by OwnedKBOrAdmin for routes whose KB id comes from the request body.
 func (h *KnowledgeHandler) requireKBOwnershipOrAdmin(c *gin.Context, kbID string) error {
+	realCaller := middleware.KBAccessRequest(c).Caller
+	if grant, ok := middleware.KBAccessFromContext(c); ok && grant != nil &&
+		grant.KnowledgeBase != nil && grant.KnowledgeBase.ID == kbID {
+		callerTenantID := realCaller.TenantID
+		if callerTenantID == 0 {
+			callerTenantID = grant.Caller.TenantID
+		}
+		if callerTenantID != 0 && grant.KnowledgeBase.TenantID != callerTenantID &&
+			grant.Permission.HasPermission(types.OrgRoleEditor) {
+			return nil
+		}
+	}
+
+	crossTenantEditorAuthorized := false
 	evalErr := middleware.EvaluateOwnershipOrRole(
 		c.Request.Context(),
 		h.cfg,
 		types.TenantRoleAdmin,
-		func() (string, error) { return resolveKBCreatorByKBID(c, h.kbService, kbID) },
+		func() (string, error) {
+			ctx := c.Request.Context()
+			callerTenantID := realCaller.TenantID
+			if callerTenantID == 0 {
+				var ok bool
+				callerTenantID, ok = types.TenantIDFromContext(ctx)
+				if !ok {
+					return "", goerrors.New("workspace context missing")
+				}
+			}
+			kb, err := h.kbService.GetKnowledgeBaseByIDTrusted(
+				ctx, kbID, "knowledge.go: requireKBOwnershipOrAdmin checks creator or cross-tenant share write grant")
+			if err != nil {
+				if goerrors.Is(err, repository.ErrKnowledgeBaseNotFound) {
+					return "", middleware.ErrResourceNotFound
+				}
+				return "", err
+			}
+			if kb == nil {
+				return "", middleware.ErrResourceNotFound
+			}
+			if kb.TenantID != callerTenantID {
+				if access.HasKBGrant(ctx, kbID, kb.TenantID, types.OrgRoleEditor) {
+					crossTenantEditorAuthorized = true
+				}
+				return "", middleware.ErrResourceNotFound
+			}
+			return kb.CreatorID, nil
+		},
 	)
+	if crossTenantEditorAuthorized {
+		return nil
+	}
 	if evalErr == nil {
 		return nil
 	}
@@ -231,6 +276,7 @@ func (h *KnowledgeHandler) resolveKnowledgeAndValidateKBAccess(
 	if err != nil {
 		return nil, ctx, kbAccessHTTPError(err)
 	}
+	c.Request = c.Request.WithContext(grant.WithGrant(ctx))
 	return knowledge, grant.Context(ctx), nil
 }
 

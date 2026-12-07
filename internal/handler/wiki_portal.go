@@ -37,6 +37,7 @@ type WikiPortalServicePort interface {
 	PortalCatalog(ctx context.Context, portalCtx *types.PortalContext) ([]*types.PortalCatalogNode, error)
 	PortalPage(ctx context.Context, portalCtx *types.PortalContext, slug string) (*types.PortalPageView, error)
 	PortalSearch(ctx context.Context, portalCtx *types.PortalContext, query string, limit int) ([]*types.PortalSearchHit, error)
+	AuthorizePortalFile(ctx context.Context, slug, token, rawReference string) (*types.PortalContext, string, error)
 }
 
 // WikiPortalHandler 暴露门户的管理面与公开只读面。
@@ -95,6 +96,8 @@ func toPortalResponse(p *types.WikiPortal) portalResponse {
 func (h *WikiPortalHandler) writePortalError(c *gin.Context, err error) {
 	ctx := c.Request.Context()
 	switch {
+	case errors.Is(err, types.ErrPortalUnauthorized):
+		c.Error(apperrors.NewUnauthorizedError(types.ErrPortalUnauthorized.Error()))
 	case errors.Is(err, types.ErrPortalFrozen):
 		// 冻结单独给一句话：访问者需要知道「不是你没权限，是部门停了」。
 		c.Error(apperrors.NewForbiddenError(types.ErrPortalFrozen.Error()))
@@ -330,6 +333,24 @@ func (h *WikiPortalHandler) resolvePortalAccess(c *gin.Context) *types.PortalCon
 	return portalCtx
 }
 
+// AuthorizePublicPortalFile 校验公开门户的图片/文件代理请求并统一输出错误信封。
+func (h *WikiPortalHandler) AuthorizePublicPortalFile(
+	c *gin.Context, rawReference string,
+) (*types.PortalContext, string, bool) {
+	token := c.Query("token")
+	if token == "" {
+		token = c.GetHeader("X-Portal-Token")
+	}
+	portalCtx, normalizedRef, err := h.service.AuthorizePortalFile(
+		c.Request.Context(), c.Param("slug"), token, rawReference,
+	)
+	if err != nil {
+		h.writePortalError(c, err)
+		return nil, "", false
+	}
+	return portalCtx, normalizedRef, true
+}
+
 // PublicPortalMeta godoc
 // @Summary      只读门户元信息 + 目录树（公开面）
 // @Tags         WikiPortals
@@ -348,6 +369,7 @@ func (h *WikiPortalHandler) PublicPortalMeta(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
+			"kb_id":       portalCtx.Portal.KBID,
 			"slug":        portalCtx.Portal.Slug,
 			"title":       portalCtx.Portal.Title,
 			"description": portalCtx.Portal.Description,

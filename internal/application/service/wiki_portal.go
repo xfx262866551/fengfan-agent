@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -548,8 +549,11 @@ func (s *WikiPortalService) ResolvePortalAccess(
 		}
 		return &types.PortalContext{Portal: portal, KB: kb, ViaToken: true}, nil
 	case types.PortalAccessCompany:
-		if caller.UserID == "" {
+		if kb.Hierarchy == types.KBHierarchyPersonal {
 			return nil, types.ErrPortalForbidden
+		}
+		if caller.UserID == "" {
+			return nil, types.ErrPortalUnauthorized
 		}
 		root, rootErr := s.companyRoot(ctx)
 		if rootErr != nil {
@@ -564,12 +568,12 @@ func (s *WikiPortalService) ResolvePortalAccess(
 		// 空间访问该部门门户会 403；持未过期借调的跨部门成员同样被拒。现在按
 		// design D4 的三条合法路径放开：本部门活跃成员 / 公司根管理员 /
 		// 经读门验证持有有效授权的借调者。
-		if caller.UserID == "" {
-			return nil, types.ErrPortalForbidden
-		}
 		// 防御性：个人库不该有门户；万一数据层被写入，这里直接拒。
 		if kb.Hierarchy == types.KBHierarchyPersonal {
 			return nil, types.ErrPortalForbidden
+		}
+		if caller.UserID == "" {
+			return nil, types.ErrPortalUnauthorized
 		}
 		if caller.TenantID == portal.TenantID {
 			return &types.PortalContext{Portal: portal, KB: kb, CallerTenantID: caller.TenantID}, nil
@@ -821,11 +825,14 @@ func (s *WikiPortalService) PortalPage(
 			}
 		}
 	}
+	cleanSummary := stripWikiInlineChunkCitations(page.Summary)
+	cleanContent := stripWikiInlineChunkCitations(page.Content)
 	view := &types.PortalPageView{
+		KBID:      portalCtx.Portal.KBID,
 		Slug:      page.Slug,
 		Title:     page.Title,
-		Summary:   page.Summary,
-		Content:   page.Content,
+		Summary:   cleanSummary,
+		Content:   cleanContent,
 		PageType:  page.PageType,
 		Category:  strings.Join(page.CategoryPath, " / "),
 		UpdatedAt: page.UpdatedAt.Format(time.RFC3339),
@@ -834,6 +841,156 @@ func (s *WikiPortalService) PortalPage(
 		Backlinks: backlinks,
 	}
 	return view, nil
+}
+
+// AuthorizePortalFile 校验公开门户的图片/文件代理请求：
+//  1. 先走 ResolvePortalAccess 三档门控（未登录 company_auth/department_auth → 401，停用/无权/令牌失效 → 403）；
+//  2. 归一化引用路径，拒绝空路径、路径穿越 ".." 及跨 KB 的 /knowledge-bases/:id/files 引用；
+//  3. 按 portalDeniedKnowledgeSet 过滤受限（Document ACL denied / scoped_token restricted）页面后，
+//     要求目标引用必须真实出现在当前门户可见 WikiPage 的正文中，杜绝借门户句柄探测任意文件或受限文档附件。
+func (s *WikiPortalService) AuthorizePortalFile(
+	ctx context.Context, slug, token, rawReference string,
+) (*types.PortalContext, string, error) {
+	portalCtx, err := s.ResolvePortalAccess(ctx, slug, token)
+	if err != nil {
+		return nil, "", err
+	}
+	normalized, normErr := normalizePortalFileReference(rawReference, portalCtx.Portal.KBID)
+	if normErr != nil {
+		return nil, "", normErr
+	}
+	if s.pages == nil {
+		return nil, "", werrors.NewServiceUnavailableError("wiki pages are not configured")
+	}
+	pages, _, err := s.pages.List(ctx, &types.WikiPageListRequest{
+		KnowledgeBaseID: portalCtx.Portal.KBID,
+		PageSize:        500,
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	deniedSet, aclErr := s.portalDeniedKnowledgeSet(ctx, portalCtx)
+	if aclErr != nil {
+		return nil, "", aclErr
+	}
+	visiblePages := filterPortalPagesWithDeniedSet(pages, deniedSet)
+	if !portalPagesReferenceFile(visiblePages, portalCtx.Portal.KBID, normalized) {
+		return nil, "", types.ErrPortalForbidden
+	}
+	return portalCtx, normalized, nil
+}
+
+func normalizePortalFileReference(rawReference, expectedKBID string) (string, error) {
+	ref := strings.TrimSpace(rawReference)
+	if ref == "" {
+		return "", types.ErrPortalInvalid
+	}
+	if strings.HasPrefix(ref, "/files?") || strings.HasPrefix(ref, "files?") ||
+		strings.HasPrefix(ref, "/api/v1/knowledge-bases/") || strings.HasPrefix(ref, "api/v1/knowledge-bases/") {
+		cleanURL := ref
+		if !strings.HasPrefix(cleanURL, "/") {
+			cleanURL = "/" + cleanURL
+		}
+		parsed, err := url.Parse(cleanURL)
+		if err != nil {
+			return "", types.ErrPortalInvalid
+		}
+		if strings.HasPrefix(parsed.Path, "/api/v1/knowledge-bases/") {
+			rest := strings.TrimPrefix(parsed.Path, "/api/v1/knowledge-bases/")
+			parts := strings.SplitN(rest, "/", 2)
+			if len(parts) != 2 || parts[1] != "files" {
+				return "", types.ErrPortalInvalid
+			}
+			if expectedKBID != "" && parts[0] != expectedKBID {
+				return "", types.ErrPortalForbidden
+			}
+		}
+		qRef := strings.TrimSpace(parsed.Query().Get("file_path"))
+		if qRef == "" {
+			qRef = strings.TrimSpace(parsed.Query().Get("path"))
+		}
+		ref = qRef
+	} else if !strings.Contains(ref, "://") {
+		trimmed := strings.TrimPrefix(ref, "/")
+		for _, scheme := range []string{"resource", "storage", "local", "minio", "s3", "cos", "tos", "oss", "obs", "ks3"} {
+			if strings.HasPrefix(trimmed, scheme+":/") && !strings.HasPrefix(trimmed, scheme+"://") {
+				ref = scheme + "://" + strings.TrimPrefix(trimmed, scheme+":/")
+				break
+			}
+			if strings.HasPrefix(trimmed, scheme+"/") {
+				ref = scheme + "://" + strings.TrimPrefix(trimmed, scheme+"/")
+				break
+			}
+		}
+	}
+	if strings.HasPrefix(ref, "storage://") {
+		rest := strings.TrimPrefix(ref, "storage://")
+		if idx := strings.IndexByte(rest, '/'); idx > 0 {
+			backendID := rest[:idx]
+			providerPart := rest[idx+1:]
+			if !strings.Contains(providerPart, "://") {
+				for _, scheme := range []string{"local", "minio", "s3", "cos", "tos", "oss", "obs", "ks3"} {
+					if strings.HasPrefix(providerPart, scheme+":/") {
+						ref = "storage://" + backendID + "/" + scheme + "://" + strings.TrimPrefix(providerPart, scheme+":/")
+						break
+					}
+					if strings.HasPrefix(providerPart, scheme+"/") {
+						ref = "storage://" + backendID + "/" + scheme + "://" + strings.TrimPrefix(providerPart, scheme+"/")
+						break
+					}
+				}
+			}
+		}
+	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" || strings.Contains(ref, "..") {
+		return "", types.ErrPortalInvalid
+	}
+	return ref, nil
+}
+
+func portalPagesReferenceFile(pages []*types.WikiPage, kbID, normalizedRef string) bool {
+	if normalizedRef == "" {
+		return false
+	}
+	for _, p := range pages {
+		if p == nil || p.Content == "" {
+			continue
+		}
+		if types.ContainsStorageReference(p.Content, normalizedRef) {
+			return true
+		}
+		if contentContainsProxiedFileRef(p.Content, kbID, normalizedRef) {
+			return true
+		}
+	}
+	return false
+}
+
+func contentContainsProxiedFileRef(content, kbID, normalizedRef string) bool {
+	for _, prefix := range []string{"/files?", "/api/v1/knowledge-bases/"} {
+		search := content
+		for {
+			idx := strings.Index(search, prefix)
+			if idx < 0 {
+				break
+			}
+			sub := search[idx:]
+			end := len(sub)
+			for i, r := range sub {
+				if r == ')' || r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '"' || r == '\'' || r == '>' {
+					end = i
+					break
+				}
+			}
+			candidate := sub[:end]
+			if norm, err := normalizePortalFileReference(candidate, kbID); err == nil && norm == normalizedRef {
+				return true
+			}
+			search = sub[end:]
+		}
+	}
+	return false
 }
 
 // PortalSearch 在门户内做只读检索（标题/摘要/正文子串匹配）。
@@ -898,9 +1055,9 @@ func (s *WikiPortalService) PortalSearch(
 // 输出 \ufffd 替换符。现在全程按 []rune 计算位置与窗口，任何窗口边界都落在
 // 完整字符上。
 func portalSnippet(page *types.WikiPage, query string) string {
-	source := page.Summary
+	source := stripWikiInlineChunkCitations(page.Summary)
 	if strings.TrimSpace(source) == "" {
-		source = page.Content
+		source = stripWikiInlineChunkCitations(page.Content)
 	}
 	flat := strings.Join(strings.Fields(source), " ")
 	runes := []rune(flat)

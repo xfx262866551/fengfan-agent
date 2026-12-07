@@ -47,6 +47,7 @@ type modelService struct {
 	meteringSink  metering.Sink
 	budgetMu      sync.RWMutex
 	budgetService *BudgetQuotaService
+	memberLookup  CompanyRootMemberLookup
 }
 
 // NewModelService creates a new model service instance
@@ -174,9 +175,43 @@ func (s *modelService) modelScopeTenantID(ctx context.Context) uint64 {
 // the company root tenant (or by a platform system administrator). A
 // department/ordinary tenant gets a 403 instead of silently writing a
 // tenant-scoped model row that nobody else can see (A64②).
+// WithModelServiceMemberLookup attaches a root-membership lookup for unit tests
+// where BudgetQuotaService / OrgStructureService are not wired.
+func WithModelServiceMemberLookup(svc interfaces.ModelService, members CompanyRootMemberLookup) {
+	if impl, ok := svc.(*modelService); ok && impl != nil {
+		impl.budgetMu.Lock()
+		impl.memberLookup = members
+		impl.budgetMu.Unlock()
+	}
+}
+
+func (s *modelService) resolveMemberLookup() CompanyRootMemberLookup {
+	if s == nil {
+		return nil
+	}
+	s.budgetMu.RLock()
+	ml := s.memberLookup
+	b := s.budgetService
+	s.budgetMu.RUnlock()
+	if ml != nil {
+		return ml
+	}
+	if b != nil && b.members != nil {
+		return b.members
+	}
+	return LookupCompanyRootMemberReader(s.tenantService)
+}
+
 func (s *modelService) requireCompanyModelWrite(ctx context.Context) (uint64, error) {
-	current := types.MustTenantIDFromContext(ctx)
+	isSysAdmin := types.IsSystemAdminFromContext(ctx)
+	current, hasCurrent := types.TenantIDFromContext(ctx)
+	if !hasCurrent {
+		current = types.CallerFromContext(ctx).TenantID
+	}
 	if s.tenantService == nil {
+		if !hasCurrent && !isSysAdmin {
+			current = types.MustTenantIDFromContext(ctx)
+		}
 		return current, nil
 	}
 	root, err := s.tenantService.GetCompanyRootTenant(ctx)
@@ -184,9 +219,17 @@ func (s *modelService) requireCompanyModelWrite(ctx context.Context) (uint64, er
 		return 0, err
 	}
 	if root == nil {
+		if !hasCurrent && !isSysAdmin {
+			current = types.MustTenantIDFromContext(ctx)
+		}
 		return current, nil
 	}
-	if current == root.ID || types.IsSystemAdminFromContext(ctx) {
+	if current == root.ID || isSysAdmin {
+		return root.ID, nil
+	}
+	if ok, err := hasActiveCompanyRootAdminMembership(ctx, s.resolveMemberLookup(), contextActorUserID(ctx), root.ID); err != nil {
+		return 0, err
+	} else if ok {
 		return root.ID, nil
 	}
 	return 0, apperrors.NewForbiddenError("仅公司管理员可配置模型；请联系管理员")

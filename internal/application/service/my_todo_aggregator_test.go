@@ -107,7 +107,7 @@ func TestMyTodoAggregatorAggregatesFiveSources(t *testing.T) {
 			ID: "p-1", Kind: types.AgentPromptKindToolApproval, SessionID: "s-1", CreatedAt: now,
 		}}},
 		&todoAutomationStub{rows: []*types.AutomationRun{{
-			ID: "r-1", CreatedAt: now,
+			ID: "r-1", AutomationID: "auto-1", CreatedAt: now,
 		}}},
 		&todoNotificationStub{page: &NotificationPage{Items: []*types.Notification{{
 			ID: "n-1", Title: "系统维护通知", Link: "/platform/office", CreatedAt: now,
@@ -128,6 +128,16 @@ func TestMyTodoAggregatorAggregatesFiveSources(t *testing.T) {
 
 	// 排序：Agent HITL（critical）必须最前。
 	assert.Equal(t, MyTodoKindAgentPrompt, list.Items[0].Kind, "待确认的 Agent 操作最紧急")
+
+	var autoTodo *MyTodo
+	for _, it := range list.Items {
+		if it.Kind == MyTodoKindAutomationApproval {
+			autoTodo = it
+			break
+		}
+	}
+	require.NotNil(t, autoTodo)
+	assert.Equal(t, "/platform/automations/auto-1?run=r-1", autoTodo.DeepLink)
 }
 
 func TestMyTodoAggregatorSortsByUrgencyThenRecency(t *testing.T) {

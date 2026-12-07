@@ -46,11 +46,23 @@ type IMCompanyTenantReader interface {
 	GetTenantByID(ctx context.Context, id uint64) (*types.Tenant, error)
 }
 
+// IMCompanyRootTenantReader optionally resolves the company root tenant when
+// the path tenant is a child department.
+type IMCompanyRootTenantReader interface {
+	GetCompanyRootTenant(ctx context.Context) (*types.Tenant, error)
+}
+
+// IMCompanyMemberReader optionally resolves a user's membership on the company root tenant.
+type IMCompanyMemberReader interface {
+	GetMembership(ctx context.Context, userID string, tenantID uint64) (*types.TenantMember, error)
+}
+
 // IMDirectorySyncHandler 暴露同步状态与手动触发。
 type IMDirectorySyncHandler struct {
 	status  IMDirectorySyncStatusPort
 	trigger IMDirectorySyncTriggerPort
 	tenants IMCompanyTenantReader
+	members IMCompanyMemberReader
 }
 
 // NewIMDirectorySyncHandler 构造 handler。任一依赖为 nil 时对应端点返回 503。
@@ -60,6 +72,14 @@ func NewIMDirectorySyncHandler(
 	tenants IMCompanyTenantReader,
 ) *IMDirectorySyncHandler {
 	return &IMDirectorySyncHandler{status: status, trigger: trigger, tenants: tenants}
+}
+
+// WithMemberReader attaches an explicit root-membership lookup (for unit tests).
+func (h *IMDirectorySyncHandler) WithMemberReader(members IMCompanyMemberReader) *IMDirectorySyncHandler {
+	if h != nil {
+		h.members = members
+	}
+	return h
 }
 
 // imSyncPathTenantID 读路径租户 ID。
@@ -166,35 +186,64 @@ func (h *IMDirectorySyncHandler) Trigger(c *gin.Context) {
 // 租户下角色也是 admin，那条判定会放行，等于把全公司的组织规模信息
 // （部门数/成员数/离职数）暴露给部门管理者（2026-12-02 实测复现）。
 func (h *IMDirectorySyncHandler) requireCompanyAdmin(c *gin.Context, pathTenantID uint64) error {
-	caller := types.CallerFromContext(c.Request.Context())
-	if caller.UserID == "" || caller.TenantID == 0 {
+	ctx := c.Request.Context()
+	caller := types.CallerFromContext(ctx)
+	sysAdmin := types.IsSystemAdminFromContext(ctx)
+	if !sysAdmin && (caller.UserID == "" || caller.TenantID == 0) {
 		return apperrors.NewUnauthorizedError("missing caller identity")
 	}
-	if caller.TenantID != pathTenantID {
-		// 路径租户必须是调用者自己的租户（部门管理员不能借他公司 ID 探测）。
-		return apperrors.NewForbiddenError("im sync requires company administrator")
-	}
-	if caller.Role != types.TenantRoleOwner && caller.Role != types.TenantRoleAdmin {
-		return apperrors.NewForbiddenError("im sync requires company administrator")
-	}
-	// 系统管理员是平台级身份，不受公司根租户约束（与 callerIsCompanyAdmin 一致）。
-	if types.IsSystemAdminFromContext(c.Request.Context()) {
+	// 系统管理员是平台级身份，不受公司根租户与当前空间角色约束（与 callerIsCompanyAdmin 一致）。
+	if sysAdmin {
+		if caller.TenantID != 0 && caller.TenantID != pathTenantID {
+			return apperrors.NewForbiddenError("im sync requires company administrator")
+		}
 		return nil
+	}
+	if caller.TenantID != pathTenantID {
+		// 路径租户必须是调用者当前的空间（部门管理员不能借他公司 ID 探测）。
+		return apperrors.NewForbiddenError("im sync requires company administrator")
 	}
 	if h == nil || h.tenants == nil {
 		// 未装配租户读取面时 fail-closed：宁可 503 也不放行未知范围。
 		return apperrors.NewServiceUnavailableError("im directory sync is not configured")
 	}
-	tenant, err := h.tenants.GetTenantByID(c.Request.Context(), pathTenantID)
+	tenant, err := h.tenants.GetTenantByID(ctx, pathTenantID)
 	if err != nil {
 		return apperrors.NewInternalServerError("tenant lookup failed")
 	}
 	if tenant == nil {
 		return apperrors.NewForbiddenError("im sync requires company administrator")
 	}
-	// ParentID == nil 才是公司根租户；部门租户（含部门管理员自己的空间）一律拒。
-	if tenant.ParentID != nil {
-		return apperrors.NewForbiddenError("im sync requires company administrator")
+	if tenant.ParentID == nil {
+		if caller.Role != types.TenantRoleOwner && caller.Role != types.TenantRoleAdmin {
+			return apperrors.NewForbiddenError("im sync requires company administrator")
+		}
+		return nil
 	}
-	return nil
+	// 路径租户是子部门时，仅当调用者在所属公司根租户持有活跃 Owner/Admin 资格时放行。
+	rootID := *tenant.ParentID
+	if rootReader, ok := h.tenants.(IMCompanyRootTenantReader); ok && rootReader != nil {
+		root, rootErr := rootReader.GetCompanyRootTenant(ctx)
+		if rootErr != nil {
+			return apperrors.NewInternalServerError("tenant lookup failed")
+		}
+		if root == nil || root.ID != rootID {
+			return apperrors.NewForbiddenError("im sync requires company administrator")
+		}
+	}
+	members := h.members
+	if members == nil {
+		members = service.LookupCompanyRootMemberReader(h.tenants)
+	}
+	if members != nil {
+		m, mErr := members.GetMembership(ctx, caller.UserID, rootID)
+		if mErr != nil {
+			return apperrors.NewInternalServerError("membership lookup failed")
+		}
+		if m != nil && (m.Status == "" || m.Status == types.TenantMemberStatusActive) &&
+			(m.Role == types.TenantRoleOwner || m.Role == types.TenantRoleAdmin) {
+			return nil
+		}
+	}
+	return apperrors.NewForbiddenError("im sync requires company administrator")
 }

@@ -250,9 +250,10 @@ func TestPortalDepartmentAuthScope(t *testing.T) {
 	require.Error(t, err, "another department must be rejected")
 	assert.True(t, errors.Is(err, types.ErrPortalForbidden), "got %v", err)
 
-	// 未登录（无 caller）也必须拒。
+	// 未登录（无 caller）必须返回 401 ErrPortalUnauthorized。
 	_, err = svc.ResolvePortalAccess(context.Background(), portal.Slug, "")
 	require.Error(t, err, "an anonymous request must not read a department portal")
+	assert.True(t, errors.Is(err, types.ErrPortalUnauthorized), "got %v", err)
 }
 
 // A90 档位二：company_auth 允许本公司成员（含子部门），拒绝外公司。
@@ -274,6 +275,11 @@ func TestPortalCompanyAuthScope(t *testing.T) {
 	_, err = svc.ResolvePortalAccess(portalCallerCtx(99, "user-outside", types.TenantRoleViewer), portal.Slug, "")
 	require.Error(t, err, "a foreign tenant must not read a company portal")
 	assert.True(t, errors.Is(err, types.ErrPortalForbidden), "got %v", err)
+
+	// 未登录（无 caller）访问 company_auth 必须返回 401 ErrPortalUnauthorized。
+	_, err = svc.ResolvePortalAccess(context.Background(), portal.Slug, "")
+	require.Error(t, err, "an anonymous request must not read a company portal")
+	assert.True(t, errors.Is(err, types.ErrPortalUnauthorized), "got %v", err)
 }
 
 // A90 档位三：scoped_token 正负对照（含过期与撤销）。
@@ -549,6 +555,8 @@ func (s *wikiPageNotFoundStub) ListAllSlugs(_ context.Context, _ string) ([]stri
 // 单测里断言「这个错误最终会变成 404」。
 func portalHTTPStatusFor(err error) int {
 	switch {
+	case errors.Is(err, types.ErrPortalUnauthorized):
+		return 401
 	case errors.Is(err, types.ErrPortalFrozen):
 		return 403
 	case errors.Is(err, types.ErrPortalForbidden), errors.Is(err, types.ErrPortalTokenInvalid):

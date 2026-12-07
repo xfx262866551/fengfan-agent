@@ -426,18 +426,19 @@ func (s *AgentWorkflowService) Create(
 	if len([]rune(name)) > 200 {
 		return nil, nil, errors.New("workflow name cannot exceed 200 characters")
 	}
-	val := ValidateWorkflowGraph(in.Graph)
+	cleanGraph := normalizeWorkflowGraphHeaderRows(in.Graph)
+	val := ValidateWorkflowGraph(cleanGraph)
 	if !val.Valid {
 		return nil, &val, ErrWorkflowValidationFailed
 	}
 
-	triggerType, triggerCfg := extractTriggerMeta(in.Graph)
+	triggerType, triggerCfg := extractTriggerMeta(cleanGraph)
 	def := &types.WorkflowDefinition{
 		ID:            uuid.NewString(),
 		TenantID:      tenantID,
 		Name:          name,
 		Description:   strings.TrimSpace(in.Description),
-		Graph:         in.Graph,
+		Graph:         cleanGraph,
 		TriggerType:   triggerType,
 		TriggerConfig: triggerCfg,
 		Version:       1,
@@ -462,8 +463,9 @@ func (s *AgentWorkflowService) Get(
 	if err != nil {
 		return nil, err
 	}
-	actorID, _, _ := s.resolveCallerIdentity(ctx, tenantID)
-	if !def.IsPublished && !s.isWorkflowOwnerOrAdmin(ctx, tenantID, actorID, def.CreatedBy) {
+	actorID, role, hasRole := s.resolveCallerIdentity(ctx, tenantID)
+	if !def.IsPublished && !s.isWorkflowOwnerOrAdmin(ctx, tenantID, actorID, def.CreatedBy) &&
+		!s.canApproverReadWorkflowDef(ctx, tenantID, def, actorID, role, hasRole) {
 		return nil, ErrWorkflowForbidden
 	}
 	return redactWorkflowDefinitionCopy(def), nil
@@ -624,6 +626,7 @@ func (s *AgentWorkflowService) StartRun(
 	if err != nil {
 		return nil, err
 	}
+	def.Graph = normalizeWorkflowGraphHeaderRows(def.Graph)
 	// 任务203/R1-#8：未发布草稿仅允许创建者本人或管理员试运行，禁止同空间其他 Contributor 借用草稿凭据执行。
 	if !def.IsPublished && !s.isWorkflowOwnerOrAdmin(runCtx, tenantID, actorID, def.CreatedBy) {
 		return nil, ErrWorkflowForbidden
@@ -726,7 +729,8 @@ func (s *AgentWorkflowService) GetRun(
 	return run, nil
 }
 
-// ListRuns returns paginated runs for a workflow in tenantID; non-Admin callers see only their own runs (P0-2).
+// ListRuns returns paginated runs for a workflow in tenantID; non-Admin callers see their own runs
+// plus runs where they are an eligible designated human_approval approver (P0-2 + X-P1-14).
 func (s *AgentWorkflowService) ListRuns(
 	ctx context.Context, tenantID uint64, workflowID string, page, pageSize int,
 ) ([]types.WorkflowRun, int64, error) {
@@ -734,15 +738,53 @@ func (s *AgentWorkflowService) ListRuns(
 	if err != nil {
 		return nil, 0, err
 	}
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 || pageSize > 100 {
+		pageSize = 20
+	}
 	callerID, role, hasRole := s.resolveCallerIdentity(ctx, tenantID)
-	if s.isAdminRole(ctx, role) || (!hasRole && s.memberService == nil) {
+	if s.isAdminRole(ctx, role) || (!hasRole && s.memberService == nil && callerID == "") {
 		return s.repo.ListRuns(ctx, tenantID, workflowID, page, pageSize)
 	}
-	_ = def
-	if callerID == "" {
+	if callerID == "" && !hasRole {
 		return []types.WorkflowRun{}, 0, nil
 	}
-	return s.repo.ListRunsFiltered(ctx, tenantID, workflowID, callerID, page, pageSize)
+	if explicitCaller, ok := ctx.Value(types.CallerContextKey).(types.Caller); ok &&
+		explicitCaller.TenantID != 0 && explicitCaller.TenantID != tenantID && !types.IsSystemAdminFromContext(ctx) {
+		return []types.WorkflowRun{}, 0, nil
+	}
+
+	const scanBatchSize = 100
+	var visible []types.WorkflowRun
+	for batchPage := 1; ; batchPage++ {
+		batch, totalAll, lErr := s.repo.ListRuns(ctx, tenantID, workflowID, batchPage, scanBatchSize)
+		if lErr != nil {
+			return nil, 0, lErr
+		}
+		for i := range batch {
+			run := &batch[i]
+			if (callerID != "" && run.CreatedBy == callerID) ||
+				s.isCallerEligibleApproverForRun(ctx, tenantID, callerID, role, hasRole, run, def) {
+				visible = append(visible, *run)
+			}
+		}
+		if len(batch) < scanBatchSize || int64(batchPage*scanBatchSize) >= totalAll {
+			break
+		}
+	}
+
+	total := int64(len(visible))
+	offset := (page - 1) * pageSize
+	if offset >= len(visible) {
+		return []types.WorkflowRun{}, total, nil
+	}
+	end := offset + pageSize
+	if end > len(visible) {
+		end = len(visible)
+	}
+	return visible[offset:end], total, nil
 }
 
 // CancelRun cancels a pending, running, or waiting_approval run (initiator, workflow owner, or Admin) and logs audit.
@@ -751,7 +793,7 @@ func (s *AgentWorkflowService) CancelRun(ctx context.Context, tenantID uint64, r
 	if err != nil {
 		return err
 	}
-	if !s.canCallerViewRun(ctx, tenantID, run) {
+	if !s.canCallerCancelRun(ctx, tenantID, run) {
 		return ErrWorkflowForbidden
 	}
 	if err := s.repo.CancelRun(ctx, tenantID, runID, "cancelled by user"); err != nil {
@@ -1804,7 +1846,7 @@ func (s *AgentWorkflowService) isWorkflowOwnerOrAdmin(
 	return false
 }
 
-func (s *AgentWorkflowService) canCallerViewRun(
+func (s *AgentWorkflowService) canCallerCancelRun(
 	ctx context.Context, tenantID uint64, run *types.WorkflowRun,
 ) bool {
 	if run == nil {
@@ -1819,6 +1861,172 @@ func (s *AgentWorkflowService) canCallerViewRun(
 	}
 	if callerID != "" && run.CreatedBy == callerID {
 		return true
+	}
+	if callerID != "" && run.WorkflowID != "" {
+		if def, err := s.repo.GetDefinition(ctx, tenantID, run.WorkflowID); err == nil && def != nil && def.CreatedBy == callerID {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *AgentWorkflowService) canCallerViewRun(
+	ctx context.Context, tenantID uint64, run *types.WorkflowRun,
+) bool {
+	if run == nil {
+		return false
+	}
+	if s.canCallerCancelRun(ctx, tenantID, run) {
+		return true
+	}
+	callerID, role, hasRole := s.resolveCallerIdentity(ctx, tenantID)
+	return s.isCallerEligibleApproverForRun(ctx, tenantID, callerID, role, hasRole, run, nil)
+}
+
+func isNodeCfgDesignatedApprover(
+	nodeCfg map[string]any,
+	callerID string,
+	callerRole types.TenantRole,
+	hasRole bool,
+	hasMemberSvc bool,
+) bool {
+	if len(nodeCfg) == 0 {
+		return false
+	}
+	if (hasRole || hasMemberSvc) && (!hasRole || !callerRole.HasPermission(types.TenantRoleContributor)) {
+		return false
+	}
+	approverIDs := getConfigStringSlice(nodeCfg, "approver_ids")
+	approverRoles := getConfigStringSlice(nodeCfg, "approver_roles")
+	if callerID != "" {
+		for _, allowedID := range approverIDs {
+			if strings.TrimSpace(allowedID) == callerID {
+				return true
+			}
+		}
+	}
+	if callerRole != "" {
+		for _, r := range approverRoles {
+			if strings.EqualFold(strings.TrimSpace(r), string(callerRole)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isCallerDesignatedApproverOnGraph(
+	graph types.WorkflowGraph,
+	callerID string,
+	callerRole types.TenantRole,
+	hasRole bool,
+	hasMemberSvc bool,
+) bool {
+	for _, n := range graph.Nodes {
+		if n.Type == types.WorkflowNodeHumanApproval {
+			if isNodeCfgDesignatedApprover(n.Config, callerID, callerRole, hasRole, hasMemberSvc) {
+				return true
+			}
+			continue
+		}
+		if n.Type == types.WorkflowNodeLoop {
+			stepType, stepCfg := extractLoopNestedStep(n.Config)
+			if stepType == types.WorkflowNodeHumanApproval &&
+				isNodeCfgDesignatedApprover(stepCfg, callerID, callerRole, hasRole, hasMemberSvc) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *AgentWorkflowService) isCallerEligibleApproverForRun(
+	ctx context.Context,
+	tenantID uint64,
+	callerID string,
+	role types.TenantRole,
+	hasRole bool,
+	run *types.WorkflowRun,
+	def *types.WorkflowDefinition,
+) bool {
+	if run == nil {
+		return false
+	}
+	if explicitCaller, ok := ctx.Value(types.CallerContextKey).(types.Caller); ok &&
+		explicitCaller.TenantID != 0 && explicitCaller.TenantID != tenantID && !types.IsSystemAdminFromContext(ctx) {
+		return false
+	}
+	hasMemberSvc := s.memberService != nil
+	for i := range run.Nodes {
+		if callerID != "" && run.Nodes[i].ApprovedBy == callerID {
+			return true
+		}
+		if run.Nodes[i].NodeType == types.WorkflowNodeHumanApproval &&
+			isNodeCfgDesignatedApprover(map[string]any(run.Nodes[i].Input), callerID, role, hasRole, hasMemberSvc) {
+			return true
+		}
+	}
+	graph := run.GraphSnapshot
+	if len(graph.Nodes) == 0 {
+		if def != nil {
+			graph = def.Graph
+		} else if run.WorkflowID != "" {
+			if d, err := s.repo.GetDefinition(ctx, tenantID, run.WorkflowID); err == nil && d != nil {
+				graph = d.Graph
+			}
+		}
+	}
+	if isCallerDesignatedApproverOnGraph(graph, callerID, role, hasRole, hasMemberSvc) {
+		return true
+	}
+	if len(run.Nodes) == 0 && run.ID != "" {
+		if execs, err := s.repo.ListNodeExecutions(ctx, tenantID, run.ID); err == nil {
+			for i := range execs {
+				if callerID != "" && execs[i].ApprovedBy == callerID {
+					return true
+				}
+				if execs[i].NodeType == types.WorkflowNodeHumanApproval &&
+					isNodeCfgDesignatedApprover(map[string]any(execs[i].Input), callerID, role, hasRole, hasMemberSvc) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (s *AgentWorkflowService) canApproverReadWorkflowDef(
+	ctx context.Context,
+	tenantID uint64,
+	def *types.WorkflowDefinition,
+	callerID string,
+	role types.TenantRole,
+	hasRole bool,
+) bool {
+	if def == nil {
+		return false
+	}
+	if explicitCaller, ok := ctx.Value(types.CallerContextKey).(types.Caller); ok &&
+		explicitCaller.TenantID != 0 && explicitCaller.TenantID != tenantID && !types.IsSystemAdminFromContext(ctx) {
+		return false
+	}
+	if isCallerDesignatedApproverOnGraph(def.Graph, callerID, role, hasRole, s.memberService != nil) {
+		return true
+	}
+	const scanBatchSize = 100
+	for batchPage := 1; ; batchPage++ {
+		batch, totalAll, err := s.repo.ListRuns(ctx, tenantID, def.ID, batchPage, scanBatchSize)
+		if err != nil {
+			return false
+		}
+		for i := range batch {
+			if s.isCallerEligibleApproverForRun(ctx, tenantID, callerID, role, hasRole, &batch[i], def) {
+				return true
+			}
+		}
+		if len(batch) < scanBatchSize || int64(batchPage*scanBatchSize) >= totalAll {
+			break
+		}
 	}
 	return false
 }
@@ -1859,6 +2067,121 @@ func redactHeadersMap(raw any) map[string]any {
 	return cp
 }
 
+func extractWorkflowHeaderRowsMap(raw any) map[string]any {
+	if raw == nil {
+		return nil
+	}
+	out := make(map[string]any)
+	addRow := func(k string, v any) {
+		trimmed := strings.TrimSpace(k)
+		if trimmed != "" {
+			out[trimmed] = v
+		}
+	}
+	switch rows := raw.(type) {
+	case []any:
+		for _, item := range rows {
+			switch m := item.(type) {
+			case map[string]any:
+				addRow(workflowValueToString(m["key"]), m["value"])
+			case map[string]string:
+				addRow(m["key"], m["value"])
+			}
+		}
+	case []map[string]any:
+		for _, m := range rows {
+			addRow(workflowValueToString(m["key"]), m["value"])
+		}
+	case []map[string]string:
+		for _, m := range rows {
+			addRow(m["key"], m["value"])
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func normalizeAndScrubWorkflowHeaderRows(cfg map[string]any) {
+	if len(cfg) == 0 {
+		return
+	}
+	hasHeaders := false
+	switch h := cfg["headers"].(type) {
+	case map[string]any:
+		hasHeaders = len(h) > 0
+	case map[string]string:
+		if len(h) > 0 {
+			converted := make(map[string]any, len(h))
+			for k, v := range h {
+				converted[k] = v
+			}
+			cfg["headers"] = converted
+			hasHeaders = true
+		}
+	}
+	if !hasHeaders {
+		if extracted := extractWorkflowHeaderRowsMap(cfg["header_rows"]); len(extracted) > 0 {
+			cfg["headers"] = extracted
+		}
+	}
+	delete(cfg, "header_rows")
+
+	if bodyNode, ok := cfg["body_node"].(map[string]any); ok && len(bodyNode) > 0 {
+		bodyCp := make(map[string]any, len(bodyNode))
+		for bk, bv := range bodyNode {
+			bodyCp[bk] = bv
+		}
+		normalizeAndScrubWorkflowHeaderRows(bodyCp)
+		cfg["body_node"] = bodyCp
+	}
+}
+
+func cloneAndNormalizeWorkflowNodeConfig(cfg map[string]any) map[string]any {
+	if len(cfg) == 0 {
+		return cfg
+	}
+	cp := make(map[string]any, len(cfg))
+	for k, v := range cfg {
+		if k == "headers" {
+			if hm, ok := v.(map[string]any); ok {
+				hcp := make(map[string]any, len(hm))
+				for hk, hv := range hm {
+					hcp[hk] = hv
+				}
+				cp[k] = hcp
+				continue
+			}
+		}
+		if k == "body_node" {
+			if bm, ok := v.(map[string]any); ok {
+				cp[k] = cloneAndNormalizeWorkflowNodeConfig(bm)
+				continue
+			}
+		}
+		cp[k] = v
+	}
+	normalizeAndScrubWorkflowHeaderRows(cp)
+	return cp
+}
+
+func normalizeWorkflowGraphHeaderRows(graph types.WorkflowGraph) types.WorkflowGraph {
+	if len(graph.Nodes) == 0 {
+		return graph
+	}
+	cp := graph
+	nodes := make([]types.WorkflowNode, len(graph.Nodes))
+	for i, n := range graph.Nodes {
+		nodes[i] = n
+		if len(n.Config) > 0 {
+			nodes[i].Config = cloneAndNormalizeWorkflowNodeConfig(n.Config)
+		}
+	}
+	cp.Nodes = nodes
+	return cp
+}
+
 func redactWorkflowDefinitionCopy(def *types.WorkflowDefinition) *types.WorkflowDefinition {
 	if def == nil {
 		return nil
@@ -1871,10 +2194,7 @@ func redactWorkflowDefinitionCopy(def *types.WorkflowDefinition) *types.Workflow
 			if len(n.Config) == 0 {
 				continue
 			}
-			cfgCp := make(map[string]any, len(n.Config))
-			for k, v := range n.Config {
-				cfgCp[k] = v
-			}
+			cfgCp := cloneAndNormalizeWorkflowNodeConfig(n.Config)
 			if masked := redactHeadersMap(cfgCp["headers"]); masked != nil {
 				cfgCp["headers"] = masked
 			}
@@ -1938,12 +2258,17 @@ func mergePreservedHeaders(incomingRaw, existingRaw any, allowRestore bool) {
 }
 
 func restoreRedactedWorkflowHeaders(incoming, existing types.WorkflowGraph) types.WorkflowGraph {
+	incoming = normalizeWorkflowGraphHeaderRows(incoming)
 	if len(incoming.Nodes) == 0 || len(existing.Nodes) == 0 {
 		return incoming
 	}
 	exByID := make(map[string]types.WorkflowNode, len(existing.Nodes))
 	for _, n := range existing.Nodes {
-		exByID[n.ID] = n
+		nCp := n
+		if len(n.Config) > 0 {
+			nCp.Config = cloneAndNormalizeWorkflowNodeConfig(n.Config)
+		}
+		exByID[n.ID] = nCp
 	}
 	for i := range incoming.Nodes {
 		exNode, ok := exByID[incoming.Nodes[i].ID]
@@ -2103,18 +2428,19 @@ func (s *AgentWorkflowService) authorizeNodeApprover(
 	if types.IsSystemAdminFromContext(ctx) {
 		return nil
 	}
-	if len(approverIDs) > 0 {
-		for _, allowedID := range approverIDs {
-			if allowedID == actorID {
-				return nil
+	if len(approverIDs) > 0 || len(approverRoles) > 0 {
+		if actorID != "" {
+			for _, allowedID := range approverIDs {
+				if strings.TrimSpace(allowedID) == actorID {
+					return nil
+				}
 			}
 		}
-		return ErrWorkflowForbidden
-	}
-	if len(approverRoles) > 0 {
-		for _, r := range approverRoles {
-			if strings.EqualFold(strings.TrimSpace(r), string(callerRole)) {
-				return nil
+		if callerRole != "" {
+			for _, r := range approverRoles {
+				if strings.EqualFold(strings.TrimSpace(r), string(callerRole)) {
+					return nil
+				}
 			}
 		}
 		return ErrWorkflowForbidden
@@ -2273,6 +2599,7 @@ func (s *AgentWorkflowService) DebugRunNode(
 	if err != nil {
 		return nil, err
 	}
+	def.Graph = normalizeWorkflowGraphHeaderRows(def.Graph)
 	// Published workflows require Admin/Owner to debug-run (mirroring Delete & design.md §D3);
 	// unpublished drafts allow creator or Admin/Owner.
 	if def.IsPublished {
@@ -2284,7 +2611,7 @@ func (s *AgentWorkflowService) DebugRunNode(
 		return nil, ErrWorkflowForbidden
 	}
 
-	effectiveGraph := def.Graph
+	effectiveGraph := normalizeWorkflowGraphHeaderRows(def.Graph)
 	var targetNode *types.WorkflowNode
 	nodeIndex := -1
 	for i := range effectiveGraph.Nodes {

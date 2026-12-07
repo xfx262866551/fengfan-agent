@@ -96,9 +96,25 @@ type externalDataSourceService struct {
 	schemaRepo    repository.ExternalDBSchemaRepository
 	audit         interfaces.AuditLogService
 	tenantService interfaces.TenantService
+	members       CompanyRootMemberLookup
 	connector     ExternalDBConnector
 	verifier      ExternalDBReadOnlyVerifier
 	scanner       ExternalDBSchemaScanner
+}
+
+// WithExternalDataSourceMemberLookup attaches an explicit root-membership
+// lookup (used by unit tests without full OrgStructureService assembly).
+func WithExternalDataSourceMemberLookup(svc ExternalDataSourceService, members CompanyRootMemberLookup) {
+	if impl, ok := svc.(*externalDataSourceService); ok && impl != nil {
+		impl.members = members
+	}
+}
+
+func (s *externalDataSourceService) resolveMemberLookup() CompanyRootMemberLookup {
+	if s.members != nil {
+		return s.members
+	}
+	return LookupCompanyRootMemberReader(s.tenantService)
 }
 
 // companyScopeTenantID 返回数据源的归属租户（任务114/A25）：外部数据源是
@@ -123,8 +139,10 @@ func (s *externalDataSourceService) requireCompanyWrite(
 	ctx context.Context, tenantID uint64,
 ) (uint64, error) {
 	current := tenantID
-	if current == 0 {
+	if current == 0 && !types.IsSystemAdminFromContext(ctx) {
 		current = types.MustTenantIDFromContext(ctx)
+	} else if current == 0 {
+		current, _ = types.TenantIDFromContext(ctx)
 	}
 	if s.tenantService == nil {
 		return current, nil
@@ -137,6 +155,11 @@ func (s *externalDataSourceService) requireCompanyWrite(
 		return current, nil
 	}
 	if current == root.ID || types.IsSystemAdminFromContext(ctx) {
+		return root.ID, nil
+	}
+	if ok, err := hasActiveCompanyRootAdminMembership(ctx, s.resolveMemberLookup(), contextActorUserID(ctx), root.ID); err != nil {
+		return 0, err
+	} else if ok {
 		return root.ID, nil
 	}
 	return 0, apperrors.NewForbiddenError("仅公司管理员可配置外部数据源")
@@ -406,6 +429,11 @@ func (s *externalDataSourceService) Enable(
 func (s *externalDataSourceService) Disable(
 	ctx context.Context, tenantID uint64, id string,
 ) error {
+	scope, err := s.requireCompanyWrite(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	tenantID = scope
 	ds, err := s.repo.Get(ctx, tenantID, id)
 	if err != nil {
 		return ErrExternalDSNotFound

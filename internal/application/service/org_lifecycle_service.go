@@ -76,7 +76,15 @@ func (s *orgLifecycleService) requireCompanyRootAdmin(
 	}
 	if membership == nil || membership.Status != types.TenantMemberStatusActive ||
 		(membership.Role != types.TenantRoleOwner && membership.Role != types.TenantRoleAdmin) {
-		return nil, nil, nil, werrors.NewForbiddenError("仅公司管理员可执行此操作")
+		if !types.IsSystemAdminFromContext(ctx) {
+			return nil, nil, nil, werrors.NewForbiddenError("仅公司管理员可执行此操作")
+		}
+		membership = &types.TenantMember{
+			UserID:   caller.UserID,
+			TenantID: root.ID,
+			Role:     types.TenantRoleOwner,
+			Status:   types.TenantMemberStatusActive,
+		}
 	}
 	children, err := s.tenantRepo.ListChildTenants(ctx, root.ID)
 	if err != nil {
@@ -382,7 +390,8 @@ func (s *orgLifecycleService) OffboardMember(
 			return werrors.NewConflictError("不能停用最后一个系统管理员")
 		}
 		// 垂直越权防线（P1）：普通根 Admin 不得离职冻结根 Owner；非 SystemAdmin 不得离职冻结 SystemAdmin。
-		if isTargetRootOwner && callerMembership.Role != types.TenantRoleOwner {
+		if isTargetRootOwner && (callerMembership == nil || callerMembership.Role != types.TenantRoleOwner) &&
+			!types.IsSystemAdminFromContext(ctx) {
 			return werrors.NewForbiddenError("仅公司根租户所有者可执行根租户所有者的离职冻结")
 		}
 		var callerUser types.User

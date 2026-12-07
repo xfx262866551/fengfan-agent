@@ -705,12 +705,26 @@ func (s *SupervisorDirectiveService) companyRoot(ctx context.Context) (*types.Te
 	return s.tenants.GetCompanyRootTenant(ctx)
 }
 
+const (
+	defaultDirectiveListMaxLimit = 500
+	maxDirectiveExportLimit      = 5000
+)
+
 // ListDirectives 台账检索（范围按调用者身份收窄）。
 func (s *SupervisorDirectiveService) ListDirectives(
 	ctx context.Context, q types.DirectiveListQuery,
 ) ([]*types.SupervisorDirective, int64, error) {
+	return s.listDirectivesWithMaxLimit(ctx, q, defaultDirectiveListMaxLimit)
+}
+
+func (s *SupervisorDirectiveService) listDirectivesWithMaxLimit(
+	ctx context.Context, q types.DirectiveListQuery, maxLimit int,
+) ([]*types.SupervisorDirective, int64, error) {
 	if s == nil || s.repo == nil {
 		return nil, 0, werrors.NewServiceUnavailableError("supervisor directive service is not configured")
+	}
+	if maxLimit > 0 && q.Limit > maxLimit {
+		q.Limit = maxLimit
 	}
 	caller := types.CallerFromContext(ctx)
 	if caller.UserID == "" {
@@ -818,26 +832,33 @@ func (s *SupervisorDirectiveService) CountPendingForUser(
 // 公式注入只对表格软件成立，JSON 消费者不会被 `=CMD()` 触发。
 // 把中和放在服务层而不是 handler，是为了让「第二个导出入口」无法漏掉它。
 type DirectiveExportRow struct {
-	ID         string
-	SentAt     string
-	Sender     string
-	Target     string
-	DeptTenant uint64
-	Type       string
-	Status     string
-	Title      string
-	Content    string
-	Reply      string
+	ID          string `json:"id"`
+	SentAt      string `json:"sent_at"`
+	Sender      string `json:"sender"`
+	Target      string `json:"target"`
+	TargetKind  string `json:"target_kind,omitempty"`
+	DeptTenant  uint64 `json:"dept_tenant_id"`
+	Type        string `json:"type"`
+	Status      string `json:"status"`
+	Title       string `json:"title"`
+	Content     string `json:"content"`
+	Reply       string `json:"reply_summary"`
+	ReadAt      string `json:"read_at,omitempty"`
+	RepliedAt   string `json:"replied_at,omitempty"`
+	CompletedAt string `json:"completed_at,omitempty"`
 }
 
-// ExportDirectives 按台账条件导出（含 CSV 公式注入中和）。
+// ExportDirectives 按台账条件导出（含 CSV 公式注入中和，默认拉取最多 5000 条匹配记录）。
 //
 // CSV 走 utils.SanitizeCSVCell：`=CMD()` / `+1` / `@SUM` 这类前缀会被加单引号，
 // 防止在 Excel/Sheets 打开时被当作公式执行。这个动作必然落 directive.exported 审计。
 func (s *SupervisorDirectiveService) ExportDirectives(
 	ctx context.Context, q types.DirectiveListQuery, sanitizeForCSV bool,
 ) ([]*DirectiveExportRow, error) {
-	rows, _, err := s.ListDirectives(ctx, q)
+	if q.Limit <= 0 || q.Limit > maxDirectiveExportLimit {
+		q.Limit = maxDirectiveExportLimit
+	}
+	rows, _, err := s.listDirectivesWithMaxLimit(ctx, q, maxDirectiveExportLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -850,17 +871,33 @@ func (s *SupervisorDirectiveService) ExportDirectives(
 		if row.TargetKind.IsAITarget() {
 			targetLabel = string(row.TargetKind) + ":" + row.TargetEntityID
 		}
+		readAtStr := ""
+		if row.ReadAt != nil && !row.ReadAt.IsZero() {
+			readAtStr = row.ReadAt.Format(time.RFC3339)
+		}
+		repliedAtStr := ""
+		if row.RepliedAt != nil && !row.RepliedAt.IsZero() {
+			repliedAtStr = row.RepliedAt.Format(time.RFC3339)
+		}
+		completedAtStr := ""
+		if row.CompletedAt != nil && !row.CompletedAt.IsZero() {
+			completedAtStr = row.CompletedAt.Format(time.RFC3339)
+		}
 		exported := &DirectiveExportRow{
-			ID:         row.ID,
-			SentAt:     row.SentAt.Format(time.RFC3339),
-			Sender:     row.SenderUserID,
-			Target:     targetLabel,
-			DeptTenant: row.TargetDeptTenantID,
-			Type:       string(row.DirectiveType),
-			Status:     string(row.Status),
-			Title:      row.Title,
-			Content:    row.Content,
-			Reply:      row.ReplySummary,
+			ID:          row.ID,
+			SentAt:      row.SentAt.Format(time.RFC3339),
+			Sender:      row.SenderUserID,
+			Target:      targetLabel,
+			TargetKind:  string(row.TargetKind),
+			DeptTenant:  row.TargetDeptTenantID,
+			Type:        string(row.DirectiveType),
+			Status:      string(row.Status),
+			Title:       row.Title,
+			Content:     row.Content,
+			Reply:       row.ReplySummary,
+			ReadAt:      readAtStr,
+			RepliedAt:   repliedAtStr,
+			CompletedAt: completedAtStr,
 		}
 		if sanitizeForCSV {
 			// 每个用户可控字段都过中和：`=CMD()` / `+1` / `@SUM` 会被加前导
@@ -869,6 +906,7 @@ func (s *SupervisorDirectiveService) ExportDirectives(
 			exported.SentAt = utils.SanitizeCSVCell(exported.SentAt)
 			exported.Sender = utils.SanitizeCSVCell(exported.Sender)
 			exported.Target = utils.SanitizeCSVCell(exported.Target)
+			exported.TargetKind = utils.SanitizeCSVCell(exported.TargetKind)
 			exported.Type = utils.SanitizeCSVCell(exported.Type)
 			exported.Status = utils.SanitizeCSVCell(exported.Status)
 			exported.Title = utils.SanitizeCSVCell(exported.Title)

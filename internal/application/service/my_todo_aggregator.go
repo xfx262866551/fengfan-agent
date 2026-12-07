@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -400,13 +401,17 @@ func (a *MyTodoAggregator) listAutomations(ctx context.Context) ([]*MyTodo, erro
 		if row == nil {
 			continue
 		}
+		deepLink := "/platform/automations/" + url.PathEscape(row.AutomationID) + "?run=" + url.QueryEscape(row.ID)
+		if strings.TrimSpace(row.AutomationID) == "" {
+			deepLink = "/platform/automations?run=" + url.QueryEscape(row.ID)
+		}
 		out = append(out, &MyTodo{
 			ID:              row.ID,
 			Kind:            MyTodoKindAutomationApproval,
 			Urgency:         MyTodoUrgencyNormal,
 			Title:           "有一个自动化运行等待我授权",
 			CreatedAt:       formatTodoTime(row.CreatedAt),
-			DeepLink:        "/platform/automations?run_id=" + urlQueryEscape(row.ID),
+			DeepLink:        deepLink,
 			AssistantPrompt: "帮我看看这个自动化运行为什么需要我授权",
 		})
 	}
