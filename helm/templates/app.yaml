@@ -72,12 +72,12 @@ spec:
               value: {{ .Values.global.maxFileSizeMB | default 50 | quote }}
             - name: MAX_SKILL_BUNDLE_SIZE_MB
               value: {{ .Values.global.maxSkillBundleSizeMB | default 256 | quote }}
-            {{- $autoMigrateDefault := "true" }}
-            {{- if and (.Values.migrationJob).enabled (not .Values.postgresql.enabled) .Values.secrets.existingSecret }}
-            {{- $autoMigrateDefault = "false" }}
-            {{- end }}
             - name: AUTO_MIGRATE
-              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "AUTO_MIGRATE" "default" $autoMigrateDefault) }}
+              {{- if and (.Values.migrationJob).enabled (not .Values.postgresql.enabled) .Values.secrets.existingSecret (not (.Values.migrationJob).keepAppAutoMigrate) }}
+              value: "false"
+              {{- else }}
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "AUTO_MIGRATE" "default" "true") }}
+              {{- end }}
             - name: AUTO_MIGRATE_STRICT
               value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "AUTO_MIGRATE_STRICT" "default" "true") }}
             # Database configuration
