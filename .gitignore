@@ -92,3 +92,19 @@ frontend/public/office-assets/concepts/
 *.test
 coverage.out
 coverage.html
+
+# Open-source hygiene: never commit upstream static site media or internal R&D memos/specs
+website-docs/public/
+website-docs/homepage/
+docs/enterprise/specs/
+docs/enterprise/prd/
+docs/enterprise/需求追踪矩阵.md
+docs/enterprise/模型配置说明.md
+docs/enterprise/美术资产清单.md
+docs/enterprise/开发实施书*.md
+docs/enterprise/*任务书*.md
+docs/enterprise/*指令书*.md
+docs/enterprise/企业级模型治理*.md
+scripts/check-trace.py
+scripts/probe_console.go
+scripts/e2e-bsk-smoke.py
