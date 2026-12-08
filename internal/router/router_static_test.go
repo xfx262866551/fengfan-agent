@@ -148,3 +148,63 @@ func TestFrontendStaticDoesNotInterceptResourceGrant(t *testing.T) {
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Equal(t, "resource", recorder.Body.String())
 }
+
+func TestFrontendStaticSecurityHeaders(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	outerDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outerDir, "secret.txt"), []byte("host-secret"), 0o600))
+	webDir := filepath.Join(outerDir, "web")
+	require.NoError(t, os.MkdirAll(filepath.Join(webDir, "assets"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<!doctype html>"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(webDir, "embed.html"), []byte("<!doctype html>embed"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(webDir, "weknora-widget.js"), []byte("/* widget */"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(webDir, "assets", "app.js"), []byte("/* app */"), 0o600))
+	t.Setenv("WEKNORA_WEB_DIR", webDir)
+
+	r := gin.New()
+	serveFrontendStatic(r)
+
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, "/", nil))
+		require.Equal(t, http.StatusOK, w.Code, method)
+		csp := w.Header().Get("Content-Security-Policy")
+		require.Contains(t, csp, "default-src 'self'")
+		require.Contains(t, csp, "script-src 'self' 'wasm-unsafe-eval'")
+		require.Contains(t, csp, "object-src 'none'")
+		require.Contains(t, csp, "base-uri 'self'")
+		require.Contains(t, csp, "frame-ancestors 'self'")
+		require.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
+		require.Equal(t, "strict-origin-when-cross-origin", w.Header().Get("Referrer-Policy"))
+		require.Equal(t, "SAMEORIGIN", w.Header().Get("X-Frame-Options"))
+	}
+
+	// Hashed assets keep immutable caching + security headers.
+	wAsset := httptest.NewRecorder()
+	r.ServeHTTP(wAsset, httptest.NewRequest(http.MethodGet, "/assets/app.js", nil))
+	require.Equal(t, http.StatusOK, wAsset.Code)
+	require.Equal(t, "public, max-age=31536000, immutable", wAsset.Header().Get("Cache-Control"))
+	require.Equal(t, "nosniff", wAsset.Header().Get("X-Content-Type-Options"))
+
+	// Third-party widget loader matches nginx.conf caching & omits document X-Frame-Options.
+	wWidget := httptest.NewRecorder()
+	r.ServeHTTP(wWidget, httptest.NewRequest(http.MethodGet, "/weknora-widget.js", nil))
+	require.Equal(t, http.StatusOK, wWidget.Code)
+	require.Equal(t, "public, max-age=3600", wWidget.Header().Get("Cache-Control"))
+	require.Equal(t, "nosniff", wWidget.Header().Get("X-Content-Type-Options"))
+	require.Empty(t, wWidget.Header().Get("X-Frame-Options"))
+
+	// Without embedFrameAncestorsMiddleware mounted, /embed/* fails closed with frame-ancestors 'none'.
+	wEmbed := httptest.NewRecorder()
+	r.ServeHTTP(wEmbed, httptest.NewRequest(http.MethodGet, "/embed/unprotected", nil))
+	require.Equal(t, http.StatusOK, wEmbed.Code)
+	require.Equal(t, "frame-ancestors 'none'", wEmbed.Header().Get("Content-Security-Policy"))
+
+	// Path traversal segments must not act as a host file-existence oracle outside webDir.
+	wTravExisting := httptest.NewRecorder()
+	r.ServeHTTP(wTravExisting, httptest.NewRequest(http.MethodGet, "/../secret.txt", nil))
+	wTravMissing := httptest.NewRecorder()
+	r.ServeHTTP(wTravMissing, httptest.NewRequest(http.MethodGet, "/../does-not-exist.txt", nil))
+	require.Equal(t, wTravMissing.Code, wTravExisting.Code)
+	require.NotContains(t, wTravExisting.Body.String(), "host-secret")
+}

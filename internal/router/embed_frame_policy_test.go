@@ -83,7 +83,10 @@ func TestEmbedFramePolicy(t *testing.T) {
 	for _, path := range []string{"/", "/embed.html"} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
-		require.Equal(t, "frame-ancestors 'self'", w.Header().Get("Content-Security-Policy"))
+		require.Equal(t, spaContentSecurityPolicy, w.Header().Get("Content-Security-Policy"))
+		require.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
+		require.Equal(t, "strict-origin-when-cross-origin", w.Header().Get("Referrer-Policy"))
+		require.Equal(t, "SAMEORIGIN", w.Header().Get("X-Frame-Options"))
 	}
 	for _, uri := range []string{"", "/", "/embed/", "https://evil.test/embed/active"} {
 		w := httptest.NewRecorder()
