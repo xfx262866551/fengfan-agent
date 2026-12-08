@@ -1166,8 +1166,11 @@ func IsSSRFWhitelisted(hostname string) bool {
 	}
 	// Also resolve and check resolved IPs against CIDR whitelist — never in
 	// whitelist-only mode, where a hostname outside the whitelist must not
-	// reach DNS at all.
-	if wl == nil || len(wl.cidrNets) == 0 || net.ParseIP(hostname) != nil || SSRFWhitelistOnlyEnabled() {
+	// reach DNS at all, and never for hardcoded restricted infrastructure/
+	// metadata hostnames (e.g. kubernetes.default.svc or metadata.google.internal),
+	// which must only ever be admitted by an explicit exact-host entry.
+	if wl == nil || len(wl.cidrNets) == 0 || net.ParseIP(hostname) != nil ||
+		SSRFWhitelistOnlyEnabled() || isRestrictedHostname(normalizeSSRFHost(hostname)) {
 		return false
 	}
 	if ips, err := net.LookupIP(hostname); err == nil {

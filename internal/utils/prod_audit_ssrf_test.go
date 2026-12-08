@@ -32,6 +32,18 @@ func TestProdAuditSSRFTrailingDotAndWorkflowPorts(t *testing.T) {
 		assert.False(t, whitelistedByName(wl, "kubernetes.default.svc.cluster.local."))
 	})
 
+	t.Run("CIDR whitelist cannot bypass restricted metadata or k8s hostnames via DNS resolution", func(t *testing.T) {
+		t.Setenv("SSRF_WHITELIST", "10.0.0.0/8,127.0.0.0/8,198.18.0.0/15,169.254.0.0/16")
+		ResetSSRFWhitelistForTest()
+		t.Cleanup(ResetSSRFWhitelistForTest)
+
+		assert.False(t, IsSSRFWhitelisted("metadata.google.internal"))
+		assert.False(t, IsSSRFWhitelisted("metadata.google.internal."))
+		assert.False(t, IsSSRFWhitelisted("kubernetes.default.svc"))
+		assert.False(t, IsSSRFWhitelisted("localhost."))
+		assert.Error(t, ValidateURLForSSRF("http://metadata.google.internal./latest/meta-data/"))
+	})
+
 	t.Run("WORKFLOW_HTTP_ALLOWLIST wildcard still blocks restricted ports", func(t *testing.T) {
 		t.Setenv("WORKFLOW_HTTP_ALLOWLIST", "*.corp-partner.example")
 		err := ValidateWorkflowEgressURLForSSRF("http://api.corp-partner.example:6379/")
