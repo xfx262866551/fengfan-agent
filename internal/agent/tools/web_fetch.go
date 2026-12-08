@@ -144,7 +144,25 @@ func (t *WebFetchTool) readPage(ctx context.Context, rawURL string, offset int) 
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), webfetch.PageFetchTimeout())
 		wait = &pageFlight{done: make(chan struct{}), cancel: cancel}
 		t.inflight[rawURL] = wait
-		go t.completeStore(fetchCtx, rawURL, path, wait)
+		go func(fCtx context.Context, u, p string, fl *pageFlight) {
+			defer func() {
+				if rec := recover(); rec != nil {
+					fl.err = fmt.Errorf("web_fetch store panic: %v", rec)
+					t.mu.Lock()
+					if t.inflight[u] == fl {
+						delete(t.inflight, u)
+					}
+					t.mu.Unlock()
+					fl.cancel()
+					select {
+					case <-fl.done:
+					default:
+						close(fl.done)
+					}
+				}
+			}()
+			t.completeStore(fCtx, u, p, fl)
+		}(fetchCtx, rawURL, path, wait)
 	}
 	wait.waiters++
 	t.mu.Unlock()
@@ -328,8 +346,15 @@ func runWebFetchItems(
 	completed := make(chan int, len(indexes))
 	for _, index := range indexes {
 		go func(resultIndex int, item WebFetchItem) {
+			defer func() {
+				if rec := recover(); rec != nil {
+					results[resultIndex] = failedWebFetchResult(
+						item.URL, false, "internal_error", fmt.Sprintf("internal fetch panic: %v", rec),
+					)
+				}
+				completed <- resultIndex
+			}()
 			results[resultIndex] = t.fetchItem(ctx, item, pageBudget)
-			completed <- resultIndex
 		}(index, items[index])
 	}
 	budget := t.stragglerBudget

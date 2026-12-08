@@ -32,8 +32,11 @@ def _clean_text(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _topic_from_json(value: object) -> _Topic | None:
-    if not isinstance(value, dict):
+_MAX_XMIND_TOPIC_DEPTH = 64
+
+
+def _topic_from_json(value: object, depth: int = 0) -> _Topic | None:
+    if not isinstance(value, dict) or depth > _MAX_XMIND_TOPIC_DEPTH:
         return None
 
     note = ""
@@ -45,7 +48,7 @@ def _topic_from_json(value: object) -> _Topic | None:
 
     topics: list[_Topic] = []
     children = value.get("children")
-    if isinstance(children, dict):
+    if isinstance(children, dict) and depth < _MAX_XMIND_TOPIC_DEPTH:
         # All four groups contain recursive topics in the XMind JSON schema.
         # Keep their text and notes, as the classic XML parser already does.
         for group_name in ("attached", "detached", "summary", "callout"):
@@ -53,7 +56,7 @@ def _topic_from_json(value: object) -> _Topic | None:
             if not isinstance(group, list):
                 continue
             for child in group:
-                topic = _topic_from_json(child)
+                topic = _topic_from_json(child, depth + 1)
                 if topic is not None:
                     topics.append(topic)
 
@@ -101,17 +104,18 @@ def _element_text(element: Element | None) -> str:
     return "".join(element.itertext()).strip()
 
 
-def _topic_from_xml(element: Element) -> _Topic:
+def _topic_from_xml(element: Element, depth: int = 0) -> _Topic:
     notes = _first_child(element, "notes")
     plain = _first_child(notes, "plain") if notes is not None else None
 
     topics: list[_Topic] = []
-    for children in _direct_children(element, "children"):
-        for topic_group in _direct_children(children, "topics"):
-            topics.extend(
-                _topic_from_xml(topic)
-                for topic in _direct_children(topic_group, "topic")
-            )
+    if depth < _MAX_XMIND_TOPIC_DEPTH:
+        for children in _direct_children(element, "children"):
+            for topic_group in _direct_children(children, "topics"):
+                topics.extend(
+                    _topic_from_xml(topic, depth + 1)
+                    for topic in _direct_children(topic_group, "topic")
+                )
 
     return _Topic(
         title=_element_text(_first_child(element, "title")),

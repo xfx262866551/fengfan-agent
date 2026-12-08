@@ -21,7 +21,15 @@ logger = logging.getLogger(__name__)
 
 _MARKDOWN_IMAGE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
 _RASTER_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
-_VECTOR_EXT = {".wmf", ".emf", ".svg"}
+_IMAGEMAGICK_ALLOW_EXT = {".wmf": "wmf", ".emf": "emf", ".svg": "svg"}
+_IMAGEMAGICK_LIMIT_ENV = {
+    "MAGICK_MEMORY_LIMIT": "128MiB",
+    "MAGICK_MAP_LIMIT": "256MiB",
+    "MAGICK_DISK_LIMIT": "256MiB",
+    "MAGICK_AREA_LIMIT": "64MP",
+    "MAGICK_TIME_LIMIT": "15",
+}
+_MAX_RASTERIZED_PNG_BYTES = 16 * 1024 * 1024
 
 
 def _find_convert() -> str | None:
@@ -37,18 +45,21 @@ def _find_convert() -> str | None:
 
 
 def _rasterize_with_imagemagick(data: bytes, suffix: str) -> bytes | None:
+    coder = _IMAGEMAGICK_ALLOW_EXT.get(suffix.lower())
+    if not coder:
+        return None
     convert = _find_convert()
     if not convert:
         return None
     with tempfile.TemporaryDirectory() as temp_dir:
-        src = os.path.join(temp_dir, f"input{suffix}")
+        src = os.path.join(temp_dir, f"input{suffix.lower()}")
         dst = os.path.join(temp_dir, "output.png")
         with open(src, "wb") as handle:
             handle.write(data)
-        executor = SandboxExecutor(default_timeout=60)
+        executor = SandboxExecutor(default_timeout=60, extra_env=_IMAGEMAGICK_LIMIT_ENV)
         try:
             _, stderr_bytes, returncode = executor.execute_in_sandbox(
-                [convert, src, dst]
+                [convert, f"{coder}:{src}", dst]
             )
         except (OSError, RuntimeError) as exc:
             logger.warning("ImageMagick convert failed: %s", exc)
@@ -57,8 +68,11 @@ def _rasterize_with_imagemagick(data: bytes, suffix: str) -> bytes | None:
             stderr = (stderr_bytes or b"").decode("utf-8", errors="ignore")
             logger.warning("ImageMagick convert exit %s: %s", returncode, stderr)
             return None
+        if os.path.getsize(dst) > _MAX_RASTERIZED_PNG_BYTES:
+            logger.warning("ImageMagick output exceeded %d bytes; discarding", _MAX_RASTERIZED_PNG_BYTES)
+            return None
         with open(dst, "rb") as handle:
-            return handle.read()
+            return handle.read(_MAX_RASTERIZED_PNG_BYTES)
 
 
 def _rasterize_with_pillow(data: bytes) -> bytes | None:
@@ -82,12 +96,10 @@ def _rasterize_with_pillow(data: bytes) -> bytes | None:
 def rasterize_media_bytes(name: str, data: bytes) -> bytes | None:
     ext = os.path.splitext(name)[1].lower()
     if ext in _RASTER_EXT:
-        png = _rasterize_with_pillow(data)
-        if png:
-            return png
-    if ext in _VECTOR_EXT or ext in _RASTER_EXT:
-        return _rasterize_with_imagemagick(data, ext or ".bin")
-    return _rasterize_with_imagemagick(data, ext or ".bin")
+        return _rasterize_with_pillow(data)
+    if ext in _IMAGEMAGICK_ALLOW_EXT:
+        return _rasterize_with_imagemagick(data, ext)
+    return None
 
 
 def list_pptx_media(pptx_bytes: bytes) -> List[Tuple[str, bytes]]:

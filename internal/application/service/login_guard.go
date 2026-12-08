@@ -79,15 +79,19 @@ func (g *redisLoginGuard) Locked(ctx context.Context, identifier string) bool {
 	return n >= loginLockThreshold
 }
 
+var loginFailIncrScript = redis.NewScript(`
+local n = redis.call("INCR", KEYS[1])
+if n == 1 or redis.call("PTTL", KEYS[1]) < 0 then
+  redis.call("PEXPIRE", KEYS[1], ARGV[1])
+end
+return n
+`)
+
 func (g *redisLoginGuard) RecordFailure(ctx context.Context, identifier string) bool {
 	key := loginGuardKey(identifier)
-	n, err := g.rdb.Incr(ctx, key).Result()
+	n, err := loginFailIncrScript.Run(ctx, g.rdb, []string{key}, loginLockWindow.Milliseconds()).Int()
 	if err != nil {
 		return false
-	}
-	if n == 1 {
-		// 首次失败才设过期：持续失败会不断刷新窗口，锁定不会被"半途重置"。
-		g.rdb.Expire(ctx, key, loginLockWindow)
 	}
 	return n >= loginLockThreshold
 }
@@ -114,13 +118,34 @@ func (g *localLoginGuard) Locked(ctx context.Context, identifier string) bool {
 	return g.live(identifier) >= loginLockThreshold
 }
 
+const maxLocalLoginGuardEntries = 100000
+
 func (g *localLoginGuard) RecordFailure(ctx context.Context, identifier string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	now := time.Now()
+	if len(g.entries) >= maxLocalLoginGuardEntries {
+		for k, entry := range g.entries {
+			if now.After(entry.expires) {
+				delete(g.entries, k)
+			}
+		}
+		// If still at capacity under spray attack, evict an arbitrary subset to bound RAM.
+		if len(g.entries) >= maxLocalLoginGuardEntries {
+			evicted := 0
+			for k := range g.entries {
+				delete(g.entries, k)
+				evicted++
+				if evicted >= maxLocalLoginGuardEntries/10 {
+					break
+				}
+			}
+		}
+	}
 	key := loginGuardKey(identifier)
 	e, ok := g.entries[key]
-	if !ok || time.Now().After(e.expires) {
-		e = &loginEntry{expires: time.Now().Add(loginLockWindow)}
+	if !ok || now.After(e.expires) {
+		e = &loginEntry{expires: now.Add(loginLockWindow)}
 		g.entries[key] = e
 	}
 	e.count++

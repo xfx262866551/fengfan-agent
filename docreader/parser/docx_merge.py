@@ -149,10 +149,16 @@ def _fill_vertical_merges_in_xml(data: bytes) -> tuple[bytes | None, int]:
     return etree.tostring(root, xml_declaration=True, encoding="UTF-8"), filled_count
 
 
+_MAX_GRID_SPAN = 256
+_MAX_GRID_BEFORE = 256
+_MAX_COPIED_XML_NODES = 100_000
+
+
 def _fill_table_vertical_merges(table: etree._Element) -> tuple[bool, int]:
     active_merges: dict[int, tuple[etree._Element, ...]] = {}
     changed = False
     filled_count = 0
+    copied_nodes = 0
 
     for row in table.findall(f"{_W}tr"):
         next_active_merges: dict[int, tuple[etree._Element, ...]] = {}
@@ -186,6 +192,14 @@ def _fill_table_vertical_merges(table: etree._Element) -> tuple[bool, int]:
                         None,
                     )
                     if template is not None:
+                        node_cost = sum(len(list(child.iter())) for child in template)
+                        if copied_nodes + node_cost > _MAX_COPIED_XML_NODES:
+                            logger.warning(
+                                "Stopping DOCX vertical merge expansion after %d copied XML nodes to prevent OOM",
+                                copied_nodes,
+                            )
+                            return changed, filled_count
+                        copied_nodes += node_cost
                         for child in list(cell):
                             if child.tag != _TC_PR:
                                 cell.remove(child)
@@ -210,7 +224,7 @@ def _grid_span(cell_properties: etree._Element | None) -> int:
     grid_span = cell_properties.find(_GRID_SPAN)
     if grid_span is None:
         return 1
-    return _positive_int(grid_span.get(_VAL), default=1)
+    return min(max(_positive_int(grid_span.get(_VAL), default=1), 1), _MAX_GRID_SPAN)
 
 
 def _grid_before(row: etree._Element) -> int:
@@ -220,7 +234,7 @@ def _grid_before(row: etree._Element) -> int:
     grid_before = row_properties.find(_GRID_BEFORE)
     if grid_before is None:
         return 0
-    return _positive_int(grid_before.get(_VAL), default=0)
+    return min(_positive_int(grid_before.get(_VAL), default=0), _MAX_GRID_BEFORE)
 
 
 def _positive_int(value: str | None, default: int) -> int:

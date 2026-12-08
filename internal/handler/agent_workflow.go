@@ -361,8 +361,15 @@ func (h *AgentWorkflowHandler) RunWorkflow(c *gin.Context) {
 // @Router /workflows/{id}/webhook [post]
 func (h *AgentWorkflowHandler) TriggerWebhook(c *gin.Context) {
 	secret := c.GetHeader("X-Workflow-Secret")
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
 	var body map[string]any
-	_ = c.ShouldBindJSON(&body)
+	if err := c.ShouldBindJSON(&body); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "error": "webhook payload too large"})
+			return
+		}
+	}
 	syncMode := c.Query("sync") == "true"
 	run, err := h.svc.TriggerWebhook(c.Request.Context(), c.Param("id"), secret, body, syncMode)
 	if errors.Is(err, repository.ErrWorkflowNotFound) {

@@ -73,20 +73,30 @@ func (s *sessionService) KnowledgeQA(
 		},
 	})
 	ctx = setupCtx
+	setupFinished := false
+	var setupErr error
+	defer func() {
+		if !setupFinished {
+			setupSpan.Finish(nil, nil, setupErr)
+		}
+	}()
 
 	// Resolve knowledge bases using shared helper
 	knowledgeBaseIDs, knowledgeIDs, err := s.resolveKnowledgeBases(ctx, req)
 	if err != nil {
+		setupErr = err
 		return err
 	}
 
 	// Resolve chat model ID using shared helper
 	chatModelID, chatModelTenantID, err := s.resolveChatModelID(ctx, req, knowledgeBaseIDs, knowledgeIDs)
 	if err != nil {
+		setupErr = err
 		return err
 	}
 	ctx, chatModelID, chatModelTenantID, err = s.applyBudgetGuard(ctx, chatModelID, chatModelTenantID)
 	if err != nil {
+		setupErr = err
 		return err
 	}
 
@@ -127,7 +137,8 @@ func (s *sessionService) KnowledgeQA(
 	// Build unified search targets (computed once, used throughout pipeline)
 	searchTargets, err := s.buildSearchTargets(ctx, retrievalTenantID, knowledgeBaseIDs, knowledgeIDs, req.TagScopes)
 	if err != nil {
-		return fmt.Errorf("build search targets: %w", err)
+		setupErr = fmt.Errorf("build search targets: %w", err)
+		return setupErr
 	}
 
 	// Create chat management object with session settings
@@ -272,6 +283,7 @@ func (s *sessionService) KnowledgeQA(
 	// bind script execution to a per-session MicroVM instance.
 	ctx = types.WithSessionID(ctx, req.Session.ID)
 	logger.Info(ctx, "Triggering question answering event")
+	setupFinished = true
 	setupSpan.Finish(map[string]interface{}{
 		"stages":             len(pipeline),
 		"knowledge_base_ids": knowledgeBaseIDs,

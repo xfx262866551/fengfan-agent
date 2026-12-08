@@ -487,23 +487,23 @@ func (s *knowledgeBaseService) hybridSearchCandidates(ctx context.Context,
 	// Separate and fuse retrieval results.
 	vectorLists, keywordLists := classifyRetrievalResults(ctx, retrieveResults)
 	vectorResults, keywordResults := flattenLists(vectorLists), flattenLists(keywordLists)
-	if len(vectorResults) == 0 && len(keywordResults) == 0 {
-		logger.Info(ctx, "No search results found")
-		return nil, nil
-	}
 	logger.Infof(ctx, "Result count before fusion: vector=%d, keyword=%d",
 		len(vectorResults), len(keywordResults))
 
-	retrievalCfg := s.effectiveRetrievalConfig(ctx, tenantInfo)
-	deduplicatedChunks := fuseRetrievalResults(ctx, retrieveResults, retrievalCfg)
+	var deduplicatedChunks []*types.IndexWithScore
+	if len(vectorResults) > 0 || len(keywordResults) > 0 {
+		retrievalCfg := s.effectiveRetrievalConfig(ctx, tenantInfo)
+		deduplicatedChunks = fuseRetrievalResults(ctx, retrieveResults, retrievalCfg)
+	}
 
 	// 任务176/A87：实体别名归一扩展（design D1）。
-	//
-	// 放在融合之后：扩展只**追加**补充召回，不触碰既有授权判定。开关关闭、
-	// 扩容器未装配、或查询没命中任何别名时，本调用原样返回 deduplicatedChunks，
-	// 检索行为与任务 175 基线逐字节一致。
+	// 放在空结果早退之前：即使原词/简称直接召回为 0，仍允许别名/图谱扩展捞回标准名文档。
 	deduplicatedChunks, _ = s.applyEntityAliasExpansion(
 		ctx, params.QueryText, searchKBIDs, params, deduplicatedChunks)
+	if len(deduplicatedChunks) == 0 {
+		logger.Info(ctx, "No search results found")
+		return nil, nil
+	}
 
 	kb.EnsureDefaults()
 

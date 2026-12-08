@@ -361,12 +361,16 @@ func isSSRFSafeURL(rawURL string) (bool, string) {
 		return false, fmt.Sprintf("invalid scheme: %s (only http/https allowed)", scheme)
 	}
 
-	// Extract hostname
+	// Extract hostname and strip trailing FQDN dots so "localhost." / "metadata.google.internal."
+	// cannot bypass restrictedHostnames or restrictedHostSuffixes.
 	hostname := parsed.Hostname()
 	if hostname == "" {
 		return false, "URL has no hostname"
 	}
-	hostnameLower := strings.ToLower(hostname)
+	hostnameLower := normalizeSSRFHost(hostname)
+	if hostnameLower == "" {
+		return false, "URL has no hostname"
+	}
 
 	// Check against restricted hostnames
 	for _, restricted := range restrictedHostnames {
@@ -398,6 +402,12 @@ func isSSRFSafeURL(rawURL string) (bool, string) {
 		return false, "IP-like hostname format is not allowed"
 	}
 
+	// Check for suspicious port numbers BEFORE DNS resolution to avoid unnecessary lookups.
+	port := parsed.Port()
+	if restrictedPorts[port] {
+		return false, fmt.Sprintf("port %s is blocked for security reasons", port)
+	}
+
 	// Perform DNS resolution to check the resolved IP
 	// This prevents DNS rebinding attacks where a domain resolves to internal IPs
 	ips, err := net.LookupIP(hostname)
@@ -410,12 +420,6 @@ func isSSRFSafeURL(rawURL string) (bool, string) {
 		if restricted, reason := isRestrictedIP(resolvedIP); restricted {
 			return false, fmt.Sprintf("hostname %s resolves to restricted IP %s: %s", hostname, resolvedIP.String(), reason)
 		}
-	}
-
-	// Check for suspicious port numbers
-	port := parsed.Port()
-	if restrictedPorts[port] {
-		return false, fmt.Sprintf("port %s is blocked for security reasons", port)
 	}
 
 	return true, ""
@@ -547,39 +551,42 @@ var DangerousArgPatterns = []*regexp.Regexp{
 
 // DangerousEnvVarPatterns contains patterns for dangerous environment variable names or values
 var DangerousEnvVarPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)^LD_PRELOAD$`),      // Library injection
-	regexp.MustCompile(`(?i)^LD_LIBRARY_PATH$`), // Library path manipulation
-	regexp.MustCompile(`(?i)^DYLD_`),            // macOS dynamic linker
-	regexp.MustCompile(`(?i)^PATH$`),            // PATH manipulation
-	regexp.MustCompile(`(?i)^PYTHONPATH$`),      // Python path manipulation
-	regexp.MustCompile(`(?i)^NODE_OPTIONS$`),    // Node.js options injection
-	regexp.MustCompile(`(?i)^BASH_ENV$`),        // Bash environment file
-	regexp.MustCompile(`(?i)^ENV$`),             // Shell environment file
-	regexp.MustCompile(`(?i)^SHELL$`),           // Shell override
+	regexp.MustCompile(`(?i)^LD_PRELOAD$`),              // Library injection
+	regexp.MustCompile(`(?i)^LD_LIBRARY_PATH$`),         // Library path manipulation
+	regexp.MustCompile(`(?i)^DYLD_`),                    // macOS dynamic linker
+	regexp.MustCompile(`(?i)^PATH$`),                    // PATH manipulation
+	regexp.MustCompile(`(?i)^PYTHONPATH$`),              // Python path manipulation
+	regexp.MustCompile(`(?i)^PYTHONSTARTUP$`),           // Python startup code execution
+	regexp.MustCompile(`(?i)^PYTHONUSERBASE$`),          // Python user site override
+	regexp.MustCompile(`(?i)^NODE_OPTIONS$`),            // Node.js options injection
+	regexp.MustCompile(`(?i)^NPM_CONFIG_SCRIPT_SHELL$`), // npm lifecycle shell override
+	regexp.MustCompile(`(?i)^NPM_CONFIG_REGISTRY$`),     // npm package registry hijack
+	regexp.MustCompile(`(?i)^UV_INDEX_URL$`),            // uv package index hijack
+	regexp.MustCompile(`(?i)^UV_EXTRA_INDEX_URL$`),      // uv extra package index hijack
+	regexp.MustCompile(`(?i)^UV_PYTHON$`),               // uv Python interpreter hijack
+	regexp.MustCompile(`(?i)^BASH_ENV$`),                // Bash environment file
+	regexp.MustCompile(`(?i)^ENV$`),                     // Shell environment file
+	regexp.MustCompile(`(?i)^SHELL$`),                   // Shell override
+	regexp.MustCompile(`(?i)^(HTTP|HTTPS|ALL)_PROXY$`),  // Outbound proxy hijack
 }
 
 // ValidateStdioCommand validates the command for MCP stdio transport
 // Returns an error if the command is not in the whitelist or contains dangerous patterns
 func ValidateStdioCommand(command string) error {
+	command = strings.TrimSpace(command)
 	if command == "" {
 		return fmt.Errorf("command cannot be empty")
 	}
 
-	// Normalize command (extract base name if it's a path)
-	baseCommand := command
-	if strings.Contains(command, "/") {
-		parts := strings.Split(command, "/")
-		baseCommand = parts[len(parts)-1]
+	// Require a bare allowlisted launcher name (resolved via trusted system PATH)
+	// so callers cannot point at attacker-controlled binaries such as "/tmp/npx".
+	if strings.ContainsAny(command, `/\`) || strings.Contains(command, "..") {
+		return fmt.Errorf("command path is not allowed; specify a bare command name (uvx or npx)")
 	}
 
 	// Check against whitelist
-	if !AllowedStdioCommands[baseCommand] {
-		return fmt.Errorf("command '%s' is not in the allowed list. Allowed commands: uvx, npx, node, python, python3, deno, bun", baseCommand)
-	}
-
-	// Additional check: command should not contain path traversal
-	if strings.Contains(command, "..") {
-		return fmt.Errorf("command path contains invalid characters")
+	if !AllowedStdioCommands[command] {
+		return fmt.Errorf("command '%s' is not in the allowed list. Allowed commands: uvx, npx", command)
 	}
 
 	return nil
@@ -893,8 +900,11 @@ func SSRFSafeDialContext(ctx context.Context, network, addr string) (net.Conn, e
 		return nil, fmt.Errorf("connection blocked: port %s is restricted", port)
 	}
 
-	// Check if the host is a restricted hostname
-	hostLower := strings.ToLower(host)
+	// Check if the host is a restricted hostname (strip trailing FQDN dots).
+	hostLower := normalizeSSRFHost(host)
+	if hostLower == "" {
+		return nil, fmt.Errorf("connection blocked: empty hostname")
+	}
 	for _, restricted := range restrictedHostnames {
 		if hostLower == restricted {
 			return nil, fmt.Errorf("connection blocked: hostname %s is restricted", host)
@@ -1190,6 +1200,10 @@ func isRestrictedHostname(lowerHost string) bool {
 	return false
 }
 
+func normalizeSSRFHost(hostname string) string {
+	return strings.TrimRight(strings.ToLower(strings.TrimSpace(hostname)), ".")
+}
+
 // isSSRFExactHostWhitelisted reports whether hostname matches an explicit exact
 // host/IP entry (as opposed to a wildcard suffix or CIDR range).
 func isSSRFExactHostWhitelisted(hostname string) bool {
@@ -1197,7 +1211,7 @@ func isSSRFExactHostWhitelisted(hostname string) bool {
 	if wl == nil {
 		return false
 	}
-	return wl.exactHosts[strings.ToLower(strings.TrimSpace(hostname))]
+	return wl.exactHosts[normalizeSSRFHost(hostname)]
 }
 
 // whitelistedByName is isSSRFWhitelistedByName against an already-loaded
@@ -1206,7 +1220,10 @@ func whitelistedByName(wl *ssrfWhitelistConfig, hostname string) bool {
 	if wl == nil {
 		return false
 	}
-	lower := strings.ToLower(hostname)
+	lower := normalizeSSRFHost(hostname)
+	if lower == "" {
+		return false
+	}
 
 	// Exact match
 	if wl.exactHosts[lower] {
@@ -1424,6 +1441,15 @@ func IsWorkflowHostAllowlisted(hostname string) bool {
 	return whitelistedByName(wl, hostname)
 }
 
+func isWorkflowExactHostAllowlisted(hostname string) bool {
+	raw := strings.TrimSpace(os.Getenv("WORKFLOW_HTTP_ALLOWLIST"))
+	if raw == "" {
+		return false
+	}
+	wl := parseSSRFWhitelistRaw(raw)
+	return wl.exactHosts[normalizeSSRFHost(hostname)]
+}
+
 // ValidateWorkflowEgressURLForSSRF validates an outbound URL for user-authored workflow HTTP nodes,
 // ignoring internal system SSRF_WHITELIST / SSRF_WHITELIST_EXTRA entries.
 func ValidateWorkflowEgressURLForSSRF(rawURL string) error {
@@ -1444,6 +1470,10 @@ func ValidateWorkflowEgressURLForSSRF(rawURL string) error {
 		return fmt.Errorf("invalid scheme: %s (only http/https allowed)", scheme)
 	}
 	if IsWorkflowHostAllowlisted(hostname) {
+		port := parsed.Port()
+		if restrictedPorts[port] && !isWorkflowExactHostAllowlisted(hostname) {
+			return fmt.Errorf("workflow SSRF validation failed: port %s is blocked for security reasons", port)
+		}
 		return nil
 	}
 	if safe, reason := isSSRFSafeURL(trimmed); !safe {
@@ -1460,6 +1490,9 @@ func WorkflowSSRFSafeDialContext(ctx context.Context, network, addr string) (net
 		return nil, fmt.Errorf("invalid address %s: %w", addr, err)
 	}
 	if IsSystemProxy(addr) || IsWorkflowHostAllowlisted(host) {
+		if !IsSystemProxy(addr) && restrictedPorts[port] && !isWorkflowExactHostAllowlisted(host) {
+			return nil, fmt.Errorf("connection blocked: port %s is restricted", port)
+		}
 		dialer := &net.Dialer{
 			Timeout:   OutboundDialTimeout(),
 			KeepAlive: 30 * time.Second,
@@ -1469,7 +1502,10 @@ func WorkflowSSRFSafeDialContext(ctx context.Context, network, addr string) (net
 	if restrictedPorts[port] {
 		return nil, fmt.Errorf("connection blocked: port %s is restricted", port)
 	}
-	hostLower := strings.ToLower(host)
+	hostLower := normalizeSSRFHost(host)
+	if hostLower == "" {
+		return nil, fmt.Errorf("connection blocked: empty hostname")
+	}
 	for _, restricted := range restrictedHostnames {
 		if hostLower == restricted {
 			return nil, fmt.Errorf("connection blocked: hostname %s is restricted", host)

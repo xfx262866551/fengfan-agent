@@ -649,7 +649,8 @@ func (s *kbBorrowService) AssignDepartmentGrant(
 	if err != nil {
 		return nil, werrors.NewNotFoundError("授权不存在")
 	}
-	if grant.Status != types.KBGrantStatusActive {
+	if grant.Status != types.KBGrantStatusActive ||
+		(grant.ExpiresAt != nil && !grant.ExpiresAt.After(time.Now().UTC())) {
 		return nil, werrors.NewConflictError("该授权已失效")
 	}
 	if grant.GrantKind != types.KBGrantKindBorrow || grant.GranteeTenantID == nil {

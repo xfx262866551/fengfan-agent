@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
+	"github.com/Tencent/WeKnora/internal/common/redislock"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/runtime"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -202,15 +203,21 @@ func (s *CloudConnectorScheduler) RunOnce(ctx context.Context) int {
 		ran atomic.Int64
 	)
 	for _, conn := range due {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			break
+		}
 		if ctx.Err() != nil {
+			<-sem
 			break
 		}
 		release, acquired := s.acquireConnectorLock(ctx, conn.ID)
 		if !acquired {
+			<-sem
 			continue
 		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func(c *types.CloudKnowledgeConnector, rel func()) {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -284,19 +291,22 @@ func (s *CloudConnectorScheduler) acquireConnectorLock(ctx context.Context, id s
 
 	if s.redis != nil {
 		lockKey := cloudConnectorLockKeyPrefix + id
+		token := s.instanceID + ":" + uuid.NewString()
 		lctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
-		ok, err := s.redis.SetNX(lctx, lockKey, s.instanceID, cloudConnectorSyncRunTimeout).Result()
+		ok, err := redislock.TryAcquire(lctx, s.redis, lockKey, token, cloudConnectorSyncRunTimeout)
 		cancel()
-		if err == nil && !ok {
+		if err != nil {
+			logger.Warnf(ctx, "[cloud-connector-scheduler] redis lock error (fail-closed) for %s: %v", id, err)
+			releaseLocal()
+			return nil, false
+		}
+		if !ok {
 			releaseLocal()
 			return nil, false
 		}
 		return func() {
 			rctx, rcancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
-			val, gErr := s.redis.Get(rctx, lockKey).Result()
-			if gErr == nil && val == s.instanceID {
-				_ = s.redis.Del(rctx, lockKey).Err()
-			}
+			_, _ = redislock.Release(rctx, s.redis, lockKey, token)
 			rcancel()
 			releaseLocal()
 		}, true

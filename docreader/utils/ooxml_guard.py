@@ -92,9 +92,11 @@ def validate_ooxml_zip_safety(
                             )
             except OOXMLArchiveSafetyError:
                 raise
-            except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError) as exc:
+            except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError, EOFError, OverflowError) as exc:
                 raise OOXMLArchiveSafetyError(
                     f"Malformed, encrypted, or unsupported OOXML entry {info.filename!r}: {exc}"
                 ) from exc
-            except Exception:
-                continue
+            except Exception as exc:
+                raise OOXMLArchiveSafetyError(
+                    f"Unexpected error validating OOXML entry {info.filename!r}: {exc}"
+                ) from exc

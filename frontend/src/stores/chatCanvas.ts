@@ -291,6 +291,24 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
 
   function clear() {
     content.value = null
+    versions.value = []
+    currentVersionId.value = ''
+    activeSessionId.value = ''
+    visible.value = false
+    try {
+      const toRemove: string[] = []
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const k = localStorage.key(i)
+        if (k && k.startsWith('weknora_canvas_revisions:')) {
+          toRemove.push(k)
+        }
+      }
+      for (const k of toRemove) {
+        localStorage.removeItem(k)
+      }
+    } catch {
+      // Ignore storage access failures in restricted environments.
+    }
   }
 
   /**

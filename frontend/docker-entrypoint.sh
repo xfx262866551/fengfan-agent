@@ -1,4 +1,5 @@
 #!/bin/sh
+set -eu
 
 # Only emit whitelisted locale tags to avoid config.js injection from env values.
 RUNTIME_DEFAULT_LOCALE=""
@@ -6,13 +7,22 @@ case "${DEFAULT_LOCALE:-}" in
   zh-CN|zh-TW|en-US|ru-RU|ko-KR|ja-JP) RUNTIME_DEFAULT_LOCALE="${DEFAULT_LOCALE}" ;;
 esac
 
-# 生成运行时配置文件，注入环境变量到前端
-FILE_MB=${MAX_FILE_SIZE_MB:-50}
-SKILL_MB=${MAX_SKILL_BUNDLE_SIZE_MB:-256}
-if [ "$SKILL_MB" -lt "$FILE_MB" ] 2>/dev/null; then
+# 生成运行时配置文件，严格校验整数值防止向 config.js 注入非法语法
+case "${MAX_FILE_SIZE_MB:-50}" in
+  ''|*[!0-9]*) FILE_MB=50 ;;
+  *) FILE_MB="${MAX_FILE_SIZE_MB:-50}" ;;
+esac
+case "${MAX_SKILL_BUNDLE_SIZE_MB:-256}" in
+  ''|*[!0-9]*) SKILL_MB=256 ;;
+  *) SKILL_MB="${MAX_SKILL_BUNDLE_SIZE_MB:-256}" ;;
+esac
+if [ "$FILE_MB" -lt 1 ]; then
+  FILE_MB=50
+fi
+if [ "$SKILL_MB" -lt "$FILE_MB" ]; then
   SKILL_MB=$FILE_MB
 fi
-if [ "$SKILL_MB" -gt 512 ] 2>/dev/null; then
+if [ "$SKILL_MB" -gt 512 ]; then
   SKILL_MB=512
 fi
 

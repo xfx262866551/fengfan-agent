@@ -1271,10 +1271,17 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return repository.NewAgentPromptPendingLister(db)
 	}))
 	// 事件订阅防抖器（30s 窗口内合并为一次对账）+ 回调处理器。
-	// 即便未配置回调凭据也构造 handler：config==nil 时它返回 404，
-	// 使「未启用」是确定性的 404，而不是未注册路由被全局 Auth 拦成 401。
-	must(container.Provide(func(syncer service.DirectorySyncer) *service.DirectorySyncDebouncer {
-		return service.NewDirectorySyncDebouncer(syncer, 30*time.Second)
+	// 优先走统一三端 IMDirectorySyncers[dingtalk]（含离职即时吊销与岗位回写），并挂单飞锁防与定时/手动同步写竞争。
+	must(container.Provide(func(
+		syncers service.IMDirectorySyncers,
+		singleflight *service.IMDirectorySyncSingleflight,
+		fallback service.DirectorySyncer,
+	) *service.DirectorySyncDebouncer {
+		var effective service.DirectorySyncer = fallback
+		if unified, ok := syncers[service.IMProviderDingTalk]; ok && unified != nil {
+			effective = service.NewSingleflightIMDirectorySyncer(service.IMProviderDingTalk, unified, singleflight)
+		}
+		return service.NewDirectorySyncDebouncer(effective, 30*time.Second)
 	}))
 	must(container.Provide(func(
 		debouncer *service.DirectorySyncDebouncer, cleaner interfaces.ResourceCleaner,
@@ -1299,8 +1306,17 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(chatpipeline.NewPluginLoadHistory))
 	must(container.Invoke(chatpipeline.NewPluginMemoryRecall))
 	must(container.Invoke(chatpipeline.NewPluginExtractEntity))
-	must(container.Invoke(chatpipeline.NewPluginSearchEntity))
-	must(container.Invoke(chatpipeline.NewPluginSearchParallel))
+	must(container.Provide(chatpipeline.NewPluginSearchEntity))
+	must(container.Provide(chatpipeline.NewPluginSearchParallel))
+	must(container.Invoke(func(
+		se *chatpipeline.PluginSearchEntity,
+		sp *chatpipeline.PluginSearchParallel,
+		cloudSvc *service.CloudConnectorService,
+		kbRepo interfaces.KnowledgeBaseRepository,
+	) {
+		se.WithDocumentACLChecker(cloudSvc).WithKnowledgeBaseRepository(kbRepo)
+		sp.WithDocumentACLChecker(cloudSvc).WithKnowledgeBaseRepository(kbRepo)
+	}))
 	must(container.Invoke(chatpipeline.NewPluginWikiBoost))
 	must(container.Invoke(chatpipeline.NewPluginMemoryAffinity))
 	logger.Debugf(ctx, "[Container] Chat pipeline plugins registered")
@@ -2356,8 +2372,7 @@ func buildPostgresMigrateDSN(
 	if sslMode == "" {
 		sslMode = "disable"
 	}
-	encodedUser := url.QueryEscape(user)
-	encodedPassword := url.QueryEscape(password)
+	userInfo := url.UserPassword(user, password).String()
 	encodedDBName := url.PathEscape(dbName)
 	encodedSSLMode := url.QueryEscape(sslMode)
 
@@ -2368,9 +2383,8 @@ func buildPostgresMigrateDSN(
 	}
 
 	migrateDSN = fmt.Sprintf(
-		"postgres://%s:%s@%s:%s/%s?sslmode=%s&options=-c%%20app.skip_embedding=%s",
-		encodedUser,
-		encodedPassword,
+		"postgres://%s@%s:%s/%s?sslmode=%s&options=-c%%20app.skip_embedding=%s",
+		userInfo,
 		host,
 		port,
 		encodedDBName,
@@ -3800,10 +3814,14 @@ func wireEnterpriseRetentionGrantSettler(
 // startEnterpriseRetention spins up the daily retention sweep and registers
 // shutdown cleanup.
 func startEnterpriseRetention(
-	runner *service.EnterpriseRetentionRunner, db *gorm.DB, cleaner interfaces.ResourceCleaner,
+	runner *service.EnterpriseRetentionRunner,
+	db *gorm.DB,
+	rdb *redis.Client,
+	cleaner interfaces.ResourceCleaner,
 ) {
-	// #29：挂载已吊销/过期认证令牌每日清理器。
+	// #29：挂载已吊销/过期认证令牌每日清理器，并注入 Redis 分布式锁防多副本并发清扫。
 	runner.SetAuthTokenCleaner(service.NewAuthTokenCleaner(db))
+	runner.WithRedisClient(rdb)
 	runner.Start(context.Background())
 	cleaner.RegisterWithName("EnterpriseRetentionRunner", func() error {
 		runner.StopWithin(cleanupStepTimeout)
@@ -3831,23 +3849,6 @@ func startKnowledgeExpiryScan(
 	runner.Start()
 	cleaner.RegisterWithName("KnowledgeExpiryRunner", func() error {
 		runner.Stop()
-		return nil
-	})
-}
-
-// startDingTalkDirectorySync 是旧钉钉专用 runner 的启动钩子。
-//
-// 任务189 返工(P1-5①)：**容器不再调用它**——钉钉已并入泛化的
-// `IMDirectorySyncRunner`（具备岗位回写与离职吊销）。函数本身保留，
-// 避免破坏既有测试/嵌入方的编译；新代码不要再接线到这里。
-//
-// 仍保留 Start/StopWithin 语义：最后一次手动调用也能正常启动与回收。
-func startDingTalkDirectorySync(
-	runner *service.DingTalkDirectorySyncRunner, cleaner interfaces.ResourceCleaner,
-) {
-	runner.Start(context.Background())
-	cleaner.RegisterWithName("DingTalkDirectorySyncRunner", func() error {
-		runner.StopWithin(cleanupStepTimeout)
 		return nil
 	})
 }

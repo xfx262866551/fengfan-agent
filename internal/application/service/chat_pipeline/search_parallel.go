@@ -81,6 +81,22 @@ func NewPluginSearchParallel(
 	return res
 }
 
+// WithDocumentACLChecker forwards document-level ACL enforcement to the embedded entity search plugin.
+func (p *PluginSearchParallel) WithDocumentACLChecker(checker EntityDocumentACLChecker) *PluginSearchParallel {
+	if p != nil && p.searchEntityPlugin != nil {
+		p.searchEntityPlugin.WithDocumentACLChecker(checker)
+	}
+	return p
+}
+
+// WithKnowledgeBaseRepository forwards KB lookup for exclude-expiry enforcement to the embedded entity plugin.
+func (p *PluginSearchParallel) WithKnowledgeBaseRepository(repo interfaces.KnowledgeBaseRepository) *PluginSearchParallel {
+	if p != nil && p.searchEntityPlugin != nil {
+		p.searchEntityPlugin.WithKnowledgeBaseRepository(repo)
+	}
+	return p
+}
+
 // ActivationEvents returns the event types this plugin handles
 func (p *PluginSearchParallel) ActivationEvents() []types.EventType {
 	return []types.EventType{types.CHUNK_SEARCH_PARALLEL}

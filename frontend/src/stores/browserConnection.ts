@@ -16,6 +16,8 @@ type BrowserConnectionState = BrowserAccountStatus & {
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let pollController: AbortController | undefined
 let visibilityHandler: (() => void) | undefined
+let pollInFlight = false
+let pollGeneration = 0
 
 export const useBrowserConnectionStore = defineStore('browserConnection', {
   state: (): BrowserConnectionState => ({
@@ -46,9 +48,10 @@ export const useBrowserConnectionStore = defineStore('browserConnection', {
     watchStatus() {
       this.subscribers += 1
       if (this.subscribers !== 1) return
+      pollGeneration += 1
       pollController = new AbortController()
       visibilityHandler = () => {
-        if (!document.hidden) void this.poll()
+        if (!document.hidden && this.subscribers > 0) void this.poll()
       }
       document.addEventListener('visibilitychange', visibilityHandler)
       void this.poll()
@@ -56,6 +59,8 @@ export const useBrowserConnectionStore = defineStore('browserConnection', {
     unwatchStatus() {
       this.subscribers = Math.max(0, this.subscribers - 1)
       if (this.subscribers !== 0) return
+      pollGeneration += 1
+      pollInFlight = false
       if (visibilityHandler) {
         document.removeEventListener('visibilitychange', visibilityHandler)
         visibilityHandler = undefined
@@ -66,12 +71,20 @@ export const useBrowserConnectionStore = defineStore('browserConnection', {
       pollTimer = undefined
     },
     async poll() {
+      if (pollInFlight || this.subscribers <= 0) return
+      clearTimeout(pollTimer)
+      pollTimer = undefined
+      const gen = pollGeneration
+      pollInFlight = true
       try {
         if (!document.hidden) await this.refresh()
       } catch {
         // Keep the last known status; the composer stays conservative once loaded.
+      } finally {
+        pollInFlight = false
       }
-      if (this.subscribers > 0) {
+      if (this.subscribers > 0 && gen === pollGeneration) {
+        clearTimeout(pollTimer)
         pollTimer = setTimeout(() => { void this.poll() }, this.online ? 5000 : 3000)
       }
     },

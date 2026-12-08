@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/searchutil"
@@ -12,11 +13,34 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
+// EntityDocumentACLChecker narrows graph-recalled chunks against document-level ACL rules.
+type EntityDocumentACLChecker interface {
+	DeniedKnowledgeIDsForCaller(ctx context.Context, kbIDs []string) ([]string, error)
+}
+
 // PluginSearch implements search functionality for chat pipeline
 type PluginSearchEntity struct {
 	graphRepo     interfaces.RetrieveGraphRepository
 	chunkRepo     interfaces.ChunkRepository
 	knowledgeRepo interfaces.KnowledgeRepository
+	kbRepo        interfaces.KnowledgeBaseRepository
+	docACLChecker EntityDocumentACLChecker
+}
+
+// WithDocumentACLChecker attaches optional document-level ACL enforcement.
+func (p *PluginSearchEntity) WithDocumentACLChecker(checker EntityDocumentACLChecker) *PluginSearchEntity {
+	if p != nil {
+		p.docACLChecker = checker
+	}
+	return p
+}
+
+// WithKnowledgeBaseRepository attaches optional KB metadata lookup for exclude-expiry enforcement.
+func (p *PluginSearchEntity) WithKnowledgeBaseRepository(repo interfaces.KnowledgeBaseRepository) *PluginSearchEntity {
+	if p != nil {
+		p.kbRepo = repo
+	}
+	return p
 }
 
 // NewPluginSearchEntity creates a new plugin search entity
@@ -153,14 +177,66 @@ func (p *PluginSearchEntity) OnEvent(ctx context.Context,
 
 	knowledgeMap := map[string]*types.Knowledge{}
 	for _, knowledge := range knowledges {
-		knowledgeMap[knowledge.ID] = knowledge
+		if knowledge != nil {
+			knowledgeMap[knowledge.ID] = knowledge
+		}
 	}
+
+	// Enforce document-level ACL (fail-closed) and KB exclude-expiry policy on graph-recalled chunks.
+	kbIDSet := make(map[string]struct{}, len(chunks))
+	recalledKBIDs := make([]string, 0, len(chunks))
+	for _, chunk := range chunks {
+		if chunk == nil || chunk.KnowledgeBaseID == "" {
+			continue
+		}
+		if _, seen := kbIDSet[chunk.KnowledgeBaseID]; !seen {
+			kbIDSet[chunk.KnowledgeBaseID] = struct{}{}
+			recalledKBIDs = append(recalledKBIDs, chunk.KnowledgeBaseID)
+		}
+	}
+	var deniedKnowledge map[string]struct{}
+	if p.docACLChecker != nil && len(recalledKBIDs) > 0 {
+		deniedIDs, aclErr := p.docACLChecker.DeniedKnowledgeIDsForCaller(ctx, recalledKBIDs)
+		if aclErr != nil {
+			logger.Errorf(ctx, "Entity search document ACL check failed (fail-closed), session_id: %s, error: %v",
+				chatManage.SessionID, aclErr)
+			return next()
+		}
+		if len(deniedIDs) > 0 {
+			deniedKnowledge = make(map[string]struct{}, len(deniedIDs))
+			for _, id := range deniedIDs {
+				if id != "" {
+					deniedKnowledge[id] = struct{}{}
+				}
+			}
+		}
+	}
+	var excludeExpiryKB map[string]bool
+	if p.kbRepo != nil && len(recalledKBIDs) > 0 {
+		if loadedKBs, kbErr := p.kbRepo.GetKnowledgeBaseByIDs(ctx, recalledKBIDs); kbErr == nil {
+			excludeExpiryKB = make(map[string]bool, len(loadedKBs))
+			for _, kb := range loadedKBs {
+				if kb != nil && types.NormalizeExpiryRetrievalPolicy(kb.ExpiryRetrievalPolicy) == types.ExpiryPolicyExclude {
+					excludeExpiryKB[kb.ID] = true
+				}
+			}
+		}
+	}
+	nowUTC := time.Now().UTC()
+
 	var entityResults []*types.SearchResult
 	for _, chunk := range chunks {
-		// A chunk can outlive its soft-deleted document, and a disabled
-		// chunk must not come back through the graph either.
+		// A chunk can outlive its soft-deleted/cancelled document, and a disabled,
+		// ACL-denied, or exclude-expired document must not come back through the graph either.
 		knowledge := knowledgeMap[chunk.KnowledgeID]
-		if knowledge == nil || !chunk.IsEnabled {
+		if knowledge == nil || !chunk.IsEnabled || knowledge.ParseStatus == types.ParseStatusCancelled {
+			continue
+		}
+		if _, denied := deniedKnowledge[chunk.KnowledgeID]; denied {
+			continue
+		}
+		if excludeExpiryKB[chunk.KnowledgeBaseID] &&
+			knowledge.ExpiresAt != nil && !knowledge.ExpiresAt.After(nowUTC) {
 			continue
 		}
 		entityResults = append(entityResults, chunk2SearchResult(chunk, knowledge))

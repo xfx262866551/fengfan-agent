@@ -916,22 +916,14 @@ func (s *AgentWorkflowService) resolveApprovalAndResume(
 		Output:    map[string]any(out),
 	})
 
-	// 任务203/R2-#12：同波次并行人工审批节点在驳回时立即终结运行；批准时仅当本轮全部待审节点就绪且通过
-	// waiting_approval -> running 原子 CAS 抢占成功后，才拉起单个 executeRun 续跑协程。
-	if decision == types.WorkflowApprovalRejected {
-		// Reject immediately advances via TryClaim or force-transitions to running so executeRun records rejection failure.
-		run.Status = types.WorkflowRunRunning
-		if err := s.repo.UpdateRun(ctx, run); err != nil {
-			return nil, err
-		}
-	} else {
-		claimed, claimErr := s.repo.TryClaimResumeAfterApproval(ctx, tenantID, runID)
-		if claimErr != nil {
-			return nil, claimErr
-		}
-		if !claimed {
-			return s.repo.GetRun(ctx, tenantID, runID)
-		}
+	// 任务203/R2-#12：无论批准还是驳回，都必须通过 waiting_approval -> running 原子 CAS 抢占，
+	// 避免并行审批波次中两次并发驳回或一批准一驳回同时拉起两个 executeRun 重复触发外部副作用。
+	claimed, claimErr := s.repo.TryClaimResumeAfterApproval(ctx, tenantID, runID)
+	if claimErr != nil {
+		return nil, claimErr
+	}
+	if !claimed {
+		return s.repo.GetRun(ctx, tenantID, runID)
 	}
 
 	// P0-3: Resume downstream DAG execution strictly under the original initiator's identity (run.CreatedBy),

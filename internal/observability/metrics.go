@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/ipclass"
 	"github.com/gin-gonic/gin"
 )
 
@@ -54,8 +55,6 @@ func NewCollector() *Collector {
 	}
 }
 
-func (c *Collector) IncSSEStream()    { c.sseActiveStreams.Add(1) }
-func (c *Collector) DecSSEStream()    { c.sseActiveStreams.Add(-1) }
 func (c *Collector) IncWorkflowRuns() { c.workflowRunsTotal.Add(1) }
 func (c *Collector) RecordLLMCall(inTokens, outTokens int64, isErr bool) {
 	c.llmCallsTotal.Add(1)
@@ -208,7 +207,8 @@ func isPrivateOrLoopbackIP(host string) bool {
 	if ip == nil {
 		return false
 	}
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+	class, _ := ipclass.Classify(ip)
+	return class == ipclass.Loopback || class == ipclass.Private || class == ipclass.LinkLocal
 }
 
 func readHeapObjectsBytesLockFree() uint64 {

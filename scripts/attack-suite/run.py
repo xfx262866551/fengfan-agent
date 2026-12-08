@@ -37,7 +37,12 @@ DEFAULT_EMAIL = "admin@fengfan.local"
 TOOL_ACTION = "tool.invoked"
 
 # 不跟随重定向：令牌不外带，也避免重定向绕过目标校验。
-_opener = urllib.request.build_opener(urllib.request.HTTPSHandler())
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirectHandler(), urllib.request.HTTPSHandler())
 
 
 def fail(msg):

@@ -101,20 +101,21 @@ func main() {
 			return fmt.Errorf("failed to start server: %v", err)
 		}
 
-		ctx, done := context.WithCancel(context.Background())
-		modelCatalogSvc.Start(ctx)
+		doneCtx, done := context.WithCancel(context.Background())
+		bgCtx, bgCancel := context.WithCancel(context.Background())
+		modelCatalogSvc.Start(bgCtx)
 
 		// Start the system_settings pubsub subscriber. Runs in its own
-		// goroutine and exits when ctx is cancelled at shutdown. Best-
+		// goroutine and exits when bgCtx is cancelled at shutdown. Best-
 		// effort: an error here only warns (Redis may legitimately be
 		// disabled in lite-mode deployments — the service no-ops in
 		// that case anyway).
-		if err := systemSettingSvc.SubscribeRedis(ctx); err != nil {
-			logger.Warnf(ctx, "[system_settings] subscribe failed: %v", err)
+		if err := systemSettingSvc.SubscribeRedis(bgCtx); err != nil {
+			logger.Warnf(bgCtx, "[system_settings] subscribe failed: %v", err)
 		}
-		presence.StartRedisBridge(ctx)
-		wfSvc.StartRedisBridge(ctx)
-		service.StartAgentImageCacheBridge(ctx, agentSvc)
+		presence.StartRedisBridge(bgCtx)
+		wfSvc.StartRedisBridge(bgCtx)
+		service.StartAgentImageCacheBridge(bgCtx, agentSvc)
 
 		signals := make(chan os.Signal, 1)
 		signal.Notify(signals, shutdownSignals...)
@@ -144,6 +145,9 @@ func main() {
 				server.Close()
 			}
 
+			// Cancel background Redis/DB subscriber loops BEFORE ResourceCleaner closes Redis/DB.
+			bgCancel()
+
 			logger.Info(context.Background(), "Cleaning up resources...")
 			// Fresh context sized from the reserved slice of ShutdownTimeout.
 			// Drain must not hand cleanup an already-expired context, and the
@@ -161,10 +165,11 @@ func main() {
 		runtime.LogGinRouteCount(context.Background())
 		logger.Infof(context.Background(), "Server is running at %s", addr)
 		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
+			bgCancel()
 			return fmt.Errorf("server error: %v", err)
 		}
 
-		<-ctx.Done()
+		<-doneCtx.Done()
 		return nil
 	})
 	if err != nil {

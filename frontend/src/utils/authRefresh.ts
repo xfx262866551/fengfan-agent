@@ -171,6 +171,13 @@ export async function refreshAccessTokenShared(
       committing = true
       localStorage.setItem('weknora_token', token)
       if (newRefreshToken) localStorage.setItem('weknora_refresh_token', newRefreshToken)
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('weknora:token-refreshed', {
+            detail: { token, refreshToken: newRefreshToken || '' },
+          }),
+        )
+      }
       return token
     } catch (error) {
       if (error instanceof AuthSessionChangedError) throw error

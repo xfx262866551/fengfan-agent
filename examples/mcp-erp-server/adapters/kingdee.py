@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from datetime import date
 import json
+import math
 import os
 import re
 from typing import Any, Callable
@@ -499,7 +500,11 @@ class KingdeeAdapter(ERPAdapter):
         code = (material_code or "").strip()
         if not code:
             raise ERPAdapterError("material_code is required")
-        if qty is None or float(qty) <= 0:
+        try:
+            qty_val = float(qty) if qty is not None else float("nan")
+        except (TypeError, ValueError) as exc:
+            raise ERPAdapterError("qty must be a finite positive number") from exc
+        if not math.isfinite(qty_val) or qty_val <= 0:
             raise ERPAdapterError("qty must be greater than 0")
         if parse_iso_date(need_date) is None:
             raise ERPAdapterError("need_date must be a valid YYYY-MM-DD date")

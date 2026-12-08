@@ -129,17 +129,22 @@ func (r *RedisStreamManager) AppendEvent(
 		return fmt.Errorf("failed to marshal event: %w", err)
 	}
 
-	// Append to Redis list with RPush (O(1) operation)
-	if err := r.client.RPush(ctx, key, eventJSON).Err(); err != nil {
+	// Pipeline RPush + Expire + live-run TTL refresh + PubSub notify into a single round-trip.
+	pipe := r.client.Pipeline()
+	rpushCmd := pipe.RPush(ctx, key, eventJSON)
+	expireCmd := pipe.Expire(ctx, key, r.ttl)
+	if sessionID != "" {
+		pipe.Expire(ctx, r.buildLiveRunKey(sessionID), r.ttl)
+	}
+	pipe.Publish(ctx, r.buildNotifyChannel(sessionID, messageID), "1")
+	_, _ = pipe.Exec(ctx)
+
+	if err := rpushCmd.Err(); err != nil {
 		return fmt.Errorf("failed to append event to Redis: %w", err)
 	}
-
-	// Set/refresh TTL on the key
-	if err := r.client.Expire(ctx, key, r.ttl).Err(); err != nil {
+	if err := expireCmd.Err(); err != nil {
 		return fmt.Errorf("failed to set TTL: %w", err)
 	}
-	r.touchLiveRun(ctx, sessionID)
-	_ = r.client.Publish(ctx, r.buildNotifyChannel(sessionID, messageID), "1").Err()
 
 	return nil
 }
@@ -159,6 +164,9 @@ func (r *RedisStreamManager) GetEvents(
 	sessionID, messageID string,
 	fromOffset int,
 ) ([]interfaces.StreamEvent, int, error) {
+	if fromOffset < 0 {
+		fromOffset = 0
+	}
 	key := r.buildKey(sessionID, messageID)
 
 	// Get all events from offset to end using LRange
@@ -254,6 +262,9 @@ func (r *RedisStreamManager) GetSteerEvents(
 	sessionID, messageID string,
 	fromOffset int,
 ) ([]interfaces.StreamEvent, int, error) {
+	if fromOffset < 0 {
+		fromOffset = 0
+	}
 	key := r.buildSteerKey(sessionID, messageID)
 
 	results, err := r.client.LRange(ctx, key, int64(fromOffset), -1).Result()

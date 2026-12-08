@@ -54,6 +54,13 @@ spec:
                 name: {{ if .Values.frontend.enabled }}{{ include "weknora.serviceName" (dict "component" "frontend" "context" .) | quote }}{{ else }}{{ printf "%s-blocked-internal" (include "weknora.fullname" .) | quote }}{{ end }}
                 port:
                   name: http
+          - path: /api/v1/local-browser/internal/
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ if .Values.frontend.enabled }}{{ include "weknora.serviceName" (dict "component" "frontend" "context" .) | quote }}{{ else }}{{ printf "%s-blocked-internal" (include "weknora.fullname" .) | quote }}{{ end }}
+                port:
+                  name: http
           # Backend API, OpenAI-compatible /v1, Streamable MCP, protected files, shortlinks & health probes
           - path: /api
             pathType: Prefix
@@ -123,7 +130,7 @@ spec:
   "nginx.ingress.kubernetes.io/proxy-read-timeout" "3600"
   "nginx.ingress.kubernetes.io/proxy-send-timeout" "3600"
 -}}
-{{- $skillMergedAnnotations := merge (deepCopy (.Values.ingress.annotations | default dict)) $skillDefaultAnnotations -}}
+{{- $skillMergedAnnotations := merge (deepCopy $skillDefaultAnnotations) (deepCopy (.Values.ingress.annotations | default dict)) -}}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

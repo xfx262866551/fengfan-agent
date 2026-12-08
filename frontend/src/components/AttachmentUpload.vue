@@ -126,9 +126,10 @@ const addFiles = async (files: File[]) => {
       continue;
     }
     
-    // Check file type
-    const ext = '.' + file.name.split('.').pop()?.toLowerCase();
-    if (!supportedTypes.value.includes(ext)) {
+    // Check file type (require an actual dot extension so extensionless names like "pdf" fail)
+    const dotIdx = file.name.lastIndexOf('.');
+    const ext = dotIdx > 0 ? file.name.slice(dotIdx).toLowerCase() : '';
+    if (!ext || !supportedTypes.value.includes(ext)) {
       MessagePlugin.warning(t('chat.attachmentTypeNotSupported', { name: file.name }));
       continue;
     }

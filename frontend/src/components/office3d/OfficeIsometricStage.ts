@@ -6087,7 +6087,9 @@ export function createOfficeIsometricStage(
       employeeActors.clear()
       for (const res of sharedDisposables) res.dispose()
       lightingPipeline.dispose()
+      scene.clear()
       renderer.dispose()
+      renderer.forceContextLoss()
       renderer.domElement.remove()
       labelRenderer.domElement.remove()
     },

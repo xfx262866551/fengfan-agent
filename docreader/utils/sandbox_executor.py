@@ -13,13 +13,43 @@ from docreader.config import CONFIG
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_BLOCKING_PROXY = "http://128.0.0.1:1"
+DEFAULT_BLOCKING_PROXY = "http://127.0.0.1:1"
+
+_SAFE_ENV_KEYS = (
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "USERPROFILE",
+    "LOCALAPPDATA",
+    "APPDATA",
+    "FONTCONFIG_PATH",
+    "FONTCONFIG_FILE",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "SAL_USE_VCLPLUGIN",
+)
 
 
 class SandboxExecutor:
     """Sandbox executor for running converter commands with proxy isolation and pgid cleanup."""
 
-    def __init__(self, proxy: Optional[str] = None, default_timeout: int = 60):
+    def __init__(
+        self,
+        proxy: Optional[str] = None,
+        default_timeout: int = 60,
+        extra_env: Optional[dict[str, str]] = None,
+    ):
         # Always lock child converter processes (soffice/antiword) to the dead-end
         # blocking proxy — NEVER inherit CONFIG.external_https_proxy or caller egress proxies (P0-09).
         if proxy and proxy != DEFAULT_BLOCKING_PROXY:
@@ -30,6 +60,7 @@ class SandboxExecutor:
             )
         self.proxy = DEFAULT_BLOCKING_PROXY
         self.default_timeout = default_timeout
+        self.extra_env = dict(extra_env) if extra_env else {}
 
     def execute_in_sandbox(self, cmd: List[str]) -> tuple[bytes, bytes, int]:
         sandbox_methods = [
@@ -44,7 +75,11 @@ class SandboxExecutor:
         raise RuntimeError("All sandbox methods failed")
 
     def _execute_with_proxy(self, cmd: List[str]) -> tuple[bytes, bytes, int]:
-        env = os.environ.copy()
+        # Build a minimal allowlisted environment so container secrets (e.g. GRPC_AUTH_TOKEN,
+        # proxy credentials) are never exposed to external converter subprocesses.
+        env = {k: os.environ[k] for k in _SAFE_ENV_KEYS if k in os.environ}
+        if self.extra_env:
+            env.update(self.extra_env)
         blocking_proxy = DEFAULT_BLOCKING_PROXY
         env["http_proxy"] = blocking_proxy
         env["https_proxy"] = blocking_proxy

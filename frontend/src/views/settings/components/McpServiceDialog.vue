@@ -950,12 +950,16 @@ async function startAuthorize(serviceId: string) {
       frontend_redirect: frontendRedirect,
     })
     if (!isCurrentOAuthRequest(generation, serviceId)) return
-    if (!authorization.authorizationUrl || !authorization.authorizationAttempt) {
+    if (
+      !authorization.authorizationUrl ||
+      !authorization.authorizationAttempt ||
+      !/^https?:\/\//i.test(authorization.authorizationUrl.trim())
+    ) {
       MessagePlugin.error(t('mcpServiceDialog.toasts.authorizeFailed', '发起授权失败') as string)
       oauthAuthorizing.value = false
       return
     }
-    const popup = window.open(authorization.authorizationUrl, 'mcp_oauth', 'width=600,height=720')
+    const popup = window.open(authorization.authorizationUrl.trim(), 'mcp_oauth', 'width=600,height=720')
     // Poll for completion: either the popup closes or the status flips.
     oauthPollTimer = window.setInterval(async () => {
       if (!isCurrentOAuthRequest(generation, serviceId)) return

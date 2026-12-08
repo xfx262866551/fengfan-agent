@@ -124,13 +124,16 @@ export const renderMermaidInContainer = async (
 ) => {
   if (!rootElement) return
 
+  // Check for pending Mermaid blocks BEFORE dynamically importing the ~3 MB mermaid bundle.
+  const mermaidElements = rootElement.querySelectorAll<HTMLElement>(
+    'pre[data-mermaid="false"], .chat-mermaid-block__canvas[data-mermaid="false"], div.mermaid:not([data-mermaid="true"])',
+  )
+  if (!mermaidElements.length) return
+
   const mermaid = await getMermaid()
   ensureMermaidInitialized()
   await initPromise
 
-  const mermaidElements = rootElement.querySelectorAll<HTMLElement>(
-    'pre[data-mermaid="false"], .chat-mermaid-block__canvas[data-mermaid="false"], div.mermaid:not([data-mermaid="true"])',
-  )
   for (const el of mermaidElements) {
     try {
       if (el.querySelector('svg')) {

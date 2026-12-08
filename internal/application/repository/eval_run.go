@@ -205,7 +205,7 @@ func (r *EvalRunRepository) PruneRuns(
 	}
 	var ids []int64
 	err := r.db.WithContext(ctx).Model(&types.EvalRun{}).
-		Where("tenant_id = ? AND deleted_at IS NULL", tenantID).
+		Where("tenant_id = ? AND deleted_at IS NULL AND status <> ?", tenantID, types.EvalRunRunning).
 		Order("created_at DESC, id DESC").
 		Offset(keep).
 		Pluck("id", &ids).Error

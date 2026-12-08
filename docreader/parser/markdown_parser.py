@@ -437,20 +437,35 @@ class MarkdownImageUtil:
         # Dictionary mapping generated file paths to binary image data
         images: Dict[str, bytes] = {}
 
+        _SAFE_IMAGE_EXTS = {
+            "png": "png",
+            "jpg": "jpg",
+            "jpeg": "jpeg",
+            "gif": "gif",
+            "webp": "webp",
+            "bmp": "bmp",
+            "tiff": "tiff",
+            "ico": "ico",
+        }
+
         def repl(match: Match[str]) -> str:
             """Replacement function for each base64 image match."""
             title = match.group(1)  # Alt text
-            img_ext = match.group(2)  # Image format (png, jpg, etc.)
+            raw_ext = (match.group(2) or "").strip().lower()
+            img_ext = _SAFE_IMAGE_EXTS.get(raw_ext)
+            if not img_ext:
+                logger.warning("Skipping unsupported/unsafe data-URI image subtype: %r", raw_ext[:40])
+                return title
             img_b64 = match.group("data") or match.group("raw")
             image_title = match.group("title")
 
             # Decode base64 string to bytes
             image_byte = endecode.encode_image(img_b64, errors="ignore")
             if not image_byte:
-                logger.error(f"Failed to decode base64 image skip it: {img_b64}")
+                logger.error("Failed to decode base64 image, skipping (prefix=%r)", (img_b64 or "")[:120])
                 return title  # Return just the alt text if decode fails
 
-            # Generate unique filename with original extension
+            # Generate unique filename with allowlisted extension
             image_path = f"{uuid.uuid4()}.{img_ext}"
             if path_prefix:
                 image_path = f"{path_prefix}/{image_path}"

@@ -150,8 +150,17 @@ case "${1:-}" in
         migrate -path "${MIGRATIONS_DIR}" -database "${DB_URL}" up
         ;;
     down)
-        echo "Running migrations down..."
-        migrate -path "${MIGRATIONS_DIR}" -database "${DB_URL}" down
+        if [[ -z "${2:-}" || ! "${2:-}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Error: explicit positive step count is required for 'down' (to prevent wiping all migrations)." >&2
+            echo "Usage: $0 down <steps> --confirm" >&2
+            exit 1
+        fi
+        if [[ "${3:-}" != "--confirm" ]]; then
+            echo "Error: destructive rollback requires --confirm (e.g. $0 down $2 --confirm)" >&2
+            exit 1
+        fi
+        echo "Running migrations down ($2 step(s))..."
+        migrate -path "${MIGRATIONS_DIR}" -database "${DB_URL}" down "$2"
         ;;
     create)
         if [[ -z "${2:-}" ]]; then

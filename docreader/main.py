@@ -3,6 +3,7 @@ import os
 import re
 import signal
 import sys
+import threading
 import traceback
 import uuid
 from concurrent import futures
@@ -469,13 +470,47 @@ def main():
     logger.info("Server started on port %d", CONFIG.grpc_port)
     logger.info("Server is ready to accept connections")
 
-    signal.signal(signal.SIGTERM, lambda _signum, _frame: server.stop(0))
+    stop_event = threading.Event()
+    shutdown_lock = threading.Lock()
+    shutdown_done = False
+
+    def _shutdown_server(grace: int, reason: str) -> None:
+        nonlocal shutdown_done
+        with shutdown_lock:
+            if shutdown_done:
+                return
+            shutdown_done = True
+        if reason:
+            logger.info("%s, draining in-flight gRPC requests", reason)
+        try:
+            health_servicer.enter_graceful_shutdown()
+        except Exception:
+            pass
+        server.stop(grace=grace).wait()
+
+    def _sigterm_watcher() -> None:
+        stop_event.wait()
+        _shutdown_server(grace=30, reason="Received SIGTERM")
+
+    watcher = threading.Thread(
+        target=_sigterm_watcher,
+        name="docreader-sigterm-watcher",
+        daemon=True,
+    )
+    watcher.start()
+
+    def _handle_sigterm(_signum, _frame):
+        stop_event.set()
+
+    signal.signal(signal.SIGTERM, _handle_sigterm)
     try:
         server.wait_for_termination()
     except KeyboardInterrupt:
-        logger.info("Received termination signal, shutting down server")
+        _shutdown_server(grace=30, reason="Received termination signal")
     finally:
-        server.stop(0).wait()
+        _shutdown_server(grace=0, reason="")
+        stop_event.set()
+        watcher.join(timeout=35)
         servicer.close()
 
 

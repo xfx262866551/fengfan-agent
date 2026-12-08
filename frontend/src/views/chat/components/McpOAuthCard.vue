@@ -220,12 +220,16 @@ const authorize = async () => {
         redirect_uri: redirectUri,
         frontend_redirect: frontendRedirect,
       })
-    if (!authorization.authorizationUrl || !authorization.authorizationAttempt) {
+    if (
+      !authorization.authorizationUrl ||
+      !authorization.authorizationAttempt ||
+      !/^https?:\/\//i.test(authorization.authorizationUrl.trim())
+    ) {
       MessagePlugin.error(t('agentStream.mcpOAuth.startFailed'))
       authorizing.value = false
       return
     }
-    const popup = window.open(authorization.authorizationUrl, 'mcp_oauth', 'width=600,height=720')
+    const popup = window.open(authorization.authorizationUrl.trim(), 'mcp_oauth', 'width=600,height=720')
     poll = window.setInterval(async () => {
       const closed = !popup || popup.closed
       let ok = false

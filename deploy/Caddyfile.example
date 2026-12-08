@@ -41,12 +41,12 @@ ai.your-company.com {
     @hashed_assets path_regexp ^/assets/.*\.(js|css|woff2?|ttf|svg|png|jpg|jpeg|gif|ico|webp)$
     header @hashed_assets Cache-Control "public, max-age=31536000, immutable"
 
-    # 拦截仅限集群节点间直连的内部浏览器 RPC 端点
-    @blocked_internal path /api/v1/local-browser/internal
+    # 拦截仅限集群节点间直连的内部浏览器 RPC 端点（精确及子路径）
+    @blocked_internal path /api/v1/local-browser/internal /api/v1/local-browser/internal/*
     respond @blocked_internal 404
 
     # 后端 API、OpenAI 兼容 /v1/*、文件代理、MCP、短链与健康/就绪探针直通 app 容器（注意不对外暴露 /metrics）
-    @backend_paths path /api/* /v1/* /r/* /files /mcp/* /health /health/ready
+    @backend_paths path /api/* /v1/* /r/* /files /mcp /mcp/* /health /health/ready
     handle @backend_paths {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1

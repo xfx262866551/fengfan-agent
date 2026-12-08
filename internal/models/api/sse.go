@@ -33,7 +33,9 @@ type SSEReader struct {
 // NewSSEReader 创建 SSE 读取器
 func NewSSEReader(reader io.Reader) *SSEReader {
 	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, maxSSEEventSize), maxSSEEventSize)
+	// Start with a modest 16 KiB buffer and let Scanner grow on demand up to maxSSEEventSize
+	// instead of pinning 1 MiB upfront for every concurrent LLM stream.
+	scanner.Buffer(make([]byte, 0, 16*1024), maxSSEEventSize)
 	scanner.Split(newSSELineSplitter())
 	return &SSEReader{scanner: scanner, firstLine: true}
 }

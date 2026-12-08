@@ -49,6 +49,8 @@ func serveFrontendStatic(r *gin.Engine) {
 		}
 		// Embed pages need the dedicated entry point and the channel CSP set by
 		// embedFrameAncestorsMiddleware. Keep the main SPA same-origin only.
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
 		if strings.HasPrefix(path, "/embed/") {
 			c.File(filepath.Join(absDir, "embed.html"))
 			c.Abort()

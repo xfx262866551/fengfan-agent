@@ -14,6 +14,14 @@ from functools import lru_cache
 from typing import FrozenSet, Optional, Tuple, Union
 from urllib.parse import urlparse
 
+_NEVER_WHITELIST_HOSTNAMES: FrozenSet[str] = frozenset(
+    {
+        "metadata.google.internal",
+        "metadata.tencentyun.com",
+        "metadata.aws.internal",
+    }
+)
+
 RESTRICTED_HOSTNAMES: FrozenSet[str] = frozenset(
     {
         "localhost",
@@ -112,7 +120,9 @@ def _load_whitelist() -> Tuple[FrozenSet[str], Tuple[str, ...], Tuple[Union[ipad
     suffix_hosts: list[str] = []
     cidr_nets: list[Union[ipaddress.IPv4Network, ipaddress.IPv6Network]] = []
     for entry in entries:
-        lowered = entry.lower()
+        lowered = entry.lower().rstrip(".")
+        if not lowered:
+            continue
         if lowered.startswith("*."):
             suffix_hosts.append(lowered[1:])
             continue
@@ -142,7 +152,7 @@ def _whitelist_only_enabled() -> bool:
 
 
 def _is_whitelisted(hostname: str) -> bool:
-    lowered = hostname.lower()
+    lowered = hostname.lower().rstrip(".")
     exact_hosts, suffix_hosts, cidr_nets = _load_whitelist()
     if lowered in exact_hosts:
         return True
@@ -257,9 +267,26 @@ def is_ssrf_safe_url(raw_url: str) -> Tuple[bool, str]:
     if not hostname:
         return False, "URL has no hostname"
 
-    hostname_lower = hostname.lower()
+    # Strip trailing FQDN dots so "localhost." / "metadata.google.internal." cannot bypass checks.
+    hostname_lower = hostname.lower().rstrip(".")
+    if not hostname_lower:
+        return False, "URL has no hostname"
+
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        return False, f"invalid port: {exc}"
+    if port is not None and str(port) in BLOCKED_PORTS:
+        return False, f"port {port} is blocked for security reasons"
+
+    if hostname_lower in _NEVER_WHITELIST_HOSTNAMES:
+        return False, f"hostname {hostname_lower} is restricted"
+
     if _is_whitelisted(hostname_lower):
         return True, ""
+
+    if hostname_lower in RESTRICTED_HOSTNAMES:
+        return False, f"hostname {hostname_lower} is restricted"
 
     # Whitelist-only mode stops here: everything below resolves the name, and
     # a host outside the whitelist must not reach DNS at all (#3378).
@@ -269,9 +296,6 @@ def is_ssrf_safe_url(raw_url: str) -> Tuple[bool, str]:
             f"host is not in the SSRF whitelist: {hostname_lower} "
             "(SSRF_DNS_WHITELIST_ONLY is on; add it to SSRF_WHITELIST to allow it)",
         )
-
-    if hostname_lower in RESTRICTED_HOSTNAMES:
-        return False, f"hostname {hostname_lower} is restricted"
 
     for suffix in RESTRICTED_SUFFIXES:
         if hostname_lower.endswith(suffix):
@@ -297,13 +321,6 @@ def is_ssrf_safe_url(raw_url: str) -> Tuple[bool, str]:
                 False,
                 f"hostname {hostname_lower} resolves to restricted IP {resolved_ip}: {reason}",
             )
-
-    try:
-        port = parsed.port
-    except ValueError as exc:
-        return False, f"invalid port: {exc}"
-    if port is not None and str(port) in BLOCKED_PORTS:
-        return False, f"port {port} is blocked for security reasons"
 
     return True, ""
 

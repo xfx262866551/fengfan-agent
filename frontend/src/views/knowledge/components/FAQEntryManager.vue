@@ -2317,12 +2317,13 @@ const closeImportResult = async () => {
 
 // 下载失败条目原因
 const downloadFailedEntries = () => {
-  if (!importResult.value?.failed_entries_url) {
+  const rawUrl = String(importResult.value?.failed_entries_url || '').trim()
+  if (!rawUrl || !/^(https?:\/\/|\/)/i.test(rawUrl)) {
     MessagePlugin.warning(t('faqManager.import.noFailedRecords'))
     return
   }
   // 直接打开下载链接
-  window.open(importResult.value.failed_entries_url, '_blank')
+  window.open(rawUrl, '_blank', 'noopener,noreferrer')
 }
 
 // 格式化导入时间

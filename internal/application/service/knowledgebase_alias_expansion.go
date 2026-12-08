@@ -116,6 +116,9 @@ func (s *knowledgeBaseService) applyEntityAliasExpansion(
 		expanded, err := s.hybridSearchCandidates(expansionCtx, searchKBIDs[0], types.SearchParams{
 			QueryText:             canonical,
 			KnowledgeBaseIDs:      searchKBIDs,
+			KnowledgeIDs:          params.KnowledgeIDs,
+			TagIDs:                params.TagIDs,
+			ScopeTagIDs:           params.ScopeTagIDs,
 			MatchCount:            params.MatchCount,
 			VectorThreshold:       params.VectorThreshold,
 			KeywordThreshold:      params.KeywordThreshold,
@@ -151,9 +154,9 @@ func (s *knowledgeBaseService) applyEntityAliasExpansion(
 		return existing, nil
 	}
 
-	// 三连校验后再合并：extendChunks 只接收「租户+库+文档」能对齐到本次请求
-	// 授权 KB 集合内的分块，与 enrichParentChunkContext 同一口径。
-	approved, err := s.filterExpansionChunks(ctx, searchKBIDs, extraCandidates)
+	// 三连校验后再合并：extendChunks 只接收「租户+库+文档+标签」能对齐到本次请求
+	// 授权 KB 与文档/标签范围的分块，与 enrichParentChunkContext 同一口径。
+	approved, err := s.filterExpansionChunksInScope(ctx, searchKBIDs, params.KnowledgeIDs, params.TagIDs, extraCandidates)
 	if err != nil {
 		logger.Warnf(ctx, "entity alias expansion: cross-check failed: %v", err)
 		return existing, nil
@@ -202,6 +205,12 @@ const entityAliasExpansionWeight = 0.85
 func (s *knowledgeBaseService) filterExpansionChunks(
 	ctx context.Context, searchKBIDs []string, chunks []*types.IndexWithScore,
 ) ([]*types.IndexWithScore, error) {
+	return s.filterExpansionChunksInScope(ctx, searchKBIDs, nil, nil, chunks)
+}
+
+func (s *knowledgeBaseService) filterExpansionChunksInScope(
+	ctx context.Context, searchKBIDs, allowedKnowledgeIDs, allowedTagIDs []string, chunks []*types.IndexWithScore,
+) ([]*types.IndexWithScore, error) {
 	if len(chunks) == 0 {
 		return nil, nil
 	}
@@ -213,6 +222,24 @@ func (s *knowledgeBaseService) filterExpansionChunks(
 	}
 	if len(allowed) == 0 {
 		return nil, nil
+	}
+	var allowedDocs map[string]bool
+	if len(allowedKnowledgeIDs) > 0 {
+		allowedDocs = make(map[string]bool, len(allowedKnowledgeIDs))
+		for _, id := range allowedKnowledgeIDs {
+			if id != "" {
+				allowedDocs[id] = true
+			}
+		}
+	}
+	var allowedTags map[string]bool
+	if len(allowedTagIDs) > 0 {
+		allowedTags = make(map[string]bool, len(allowedTagIDs))
+		for _, id := range allowedTagIDs {
+			if id != "" {
+				allowedTags[id] = true
+			}
+		}
 	}
 
 	// ① 库必须在本次授权的 KB 白名单内，且拿到它的归属租户。
@@ -263,7 +290,13 @@ func (s *knowledgeBaseService) filterExpansionChunks(
 				continue
 			}
 			for _, c := range stored {
-				if c == nil || c.TenantID != tid {
+				if c == nil || c.TenantID != tid || !c.IsEnabled {
+					continue
+				}
+				if len(allowedDocs) > 0 && !allowedDocs[c.KnowledgeID] {
+					continue
+				}
+				if len(allowedTags) > 0 && !allowedTags[c.TagID] {
 					continue
 				}
 				verified[chunkKey{tenantID: tid, chunkID: c.ID, kbID: c.KnowledgeBaseID, knowledgeID: c.KnowledgeID}] = true
@@ -339,9 +372,22 @@ func (s *knowledgeBaseService) resolveExpansionTargets(ctx context.Context, sear
 		if root, err := s.tenantRepo.GetCompanyRootTenant(ctx); err == nil && root != nil && root.ID != 0 && !seenTenant[root.ID] {
 			includeRoot := caller.TenantID == 0 || caller.TenantID == root.ID
 			if !includeRoot && caller.TenantID != 0 {
-				if ct, cErr := s.tenantRepo.GetTenantByID(ctx, caller.TenantID); cErr == nil && ct != nil &&
-					ct.ParentID != nil && *ct.ParentID == root.ID {
-					includeRoot = true
+				curID := caller.TenantID
+				visited := map[uint64]bool{curID: true}
+				for depth := 0; depth < 16; depth++ {
+					ct, cErr := s.tenantRepo.GetTenantByID(ctx, curID)
+					if cErr != nil || ct == nil || ct.ParentID == nil {
+						break
+					}
+					if *ct.ParentID == root.ID {
+						includeRoot = true
+						break
+					}
+					if visited[*ct.ParentID] {
+						break
+					}
+					visited[*ct.ParentID] = true
+					curID = *ct.ParentID
 				}
 			}
 			if includeRoot {

@@ -156,7 +156,7 @@ func (r *KBAccessGrantRepository) ExpireDue(ctx context.Context) ([]*types.KBBor
 		ids = append(ids, g.ID)
 	}
 	if err := r.db.WithContext(ctx).Model(&types.KBBorrowGrant{}).
-		Where("id IN ?", ids).
+		Where("id IN ? AND status = ?", ids, types.KBGrantStatusActive).
 		Updates(map[string]interface{}{"status": types.KBGrantStatusExpired}).Error; err != nil {
 		return nil, err
 	}

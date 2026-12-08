@@ -1136,7 +1136,8 @@ func resolveTenantRole(
 	// 4. 兜底：根据 EnableRBAC 决定 fail-closed 还是 fail-open
 	//    阶段 1d（任务58/A52）：组织架构开启时无成员一律 fail-closed——
 	//    无部门 = 无任何业务权限，申请页路由由调用方按 isTenantOptionalAPI 放行。
-	if orgEnabled || (cfg != nil && cfg.Tenant.IsRBACEnforced()) {
+	//    cfg == nil 时同样 fail-closed（与顶部注释和日志口径一致，防止空配置误升 Admin）。
+	if orgEnabled || cfg == nil || cfg.Tenant.IsRBACEnforced() {
 		logger.Warnf(ctx,
 			"[auth] resolveTenantRole step4 fail-closed (org=%v rbac=%v): user=%s tenant=%d",
 			orgEnabled, cfg == nil || cfg.Tenant.IsRBACEnforced(), user.ID, targetTenantID)

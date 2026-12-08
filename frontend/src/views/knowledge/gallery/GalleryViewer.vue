@@ -245,7 +245,15 @@ async function download(): Promise<void> {
 }
 
 function openOriginal(): void {
-  if (src.value) window.open(src.value, '_blank', 'noopener')
+  if (!src.value) return
+  const img = current.value
+  const urlLower = String(img?.url || '').toLowerCase()
+  // Never open a same-origin blob: SVG in a top-level tab where embedded <script> could execute.
+  if (src.value.startsWith('blob:') && /\.svg(?:$|[?#])/i.test(urlLower)) {
+    void download()
+    return
+  }
+  window.open(src.value, '_blank', 'noopener,noreferrer')
 }
 
 const copyText = (text: string) => copyWithToast(text, 'common.copySuccess')

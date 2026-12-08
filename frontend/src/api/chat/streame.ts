@@ -318,7 +318,13 @@ export function useStream() {
 
         onmessage: (ev) => {
           if (myGeneration !== streamGeneration) return
-          const parsed = JSON.parse(ev.data);
+          if (!ev.data || !ev.data.trim()) return
+          let parsed: any
+          try {
+            parsed = JSON.parse(ev.data)
+          } catch {
+            return
+          }
           reconnectAttempts = 0;
           if (parsed?.response_type === 'agent_query' && typeof parsed.assistant_message_id === 'string') {
             receivedAssistantId = parsed.assistant_message_id;
@@ -367,9 +373,10 @@ export function useStream() {
 
       while (myGeneration === streamGeneration && !streamAbort.signal.aborted) {
         try {
+          const activeToken = embedToken || localStorage.getItem('weknora_token') || token
           await runStreamWithAuthRetry({
             run: runStream,
-            initialToken: token,
+            initialToken: activeToken,
             isEmbed: Boolean(embedToken),
             isCurrent: () => myGeneration === streamGeneration && !streamAbort.signal.aborted,
             refreshAccessToken: () => refreshAccessTokenShared({

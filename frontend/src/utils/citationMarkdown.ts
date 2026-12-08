@@ -154,22 +154,27 @@ export function preprocessCitationTags(
   return contentStr
     .replace(WEB_TAG_ATTR_RE, (_m, attrString: string) => {
       const attrs = parseTagAttributes(attrString)
-      const url = attrs.url || ''
+      const url = (attrs.url || '').trim()
       const title = attrs.title || ''
       if (!url) return ''
 
-      let domain = url
+      let domain = ''
       try {
         const u = new URL(url)
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+          return ''
+        }
         const host = u.hostname || ''
         const parts = host.split('.')
         domain = parts.length >= 2 ? parts.slice(-2).join('.') : host || url
       } catch {
-        // keep original
+        // Reject malformed or non-http(s) URLs to prevent javascript:/data: injection into data-url/href.
+        return ''
       }
       const safeTitle = escapeHtml(title)
       const safeUrl = escapeHtml(url)
-      return `<a class="citation citation-web" data-url="${safeUrl}" href="${safeUrl}" target="_blank" rel="noopener noreferrer"><span class="citation-icon citation-icon--web" aria-hidden="true"></span><span class="citation-domain">${domain}</span><span class="citation-tip"><span class="tip-title">${safeTitle}</span><span class="tip-url">${safeUrl}</span></span></a>`
+      const safeDomain = escapeHtml(domain)
+      return `<a class="citation citation-web" data-url="${safeUrl}" href="${safeUrl}" target="_blank" rel="noopener noreferrer"><span class="citation-icon citation-icon--web" aria-hidden="true"></span><span class="citation-domain">${safeDomain}</span><span class="citation-tip"><span class="tip-title">${safeTitle}</span><span class="tip-url">${safeUrl}</span></span></a>`
     })
     .replace(KB_TAG_ATTR_RE, (_m, attrString: string) => {
       const attrs = parseTagAttributes(attrString)

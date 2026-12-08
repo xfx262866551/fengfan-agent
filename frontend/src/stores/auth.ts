@@ -349,6 +349,19 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  // Keep reactive Pinia token/refreshToken synced when authRefresh rotates credentials in localStorage.
+  if (typeof window !== 'undefined') {
+    window.addEventListener('weknora:token-refreshed', (ev: Event) => {
+      const detail = (ev as CustomEvent<{ token?: string; refreshToken?: string }>).detail
+      if (detail?.token) {
+        token.value = detail.token
+      }
+      if (detail?.refreshToken) {
+        refreshToken.value = detail.refreshToken
+      }
+    })
+  }
+
   const setSelectedTenant = (tenantId: number | null, tenantName: string | null = null) => {
     const previousTenantId = selectedTenantId.value
     const tenantChanged = previousTenantId !== tenantId
@@ -365,6 +378,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
     if (tenantChanged) {
       clearTenantScopedClientState()
+      clearProtectedBlobCaches()
     }
   }
 

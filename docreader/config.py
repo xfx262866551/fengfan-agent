@@ -200,8 +200,20 @@ def load_config() -> DocReaderConfig:
 CONFIG = load_config()
 
 
+def _mask_proxy_url(raw: str) -> str:
+    if not raw or "@" not in raw:
+        return raw
+    scheme_sep = raw.find("://")
+    at_idx = raw.rfind("@")
+    if scheme_sep != -1 and at_idx > scheme_sep + 3:
+        return f"{raw[:scheme_sep + 3]}***@{raw[at_idx + 1:]}"
+    return f"***@{raw[at_idx + 1:]}"
+
+
 def dump_config(mask_secrets: bool = True) -> Dict[str, Any]:
     cfg = CONFIG
+    http_proxy = _mask_proxy_url(cfg.external_http_proxy) if mask_secrets else cfg.external_http_proxy
+    https_proxy = _mask_proxy_url(cfg.external_https_proxy) if mask_secrets else cfg.external_https_proxy
     d: Dict[str, Any] = {
         "DOCREADER_GRPC_MAX_WORKERS": cfg.grpc_max_workers,
         "DOCREADER_GRPC_MAX_FILE_SIZE_MB": cfg.grpc_max_file_size_mb // (1024 * 1024),
@@ -227,9 +239,8 @@ def dump_config(mask_secrets: bool = True) -> Dict[str, Any]:
         "DOCREADER_PREPROCESS_MAX_PIXELS": cfg.preprocess_max_pixels,
         "DOCREADER_PREPROCESS_MAX_EDGE": cfg.preprocess_max_edge,
         "DOCREADER_PREPROCESS_PROBE_EDGE": cfg.preprocess_probe_edge,
-        "DOCREADER_EXTERNAL_HTTP_PROXY": cfg.external_http_proxy,
-        "DOCREADER_EXTERNAL_HTTPS_PROXY": cfg.external_https_proxy,
-        "DOCREADER_IMAGE_OUTPUT_DIR": cfg.image_output_dir,
+        "DOCREADER_EXTERNAL_HTTP_PROXY": http_proxy,
+        "DOCREADER_EXTERNAL_HTTPS_PROXY": https_proxy,
         "DOCREADER_SCANNED_OCR_MAX_WORKERS": cfg.scanned_ocr_max_workers,
         "DOCREADER_MAX_OOXML_UNCOMPRESSED_MB": cfg.max_ooxml_uncompressed_bytes // (1024 * 1024),
         "DOCREADER_ONNX_PROVIDER": cfg.onnx_provider,

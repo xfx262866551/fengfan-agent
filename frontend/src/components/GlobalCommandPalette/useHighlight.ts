@@ -19,12 +19,14 @@ export function highlightRegex(text: string, pattern: string): string {
   const src = text || ''
   const p = (pattern || '').trim()
   const escaped = escapeHtml(src)
-  if (!p) return escaped
+  if (!p || p.length > 256) return escaped
   try {
     const re = new RegExp(p, 'gi')
     let result = ''
     let lastIndex = 0
+    let matches = 0
     for (const match of src.matchAll(re)) {
+      if (!match[0] || ++matches > 200) break
       const idx = match.index ?? 0
       result += escapeHtml(src.slice(lastIndex, idx))
       result += `<mark class="search-highlight">${escapeHtml(match[0])}</mark>`
@@ -38,16 +40,27 @@ export function highlightRegex(text: string, pattern: string): string {
 }
 
 export function highlightText(text: string, query: string): string {
+  const src = text || ''
   const q = (query || '').trim()
-  const escaped = escapeHtml(text || '')
-  if (!q) return escaped
-  const keywords = q.split(/\s+/).filter(Boolean)
-  let result = escaped
-  for (const kw of keywords) {
-    const escapedKw = escapeHtml(kw).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    if (!escapedKw) continue
-    const regex = new RegExp(`(${escapedKw})`, 'gi')
-    result = result.replace(regex, '<mark class="search-highlight">$1</mark>')
+  if (!q) return escapeHtml(src)
+  const keywords = Array.from(new Set(q.split(/\s+/).filter(Boolean)))
+    .sort((a, b) => b.length - a.length)
+  if (!keywords.length) return escapeHtml(src)
+  // Match all keywords in a single pass against plain text so keywords like
+  // "mark" or "class" never corrupt previously inserted <mark> tags.
+  const combined = new RegExp(
+    keywords.map((kw) => kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'),
+    'gi',
+  )
+  let result = ''
+  let lastIndex = 0
+  for (const match of src.matchAll(combined)) {
+    if (!match[0]) continue
+    const idx = match.index ?? 0
+    result += escapeHtml(src.slice(lastIndex, idx))
+    result += `<mark class="search-highlight">${escapeHtml(match[0])}</mark>`
+    lastIndex = idx + match[0].length
   }
+  result += escapeHtml(src.slice(lastIndex))
   return result
 }

@@ -146,7 +146,7 @@ build_app_image() {
         --platform "$PLATFORM" \
         --build-arg GOPRIVATE_ARG="${GOPRIVATE_ARG:-${GOPRIVATE:-}}" \
         --build-arg GOPROXY_ARG="${GOPROXY_ARG:-${GOPROXY:-https://goproxy.cn,direct}}" \
-        --build-arg GOSUMDB_ARG="${GOSUMDB_ARG:-${GOSUMDB:-off}}" \
+        --build-arg GOSUMDB_ARG="${GOSUMDB_ARG:-${GOSUMDB:-sum.golang.org}}" \
         --build-arg APK_MIRROR_ARG="${APK_MIRROR_ARG:-${APT_MIRROR:-${DEBIAN_MIRROR:-}}}" \
         --build-arg PIP_INDEX_URL="${PIP_INDEX_URL:-${PYPI_MIRROR:-}}" \
         --build-arg NPM_REGISTRY="${NPM_REGISTRY:-}" \

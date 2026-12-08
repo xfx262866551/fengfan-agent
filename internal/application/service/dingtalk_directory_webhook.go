@@ -369,6 +369,43 @@ func parseDingTalkEvents(plaintext []byte) ([]dingTalkDirectoryEvent, error) {
 	return []dingTalkDirectoryEvent{batch.dingTalkDirectoryEvent}, nil
 }
 
+// NewSingleflightIMDirectorySyncer wraps an IMOffboardAwareSyncer with IMDirectorySyncSingleflight
+// and adapts it to DirectorySyncer so webhook-triggered reconciliation gets offboard token
+// revocation, job-profile writeback, and mutual exclusion with scheduled/manual syncs.
+func NewSingleflightIMDirectorySyncer(
+	provider string, syncer IMOffboardAwareSyncer, sf *IMDirectorySyncSingleflight,
+) DirectorySyncer {
+	if syncer == nil {
+		return nil
+	}
+	return &singleflightIMDirectorySyncer{provider: provider, inner: syncer, sf: sf}
+}
+
+type singleflightIMDirectorySyncer struct {
+	provider string
+	inner    IMOffboardAwareSyncer
+	sf       *IMDirectorySyncSingleflight
+}
+
+func (s *singleflightIMDirectorySyncer) Sync(ctx context.Context) (*DingTalkSyncResult, error) {
+	if s.sf != nil {
+		release := s.sf.TryAcquire(s.provider)
+		if release == nil {
+			logger.Infof(ctx, "[%s-directory] webhook reconciliation skipped: sync already in flight", s.provider)
+			return &DingTalkSyncResult{}, nil
+		}
+		defer release()
+	}
+	res, err := s.inner.Sync(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if res == nil || res.DingTalkSyncResult == nil {
+		return &DingTalkSyncResult{}, nil
+	}
+	return res.DingTalkSyncResult, nil
+}
+
 // DirectorySyncDebouncer 把短时间内的多个通讯录事件合并为一次对账。
 // 事件只作触发信号：真实数据始终由对账重新拉取（见文件头注释）。
 type DirectorySyncDebouncer struct {
@@ -378,8 +415,12 @@ type DirectorySyncDebouncer struct {
 
 	mu      sync.Mutex
 	pending bool
+	stopped bool
 	lastRun time.Time
 	timer   *time.Timer
+	runCtx  context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
 }
 
 // NewDirectorySyncDebouncer constructs the debouncer. window<=0 defaults to 30s.
@@ -387,7 +428,14 @@ func NewDirectorySyncDebouncer(syncer DirectorySyncer, window time.Duration) *Di
 	if window <= 0 {
 		window = 30 * time.Second
 	}
-	return &DirectorySyncDebouncer{syncer: syncer, window: window, now: time.Now}
+	runCtx, cancel := context.WithCancel(context.Background())
+	return &DirectorySyncDebouncer{
+		syncer: syncer,
+		window: window,
+		now:    time.Now,
+		runCtx: runCtx,
+		cancel: cancel,
+	}
 }
 
 // Trigger schedules one reconciliation. It never runs inline: the HTTP callback
@@ -406,8 +454,8 @@ func (d *DirectorySyncDebouncer) Trigger(ctx context.Context) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.pending {
-		return // 窗口内已有待执行的对账
+	if d.stopped || d.pending {
+		return // 已停机或窗口内已有待执行的对账
 	}
 	d.pending = true
 	d.timer = time.AfterFunc(d.window, func() {
@@ -418,11 +466,22 @@ func (d *DirectorySyncDebouncer) Trigger(ctx context.Context) {
 // run executes the deferred reconciliation and clears the pending flag.
 func (d *DirectorySyncDebouncer) run() {
 	d.mu.Lock()
+	if d.stopped {
+		d.pending = false
+		d.mu.Unlock()
+		return
+	}
 	d.pending = false
 	d.lastRun = d.now()
+	parentCtx := d.runCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	d.wg.Add(1)
 	d.mu.Unlock()
+	defer d.wg.Done()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(parentCtx, 5*time.Minute)
 	defer cancel()
 	if _, err := d.syncer.Sync(ctx); err != nil {
 		logger.Warnf(ctx, "[dingtalk-directory] event-triggered reconciliation failed: %v", err)
@@ -431,15 +490,21 @@ func (d *DirectorySyncDebouncer) run() {
 	logger.Infof(ctx, "[dingtalk-directory] event-triggered reconciliation done")
 }
 
-// Stop cancels a not-yet-fired reconciliation (shutdown path).
+// Stop cancels pending and in-flight reconciliations and waits for completion (shutdown path).
 func (d *DirectorySyncDebouncer) Stop() {
 	if d == nil {
 		return
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.stopped = true
 	if d.timer != nil {
 		d.timer.Stop()
 	}
 	d.pending = false
+	cancel := d.cancel
+	d.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	d.wg.Wait()
 }

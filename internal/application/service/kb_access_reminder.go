@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -65,7 +66,7 @@ type KBAccssReminderRunner struct {
 	stopOnce  sync.Once
 	stopCh    chan struct{}
 	doneCh    chan struct{}
-	started   bool
+	started   atomic.Bool
 }
 
 // NewKBAccssReminderRunner constructs the runner with production defaults.
@@ -80,12 +81,6 @@ func NewKBAccssReminderRunner(store interfaces.KBAccssReminderStore, notifier in
 		stopCh:        make(chan struct{}),
 		doneCh:        make(chan struct{}),
 	}
-}
-
-// WithThresholds overrides the 24h/72h thresholds (tests / config tuning).
-func (r *KBAccssReminderRunner) WithThresholds(remindAfter, escalateAfter time.Duration) *KBAccssReminderRunner {
-	r.remindAfter, r.escalateAfter = remindAfter, escalateAfter
-	return r
 }
 
 // WithClock overrides the clock (tests).
@@ -124,7 +119,7 @@ func (r *KBAccssReminderRunner) sweepsDeprecatedTable(ctx context.Context) bool 
 // Start launches the sweep goroutine; Stop halts it and waits for exit.
 func (r *KBAccssReminderRunner) Start() {
 	r.startOnce.Do(func() {
-		r.started = true
+		r.started.Store(true)
 		go func() {
 			defer close(r.doneCh)
 			ticker := time.NewTicker(r.interval)
@@ -154,7 +149,7 @@ func (r *KBAccssReminderRunner) safeSweep(ctx context.Context) {
 // without Start (no-op) or multiple times.
 func (r *KBAccssReminderRunner) Stop() {
 	r.stopOnce.Do(func() {
-		if r.started {
+		if r.started.Load() {
 			close(r.stopCh)
 			<-r.doneCh
 		}

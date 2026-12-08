@@ -6,11 +6,32 @@ from abc import ABC, abstractmethod
 from datetime import date
 from typing import Any, Callable, NamedTuple
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
 class ERPAdapterError(RuntimeError):
     """ERP 适配器配置缺失、鉴权失败或上游接口异常。"""
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+_MAX_ERP_RESPONSE_BYTES = 8 * 1024 * 1024
+
+
+def _redact_url_for_error(url: str) -> str:
+    try:
+        p = urllib.parse.urlsplit(url)
+        host = p.hostname or ""
+        if p.port:
+            host = f"{host}:{p.port}"
+        return urllib.parse.urlunsplit((p.scheme, host, p.path, "", ""))
+    except Exception:
+        return "<redacted-url>"
 
 
 class HTTPResponse(NamedTuple):
@@ -31,21 +52,30 @@ def default_http_transport(
     body: bytes | None,
     timeout: float,
 ) -> HTTPResponse:
-    """基于标准库 urllib.request 的默认 HTTP 调用器。"""
+    """基于标准库 urllib.request 的默认 HTTP 调用器（禁止跟随重定向以防凭据外泄）。"""
     req = urllib.request.Request(url=url, data=body, headers=headers, method=method.upper())
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
             raw_headers = {k: v for k, v in resp.headers.items()}
-            # urllib 会合并多个同名 Set-Cookie 时保留原始值
             set_cookies = resp.headers.get_all("Set-Cookie")
             if set_cookies:
                 raw_headers["Set-Cookie"] = "; ".join(set_cookies)
-            return HTTPResponse(status=resp.status, headers=raw_headers, body=resp.read())
+            return HTTPResponse(
+                status=resp.status,
+                headers=raw_headers,
+                body=resp.read(_MAX_ERP_RESPONSE_BYTES),
+            )
     except urllib.error.HTTPError as exc:
         err_headers = {k: v for k, v in exc.headers.items()} if exc.headers else {}
-        return HTTPResponse(status=exc.code, headers=err_headers, body=exc.read())
+        return HTTPResponse(
+            status=exc.code,
+            headers=err_headers,
+            body=exc.read(_MAX_ERP_RESPONSE_BYTES),
+        )
     except urllib.error.URLError as exc:
-        raise ERPAdapterError(f"ERP HTTP request failed ({url}): {exc.reason}") from exc
+        raise ERPAdapterError(
+            f"ERP HTTP request failed ({_redact_url_for_error(url)}): {exc.reason}"
+        ) from exc
 
 
 def parse_iso_date(raw: str) -> date | None:

@@ -248,7 +248,7 @@ func (s *IMDirectorySyncTriggerService) Trigger(
 	result, err := syncer.Sync(ctx)
 	if err != nil {
 		if s.rdb != nil {
-			persistIMDirectorySyncStatus(s.rdb, provider, time.Now().UTC(), nil, err.Error())
+			persistIMDirectorySyncStatus(s.rdb, provider, time.Now().UTC(), nil, secutils.RedactSecrets(err.Error()))
 		}
 		return nil, err
 	}

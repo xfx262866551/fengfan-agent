@@ -159,34 +159,46 @@ mkdir -p "${BACKUP_DIR}"
 chmod 700 "${BACKUP_DIR}" 2>/dev/null || true
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] Starting PostgreSQL backup for database '${DB_NAME}' -> ${BACKUP_FILE}"
 
+BACKUP_TMP="${BACKUP_FILE}.tmp.$$"
 run_backup() {
+  export PGPASSWORD="${DB_PASSWORD:-}"
+  local rc=0
   # 若本地存在运行中的 fengfan-postgres 容器且 DB_HOST 为容器默认名（postgres/127.0.0.1/localhost），优先走容器内 pg_dump
   if command -v docker >/dev/null 2>&1 && \
      [[ "${DB_HOST}" == "postgres" || "${DB_HOST}" == "127.0.0.1" || "${DB_HOST}" == "localhost" ]] && \
      docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "${PG_CONTAINER}"; then
-    docker exec -e PGPASSWORD="${DB_PASSWORD:-}" "${PG_CONTAINER}" \
-      pg_dump -U "${DB_USER}" -d "${DB_NAME}" -Fc -Z 6 > "${BACKUP_FILE}"
+    docker exec -e PGPASSWORD "${PG_CONTAINER}" \
+      pg_dump -U "${DB_USER}" -d "${DB_NAME}" -Fc -Z 6 > "${BACKUP_TMP}" || rc=$?
+    if (( rc == 0 )); then
+      docker exec -i "${PG_CONTAINER}" pg_restore -l < "${BACKUP_TMP}" >/dev/null 2>&1 || rc=$?
+    fi
   else
     # 云托管 RDS 或远程 PostgreSQL：使用宿主机 pg_dump 并透传 PGSSLMODE
-    PGPASSWORD="${DB_PASSWORD:-}" PGSSLMODE="${DB_SSLMODE}" \
-      pg_dump -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" -Fc -Z 6 -f "${BACKUP_FILE}"
+    PGSSLMODE="${DB_SSLMODE}" \
+      pg_dump -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" -Fc -Z 6 -f "${BACKUP_TMP}" || rc=$?
+    if (( rc == 0 )) && command -v pg_restore >/dev/null 2>&1; then
+      pg_restore -l "${BACKUP_TMP}" >/dev/null 2>&1 || rc=$?
+    fi
   fi
+  unset PGPASSWORD
+  return "${rc}"
 }
 
 if ! run_backup; then
-  rm -f "${BACKUP_FILE}"
-  echo "[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: pg_dump execution failed!" >&2
-  send_dingtalk_msg "【风帆告警】数据库备份失败" "- **数据库**: ${DB_NAME} (${DB_HOST}:${DB_PORT})"$'\n'"- **原因**: pg_dump 执行返回非零状态码"
+  rm -f "${BACKUP_TMP}" "${BACKUP_FILE}"
+  echo "[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: pg_dump execution or archive verification failed!" >&2
+  send_dingtalk_msg "【风帆告警】数据库备份失败" "- **数据库**: ${DB_NAME} (${DB_HOST}:${DB_PORT})"$'\n'"- **原因**: pg_dump 执行或归档校验失败"
   exit 1
 fi
 
-# 校验备份文件存在且字节数 > 0
-if [[ ! -s "${BACKUP_FILE}" ]]; then
-  rm -f "${BACKUP_FILE}"
+# 校验备份文件存在且字节数 > 0 后原子落盘
+if [[ ! -s "${BACKUP_TMP}" ]]; then
+  rm -f "${BACKUP_TMP}" "${BACKUP_FILE}"
   echo "[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: backup file is empty!" >&2
   send_dingtalk_msg "【风帆告警】数据库备份文件为空" "- **数据库**: ${DB_NAME}"$'\n'"- **文件**: ${BACKUP_FILE}"
   exit 1
 fi
+mv -f "${BACKUP_TMP}" "${BACKUP_FILE}"
 
 chmod 600 "${BACKUP_FILE}" 2>/dev/null || true
 FILE_SIZE="$(du -h "${BACKUP_FILE}" | awk '{print $1}')"
@@ -218,7 +230,9 @@ if [[ "${SKIP_FILES_BACKUP}" != "true" ]]; then
   else
     TARGET_VOLUMES=()
     if [[ -n "${FILES_DOCKER_VOLUME}" ]]; then
-      for v in ${FILES_DOCKER_VOLUME//,/ }; do
+      IFS=',' read -r -a _raw_vols <<< "${FILES_DOCKER_VOLUME}"
+      for v in "${_raw_vols[@]}"; do
+        v="$(printf '%s' "${v}" | tr -d '[:space:]')"
         [[ -n "${v}" ]] && TARGET_VOLUMES+=("${v}")
       done
     else

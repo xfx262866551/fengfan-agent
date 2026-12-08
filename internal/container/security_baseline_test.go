@@ -3,6 +3,7 @@ package container
 import (
 	"context"
 	"errors"
+	"net/url"
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -54,7 +55,14 @@ func TestPostgresDSNBuilderSupportsSSLMode(t *testing.T) {
 		assert.Contains(t, gormDSN, `dbname=ff_db`)
 
 		migrateDSN, _ := buildPostgresMigrateDSN("rds.example.com", "5432", "u@corp", `p'w #?=`, "my db", "require", "postgres")
-		assert.Contains(t, migrateDSN, "postgres://u%40corp:p%27w+%23%3F%3D@rds.example.com:5432/my%20db?sslmode=require")
+		assert.Contains(t, migrateDSN, "postgres://u%40corp:p%27w%20%23%3F=@rds.example.com:5432/my%20db?sslmode=require")
+		parsedDSN, parseErr := url.Parse(migrateDSN)
+		assert.NoError(t, parseErr)
+		if parsedDSN != nil && parsedDSN.User != nil {
+			pw, _ := parsedDSN.User.Password()
+			assert.Equal(t, "u@corp", parsedDSN.User.Username())
+			assert.Equal(t, `p'w #?=`, pw)
+		}
 	})
 }
 

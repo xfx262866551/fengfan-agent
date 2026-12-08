@@ -349,9 +349,27 @@ export function useEmbedBridge(channelId: Ref<string>) {
       applyEmbedLocale(locale, activeLocale)
     })
 
-    removeTokenListener = onEmbedHostToken((providedToken, providedChannelId) => {
+    removeTokenListener = onEmbedHostToken(async (providedToken, providedChannelId) => {
       if (providedChannelId && providedChannelId !== channelId.value) return
-      bootstrap(providedToken)
+      const trimmed = String(providedToken || '').trim()
+      if (!trimmed) return
+      if (bootstrapped) {
+        // Refresh the active session token in-place when host rotates short-lived tokens.
+        if (isEmbedSessionToken(trimmed)) {
+          token.value = trimmed
+          return
+        }
+        try {
+          const exchangeRes = await exchangeEmbedSession(channelId.value, trimmed)
+          if (exchangeRes?.data?.session_token) {
+            token.value = exchangeRes.data.session_token
+          }
+        } catch {
+          // Keep current token until next refresh attempt.
+        }
+        return
+      }
+      await bootstrap(trimmed)
     })
 
     if (!channelId.value) {

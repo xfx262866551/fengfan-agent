@@ -212,28 +212,38 @@ fn string_out(s: String, out_str: *mut *mut c_char, out_len: *mut usize) -> c_in
         set_last_error("anydoc: out_str is null");
         return ERR_INVALID_ARG;
     }
-    let len = s.len();
-    // SAFETY: we write the length unconditionally; null is the empty sentinel.
+    // Always initialize out-params up front so callers never observe stale pointers/lengths on error.
+    unsafe { *out_str = ptr::null_mut() };
     if !out_len.is_null() {
-        unsafe { *out_len = len };
+        unsafe { *out_len = 0 };
     }
-    if len == 0 {
-        // Empty string: return null sentinel, no allocation to free.
-        unsafe { *out_str = ptr::null_mut() };
+    if s.is_empty() {
         return ERR_OK;
     }
-    let cstring = match CString::new(s.into_bytes()) {
+    // Strip interior NUL bytes so malformed documents cannot fail CString conversion.
+    let bytes: Vec<u8> = if s.as_bytes().contains(&0) {
+        s.into_bytes().into_iter().filter(|&b| b != 0).collect()
+    } else {
+        s.into_bytes()
+    };
+    let len = bytes.len();
+    if len == 0 {
+        return ERR_OK;
+    }
+    let cstring = match CString::new(bytes) {
         Ok(cs) => cs,
         Err(_) => {
-            // Contains an interior NUL: fall back to lossy replacement so the
-            // caller still gets something. Markdown shouldn't contain NULs.
-            set_last_error("anydoc: output contained an interior NUL byte");
+            set_last_error("anydoc: failed to construct CString");
             return ERR_INVALID_ARG;
         }
     };
     let raw = cstring.into_raw();
-    // into_raw returns a buffer of capacity len+1 (with the trailing NUL).
-    unsafe { *out_str = raw };
+    unsafe {
+        *out_str = raw;
+        if !out_len.is_null() {
+            *out_len = len;
+        }
+    }
     ERR_OK
 }
 
@@ -250,14 +260,22 @@ pub unsafe extern "C" fn anydoc_format_from_bytes(
     len: usize,
     out: *mut c_int,
 ) -> c_int {
-    if bytes.is_null() || out.is_null() {
-        set_last_error("anydoc: null pointer passed to anydoc_format_from_bytes");
+    if bytes.is_null() || out.is_null() || len > isize::MAX as usize {
+        set_last_error("anydoc: invalid pointer or length passed to anydoc_format_from_bytes");
         return ERR_INVALID_ARG;
     }
     let slice = unsafe { std::slice::from_raw_parts(bytes, len) };
-    let tag = Format::from_bytes(slice).map_or(ANYDOC_FORMAT_NONE, format_to_c);
-    unsafe { *out = tag };
-    ERR_OK
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Format::from_bytes(slice))) {
+        Ok(fmt_opt) => {
+            let tag = fmt_opt.map_or(ANYDOC_FORMAT_NONE, format_to_c);
+            unsafe { *out = tag };
+            ERR_OK
+        }
+        Err(_) => {
+            set_last_error("anydoc: panic in anydoc_format_from_bytes");
+            ERR_IO
+        }
+    }
 }
 
 /// The format a bare extension names (no leading dot). Writes a format tag to
@@ -278,9 +296,17 @@ pub unsafe extern "C" fn anydoc_format_from_extension(
             return ERR_INVALID_ARG;
         }
     };
-    let tag = Format::from_extension(ext_str).map_or(ANYDOC_FORMAT_NONE, format_to_c);
-    unsafe { *out = tag };
-    ERR_OK
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Format::from_extension(ext_str))) {
+        Ok(fmt_opt) => {
+            let tag = fmt_opt.map_or(ANYDOC_FORMAT_NONE, format_to_c);
+            unsafe { *out = tag };
+            ERR_OK
+        }
+        Err(_) => {
+            set_last_error("anydoc: panic in anydoc_format_from_extension");
+            ERR_IO
+        }
+    }
 }
 
 /// The format a path's extension names. Writes a format tag to `*out`, or
@@ -298,10 +324,19 @@ pub unsafe extern "C" fn anydoc_format_from_path(path: *const c_char, out: *mut 
             return ERR_INVALID_ARG;
         }
     };
-    let tag =
-        Format::from_path(std::path::Path::new(path_str)).map_or(ANYDOC_FORMAT_NONE, format_to_c);
-    unsafe { *out = tag };
-    ERR_OK
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Format::from_path(std::path::Path::new(path_str))
+    })) {
+        Ok(fmt_opt) => {
+            let tag = fmt_opt.map_or(ANYDOC_FORMAT_NONE, format_to_c);
+            unsafe { *out = tag };
+            ERR_OK
+        }
+        Err(_) => {
+            set_last_error("anydoc: panic in anydoc_format_from_path");
+            ERR_IO
+        }
+    }
 }
 
 /// Convert a document file to Markdown. The format is detected from the file
@@ -459,6 +494,8 @@ pub unsafe extern "C" fn anydoc_to_document_with_asset_links(
     unsafe { document_output(bytes, len, format_tag, out_buf, out_len, true) }
 }
 
+const MAX_DOCUMENT_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
+
 unsafe fn document_output(
     bytes: *const u8,
     len: usize,
@@ -467,9 +504,13 @@ unsafe fn document_output(
     out_len: *mut usize,
     with_markdown: bool,
 ) -> c_int {
-    if bytes.is_null() || out_buf.is_null() {
-        set_last_error("anydoc: null pointer passed to anydoc_to_document");
+    if bytes.is_null() || out_buf.is_null() || len > isize::MAX as usize {
+        set_last_error("anydoc: invalid pointer or length passed to anydoc_to_document");
         return ERR_INVALID_ARG;
+    }
+    unsafe { *out_buf = ptr::null_mut() };
+    if !out_len.is_null() {
+        unsafe { *out_len = 0 };
     }
     let format = if format_tag == ANYDOC_FORMAT_NONE {
         None
@@ -483,17 +524,22 @@ unsafe fn document_output(
         }
     };
     let slice = unsafe { std::slice::from_raw_parts(bytes, len) };
-    // Resolve the format up front so we can give the typed PDF error before
-    // parsing, matching the crate's `to_document` contract.
+    // Resolve the format inside catch_unwind so malformed inputs never panic across FFI.
     let resolved = match format {
         Some(f) => f,
-        None => match Format::from_bytes(slice) {
-            Some(f) => f,
-            None => {
+        None => match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            Format::from_bytes(slice)
+        })) {
+            Ok(Some(f)) => f,
+            Ok(None) => {
                 set_last_error(
                     "unsupported input: unrecognized file content: name the format explicitly",
                 );
                 return ERR_UNSUPPORTED;
+            }
+            Err(_) => {
+                set_last_error("anydoc: panic while sniffing document format");
+                return ERR_IO;
             }
         },
     };
@@ -519,13 +565,27 @@ unsafe fn document_output(
         Err(e) => return fail(e),
     };
     let len = body.len();
-    // Layout: [usize len][usize cap][u8 data..len]. The caller receives a
-    // pointer to the data area and the length; `anydoc_buffer_free` walks back
-    // to the header to recover (len, cap) for a sound deallocation.
+    if len > MAX_DOCUMENT_OUTPUT_BYTES {
+        set_last_error("anydoc: serialized document exceeds 256 MiB output budget");
+        return ERR_IO;
+    }
+    // Layout: [usize len][usize cap][u8 data..len]. Checked arithmetic + fallible Layout
+    // guarantee no integer wrap-around or panic across the C ABI boundary.
     let header_size = std::mem::size_of::<BufferHeader>();
-    let total = header_size + len;
-    let layout = std::alloc::Layout::from_size_align(total, std::mem::align_of::<BufferHeader>())
-        .expect("document buffer layout");
+    let total = match header_size.checked_add(len) {
+        Some(t) => t,
+        None => {
+            set_last_error("anydoc: document buffer size overflow");
+            return ERR_IO;
+        }
+    };
+    let layout = match std::alloc::Layout::from_size_align(total, std::mem::align_of::<BufferHeader>()) {
+        Ok(l) => l,
+        Err(_) => {
+            set_last_error("anydoc: invalid document buffer layout");
+            return ERR_IO;
+        }
+    };
     let base = unsafe { std::alloc::alloc(layout) as *mut BufferHeader };
     if base.is_null() {
         set_last_error("anydoc: out of memory");

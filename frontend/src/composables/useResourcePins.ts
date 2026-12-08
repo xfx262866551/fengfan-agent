@@ -14,7 +14,7 @@
 // audit-log derivation, which is a much smaller migration than starting
 // from scratch.
 
-import { ref, computed, watch, type ComputedRef, type Ref } from 'vue'
+import { ref, computed, watch, effectScope, type ComputedRef, type Ref } from 'vue'
 import {
   listFavorites,
   addFavorite,
@@ -110,13 +110,25 @@ if (typeof window !== 'undefined') {
   })
 }
 
+let tenantWatchScope: ReturnType<typeof effectScope> | null = null
+let activePinEpoch = 0
+
 async function fetchFavorites(type: ResourceType): Promise<void> {
+  const authStore = useAuthStore()
+  const tenantId = authStore.effectiveTenantId
+  if (!authStore.isLoggedIn || !tenantId) {
+    favoritesByType[type].value = []
+    loaded[type] = false
+    return
+  }
+  const epoch = activePinEpoch
   // Single-flight guard: list views mount in parallel and would otherwise
   // each fire a request. Reuse the in-flight promise instead.
   if (inFlight[type]) return inFlight[type]!
   inFlight[type] = (async () => {
     try {
       const res = (await listFavorites(type)) as unknown as { success: boolean; data?: any[] }
+      if (epoch !== activePinEpoch || authStore.effectiveTenantId !== tenantId) return
       const data = res?.data || []
       favoritesByType[type].value = data.map((e: any) => ({
         type: e.resource_type as ResourceType,
@@ -125,40 +137,44 @@ async function fetchFavorites(type: ResourceType): Promise<void> {
       }))
       loaded[type] = true
     } catch (err) {
+      if (epoch !== activePinEpoch) return
       console.warn(`[useResourcePins] failed to load ${type} favorites:`, err)
       favoritesByType[type].value = []
     } finally {
-      inFlight[type] = null
+      if (epoch === activePinEpoch) {
+        inFlight[type] = null
+      }
     }
   })()
   return inFlight[type]!
 }
 
-// Invalidate caches when the active tenant changes — favorites are
-// (user, tenant)-scoped on the server, so a tenant switch means the
-// currently loaded list belongs to the *previous* tenant. We trigger one
-// watcher at module load so any later switch refetches automatically.
+// Invalidate caches when the active tenant changes — run inside a detached
+// effectScope so unmounting the first consumer component never kills the watcher.
 let tenantWatcherInstalled = false
 function installTenantWatcher(): void {
   if (tenantWatcherInstalled) return
   tenantWatcherInstalled = true
-  const authStore = useAuthStore()
-  watch(
-    () => authStore.effectiveTenantId,
-    () => {
-      loaded.kb = false
-      loaded.agent = false
-      favoritesByType.kb.value = []
-      favoritesByType.agent.value = []
-      // Eagerly refetch both types so any already-mounted list view sees
-      // fresh data without a manual refresh.
-      void fetchFavorites('kb')
-      void fetchFavorites('agent')
-      // Recents are keyed on the tenant id (see `recentsKey`); bump the
-      // revision so any active computed re-reads against the new key.
-      bumpRecents()
-    }
-  )
+  tenantWatchScope = effectScope(true)
+  tenantWatchScope.run(() => {
+    const authStore = useAuthStore()
+    watch(
+      () => authStore.effectiveTenantId,
+      (nextTenantId) => {
+        activePinEpoch += 1
+        inFlight.kb = null
+        inFlight.agent = null
+        loaded.kb = false
+        loaded.agent = false
+        favoritesByType.kb.value = []
+        favoritesByType.agent.value = []
+        bumpRecents()
+        if (!authStore.isLoggedIn || !nextTenantId) return
+        void fetchFavorites('kb')
+        void fetchFavorites('agent')
+      }
+    )
+  })
 }
 
 export interface UseResourcePinsResult {

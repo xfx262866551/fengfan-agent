@@ -220,7 +220,24 @@ def fill_merged_cells_xlsx(
 
         if not ws.merged_cells.ranges:
             continue
+        # Guard against XLSX merge-range OOM bombs (e.g. A1:XFD1048576 = 17B cells).
+        max_cells_per_range = 10_000
+        max_total_unmerged_cells = 200_000
+        total_unmerged_cells = 0
         for merge_range in list(ws.merged_cells.ranges):
+            row_span = merge_range.max_row - merge_range.min_row + 1
+            col_span = merge_range.max_col - merge_range.min_col + 1
+            cell_count = row_span * col_span
+            if cell_count <= 0 or cell_count > max_cells_per_range or (
+                total_unmerged_cells + cell_count > max_total_unmerged_cells
+            ):
+                logger.warning(
+                    "Skipping oversized XLSX merge range %s (%d cells) to prevent OOM",
+                    merge_range,
+                    cell_count,
+                )
+                continue
+            total_unmerged_cells += cell_count
             master_value = ws.cell(merge_range.min_row, merge_range.min_col).value
             ws.unmerge_cells(str(merge_range))
             for row in range(merge_range.min_row, merge_range.max_row + 1):

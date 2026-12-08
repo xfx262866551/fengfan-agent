@@ -172,7 +172,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 阶段14 任务218-219 新增 000094_cloud_connectors_and_mcp_governance → 93 升到 94。
 // 阶段15 任务221 新增 000095_audit_20261207_schema_hardening → 94 升到 95。
 // 阶段16 任务229 新增 000096_prod_readiness_schema_and_indexes → 95 升到 96。
-const expectedSQLiteMigrationVersion = 96
+// 生产上线审计 新增 000097_prod_audit_schema_fixes → 96 升到 97。
+const expectedSQLiteMigrationVersion = 97
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

@@ -195,6 +195,18 @@ class WeKnoraClient:
             self._session_local.session = self._new_session()
         return self._session_local.session
 
+    @staticmethod
+    def _validate_endpoint_path(endpoint: str) -> str:
+        """Reject path-traversal, query/fragment injection, or control chars in API paths."""
+        if not endpoint or not endpoint.startswith("/"):
+            raise ValueError(f"invalid API endpoint path: {endpoint!r}")
+        if any(ch in endpoint for ch in ("?", "#", "\\", "\r", "\n", "\x00")):
+            raise ValueError(f"API endpoint contains forbidden characters: {endpoint!r}")
+        segments = endpoint.split("/")
+        if any(seg in ("..", ".") for seg in segments):
+            raise ValueError(f"API endpoint contains path traversal segment: {endpoint!r}")
+        return endpoint
+
     def _request(self, method: str, endpoint: str, **kwargs) -> Dict[str, Any]:
         """Make a request to the WeKnora API
 
@@ -206,7 +218,8 @@ class WeKnoraClient:
         Returns:
             JSON response as dictionary
         """
-        url = f"{self.base_url}{endpoint}"
+        safe_endpoint = self._validate_endpoint_path(endpoint)
+        url = f"{self.base_url}{safe_endpoint}"
         # Bound the wait like the chat SSE path does; an explicit timeout
         # passed by the caller still wins.
         kwargs.setdefault("timeout", WEKNORA_API_TIMEOUT)

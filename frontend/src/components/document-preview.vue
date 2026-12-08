@@ -268,11 +268,33 @@ function getHighlightLang(ft: string): string {
   return resolveHighlightLang(ft);
 }
 
+function sanitizeDocxPreviewDom(root: HTMLElement): void {
+  root.querySelectorAll('script, iframe, object, embed, form, meta, base, link').forEach((el) => el.remove());
+  root.querySelectorAll('*').forEach((el) => {
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith('on') || name === 'srcdoc') {
+        el.removeAttribute(attr.name);
+        continue;
+      }
+      if (name === 'href' || name === 'xlink:href') {
+        const val = attr.value.trim();
+        if (val && !/^(https?:|mailto:|#)/i.test(val)) {
+          el.removeAttribute(attr.name);
+        } else if (el.tagName === 'A' && /^https?:/i.test(val)) {
+          el.setAttribute('target', '_blank');
+          el.setAttribute('rel', 'noopener noreferrer');
+        }
+      }
+    }
+  });
+}
+
 async function renderDocx(blob: Blob) {
   const { renderAsync } = await import('docx-preview');
   if (docxContainer.value) {
-    docxContainer.value.innerHTML = '';
-    await renderAsync(blob, docxContainer.value, undefined, {
+    const staging = document.createElement('div');
+    await renderAsync(blob, staging, undefined, {
       className: 'docx-preview-wrapper',
       inWrapper: true,
       ignoreWidth: false,
@@ -284,7 +306,13 @@ async function renderDocx(blob: Blob) {
       trimXmlDeclaration: true,
       useBase64URL: true,
     });
-    if (docxContainer.value) await indexEmbeddedSourceImages(docxContainer.value);
+    sanitizeDocxPreviewDom(staging);
+    if (!docxContainer.value) return;
+    docxContainer.value.innerHTML = '';
+    while (staging.firstChild) {
+      docxContainer.value.appendChild(staging.firstChild);
+    }
+    await indexEmbeddedSourceImages(docxContainer.value);
   }
 }
 
@@ -334,11 +362,25 @@ async function renderText(blob: Blob, fileType: string) {
   renderTextContent(await blob.text(), fileType);
 }
 
+const MAX_HLJS_TEXT_CHARS = 64 * 1024;
+
+function escapeCodeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 function renderTextContent(text: string, fileType: string) {
   if (shouldPrettyPrintJson(fileType)) {
     text = prettyPrintJson(text);
   }
   textContent.value = text;
+
+  if (text.length > MAX_HLJS_TEXT_CHARS) {
+    highlightedCode.value = escapeCodeHtml(text);
+    return;
+  }
 
   const lang = getHighlightLang(fileType);
   if (lang && hljs.getLanguage(lang)) {

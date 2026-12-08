@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import math
 import os
 import re
 import sys
@@ -34,18 +35,24 @@ SENT_SPLIT_RE = re.compile(r"[。！？!?\n;；]+")
 
 
 def clamp01(v: float) -> float:
-    return max(0.0, min(1.0, float(v)))
+    val = float(v)
+    if not math.isfinite(val):
+        return 0.0
+    return max(0.0, min(1.0, val))
 
 
 def round4(v: float) -> float:
     return round(clamp01(v), 4)
 
 
+_MAX_EVAL_FIELD_CHARS = 65_536
+
+
 def extract_tokens(text: str) -> set[str]:
     """Extract lowercase ASCII words + CJK character bigrams for bilingual (CN/EN) evaluation."""
     if not text:
         return set()
-    low = text.lower()
+    low = text[:_MAX_EVAL_FIELD_CHARS].lower()
     tokens: set[str] = set(WORD_RE.findall(low))
     for seg in CJK_RE.findall(low):
         if len(seg) == 1:
@@ -60,9 +67,10 @@ def overlap_ratio(src: str, target: str) -> float:
     src_toks = extract_tokens(src)
     if not src_toks or not target:
         return 0.0
-    tgt_low = target.lower()
-    hits = sum(1 for tok in src_toks if tok in tgt_low)
-    return clamp01(hits / len(src_toks))
+    tgt_toks = extract_tokens(target)
+    if not tgt_toks:
+        return 0.0
+    return clamp01(len(src_toks & tgt_toks) / len(src_toks))
 
 
 def split_claims(answer: str) -> list[str]:
@@ -300,9 +308,12 @@ class _RagasHTTPHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             self._write_json(400, {"error": f"invalid json: {exc}"})
             return
+        if not isinstance(body, dict):
+            self._write_json(400, {"error": "request body must be a JSON object"})
+            return
         items = body.get("items")
-        if not isinstance(items, list) or len(items) > 200:
-            self._write_json(400, {"error": "items must be an array with at most 200 entries"})
+        if not isinstance(items, list) or len(items) > 200 or not all(isinstance(x, dict) for x in items):
+            self._write_json(400, {"error": "items must be an array of objects with at most 200 entries"})
             return
         self._write_json(200, evaluate_batch(items))
 
@@ -313,9 +324,10 @@ def create_http_server(host: str = "127.0.0.1", port: int = 8022) -> ThreadingHT
 
 # Optional FastAPI ASGI app exported when FastAPI is installed in Docker/production.
 try:
-    from fastapi import FastAPI, Header, HTTPException  # type: ignore
+    from fastapi import FastAPI, Header, HTTPException, Request  # type: ignore
 
     app = FastAPI(title="Fengfan Eval RAGAS Microservice", version="1.0.0")
+    _MAX_PAYLOAD_BYTES = 8 * 1024 * 1024
 
     @app.get("/healthz")
     def _healthz() -> dict[str, Any]:
@@ -328,12 +340,28 @@ try:
         }
 
     @app.post("/v1/evaluate")
-    def _evaluate(payload: dict[str, Any], authorization: str = Header(default="")) -> dict[str, Any]:
+    async def _evaluate(request: Request, authorization: str = Header(default="")) -> dict[str, Any]:
         if not check_bearer_auth(authorization):
             raise HTTPException(status_code=401, detail="unauthorized")
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                if int(content_length) > _MAX_PAYLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="payload too large")
+            except ValueError:
+                raise HTTPException(status_code=400, detail="invalid Content-Length header")
+        raw = await request.body()
+        if not raw or len(raw) > _MAX_PAYLOAD_BYTES:
+            raise HTTPException(status_code=413 if len(raw) > _MAX_PAYLOAD_BYTES else 400, detail="invalid payload size")
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"invalid json: {exc}")
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="request body must be a JSON object")
         items = payload.get("items")
-        if not isinstance(items, list) or len(items) > 200:
-            raise HTTPException(status_code=400, detail="items must be an array with at most 200 entries")
+        if not isinstance(items, list) or len(items) > 200 or not all(isinstance(x, dict) for x in items):
+            raise HTTPException(status_code=400, detail="items must be an array of objects with at most 200 entries")
         return evaluate_batch(items)
 except ImportError:
     app = None

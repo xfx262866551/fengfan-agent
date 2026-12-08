@@ -3663,9 +3663,15 @@ defineExpose({
   </div>
 </template>
 <script lang="ts">
-const getImgSrc = (url: string) => {
-  return new URL(`/src/assets/img/${url}`, import.meta.url).href;
-}
+import organizationGreyIcon from '@/assets/img/organization-grey.svg';
+import organizationGreenIcon from '@/assets/img/organization-green.svg';
+
+const ORG_ICONS: Record<string, string> = {
+  'organization-grey.svg': organizationGreyIcon,
+  'organization-green.svg': organizationGreenIcon,
+};
+
+const getImgSrc = (url: string) => ORG_ICONS[url] || '';
 </script>
 <style scoped lang="less">
 @import './css/chat-resource-chips.less';

@@ -130,6 +130,22 @@ func (p *PluginChatCompletionStream) OnEvent(ctx context.Context,
 	// The goroutine monitors ctx.Done() to avoid leaking when the context is cancelled
 	// and the upstream channel is not closed promptly.
 	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				err := fmt.Errorf("chat stream panic recovered: %v", rec)
+				pipelineError(ctx, "Stream", "panic", map[string]interface{}{"error": err.Error()})
+				_ = chatManage.EventBus.Emit(ctx, types.Event{
+					ID:        fmt.Sprintf("%s-panic", uuid.New().String()[:8]),
+					Type:      types.EventType(event.EventError),
+					SessionID: chatManage.SessionID,
+					Data: event.ErrorData{
+						Error:     "Internal streaming error",
+						Stage:     "chat_completion_stream",
+						SessionID: chatManage.SessionID,
+					},
+				})
+			}
+		}()
 		answerDecoder := modelContext.StreamDecoder()
 		thinkingDecoder := modelContext.StreamDecoder()
 		thinkingID := fmt.Sprintf("%s-thinking", uuid.New().String()[:8])

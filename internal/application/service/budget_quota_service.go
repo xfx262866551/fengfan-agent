@@ -496,8 +496,22 @@ func (s *BudgetQuotaService) resolveCallerRootAndDept(
 		rootID = t.ID
 		deptID = 0
 	} else {
-		rootID = *t.ParentID
+		// Walk the full ancestor chain (up to 16 hops with cycle protection) so depth >= 2
+		// sub-departments resolve to the true company root instead of their parent department.
 		deptID = t.ID
+		rootID = *t.ParentID
+		visited := map[uint64]bool{t.ID: true}
+		for depth := 0; depth < 16; depth++ {
+			if visited[rootID] {
+				break
+			}
+			visited[rootID] = true
+			parent, pErr := s.tenants.GetTenantByID(ctx, rootID)
+			if pErr != nil || parent == nil || parent.ParentID == nil {
+				break
+			}
+			rootID = *parent.ParentID
+		}
 	}
 	s.cacheMu.Lock()
 	s.scopeCache[tenantID] = cachedTenantScope{
@@ -1249,23 +1263,43 @@ func (s *BudgetQuotaService) RecordUsageDelta(row *types.LLMUsage) {
 
 	if reqID != "" {
 		if reqReservation != nil {
-			go reqReservation.release()
+			s.mu.Lock()
+			if !s.closed {
+				s.wg.Add(1)
+				s.mu.Unlock()
+				go func(res *inflightReservation) {
+					defer s.wg.Done()
+					res.release()
+				}(reqReservation)
+			} else {
+				s.mu.Unlock()
+			}
 		}
 		return
 	}
 
-	if rdb != nil {
+	// Only release untracked inflight reservations for user-attributed positive usage;
+	// background system jobs (UserID == "") or zero-token rows must never decrement active user reservations.
+	if rdb != nil && strings.TrimSpace(row.UserID) != "" && deltaTokens > 0 {
 		keys := make([]string, 0, len(targets))
 		for _, t := range targets {
 			keys = append(keys, budgetInflightKey(t.rootID, t.monthKey, t.scopeType, t.scopeID))
 		}
-		go func() {
-			relCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			for _, k := range keys {
-				_ = budgetReleaseScript.Run(relCtx, rdb, []string{k}, defaultBudgetPredeductTokens).Err()
-			}
-		}()
+		s.mu.Lock()
+		if !s.closed {
+			s.wg.Add(1)
+			s.mu.Unlock()
+			go func(releaseKeys []string) {
+				defer s.wg.Done()
+				relCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				for _, k := range releaseKeys {
+					_ = budgetReleaseScript.Run(relCtx, rdb, []string{k}, defaultBudgetPredeductTokens).Err()
+				}
+			}(keys)
+		} else {
+			s.mu.Unlock()
+		}
 	}
 }
 

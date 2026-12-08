@@ -80,14 +80,15 @@
     var refreshTimer = null;
 
     function scheduleRefresh(expiresInSec) {
-      if (!tokenEndpoint) return;
+      if (!tokenEndpoint || destroyed) return;
       if (refreshTimer) clearTimeout(refreshTimer);
       var ttl = Number(expiresInSec) > 0 ? Number(expiresInSec) : 1800;
       // Refresh at ~80% of the lifetime, never sooner than 30s.
       var delayMs = Math.max(Math.floor(ttl * 0.8), 30) * 1000;
       refreshTimer = setTimeout(function () {
+        if (destroyed) return;
         loadToken(true).then(function (tok) {
-          if (tok) provideToken();
+          if (tok && !destroyed) provideToken();
         }).catch(function () { /* keep last token; next interaction retries */ });
       }, delayMs);
     }
@@ -168,12 +169,12 @@
       'cursor:pointer',
       'font-size:24px',
       'box-shadow:0 4px 16px rgba(0,0,0,.18)',
-      'background:' + primaryColor,
       'color:#fff',
       'opacity:0.92',
       'transition:opacity .2s',
       positionStyles(position, 'launcher'),
     ].join(';');
+    launcher.style.backgroundColor = primaryColor;
 
     var panel = document.createElement('div');
     panel.style.cssText = [
@@ -345,15 +346,29 @@
     function close() { setOpen(false); }
     function toggle() { setOpen(!panelOpen); }
 
+    var widgetApi = {
+      open: open,
+      close: close,
+      toggle: toggle,
+      destroy: destroy,
+      isOpen: function () { return panelOpen; },
+      isReady: function () { return iframeReady; },
+      setContext: setContext,
+      openWithQuery: openWithQuery,
+      setLocale: setLocale,
+    };
+
     function destroy() {
       if (destroyed) return;
       destroyed = true;
-      if (refreshTimer) clearTimeout(refreshTimer);
+      if (refreshTimer) {
+        clearTimeout(refreshTimer);
+        refreshTimer = null;
+      }
       global.removeEventListener('message', onMessage);
       if (launcher.parentNode) launcher.parentNode.removeChild(launcher);
       if (panel.parentNode) panel.parentNode.removeChild(panel);
-      listeners = {};
-      if (instance === api) instance = null;
+      if (instance === widgetApi) instance = null;
     }
 
     launcher.addEventListener('click', toggle);
@@ -368,17 +383,7 @@
     document.body.appendChild(panel);
     global.addEventListener('message', onMessage);
 
-    return {
-      open: open,
-      close: close,
-      toggle: toggle,
-      destroy: destroy,
-      isOpen: function () { return panelOpen; },
-      isReady: function () { return iframeReady; },
-      setContext: setContext,
-      openWithQuery: openWithQuery,
-      setLocale: setLocale,
-    };
+    return widgetApi;
   }
 
   var api = {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -294,7 +295,7 @@ type KnowledgeExpiryRunner struct {
 	stopOnce  sync.Once
 	stopCh    chan struct{}
 	doneCh    chan struct{}
-	started   bool
+	started   atomic.Bool
 }
 
 // NewKnowledgeExpiryRunner constructs the runner with production defaults.
@@ -313,12 +314,6 @@ func NewKnowledgeExpiryRunner(
 		stopCh:   make(chan struct{}),
 		doneCh:   make(chan struct{}),
 	}
-}
-
-// WithUpcomingWindow overrides the "about to expire" lead time (tests/config).
-func (r *KnowledgeExpiryRunner) WithUpcomingWindow(window time.Duration) *KnowledgeExpiryRunner {
-	r.upcoming = window
-	return r
 }
 
 // WithInterval overrides the sweep interval (tests).
@@ -346,7 +341,7 @@ func (r *KnowledgeExpiryRunner) WithRedisClient(rdb *redis.Client) *KnowledgeExp
 // Start launches the sweep goroutine; Stop halts it and waits for exit.
 func (r *KnowledgeExpiryRunner) Start() {
 	r.startOnce.Do(func() {
-		r.started = true
+		r.started.Store(true)
 		go func() {
 			defer close(r.doneCh)
 			ticker := time.NewTicker(r.interval)
@@ -376,7 +371,7 @@ func (r *KnowledgeExpiryRunner) safeSweep(ctx context.Context) {
 // without Start (no-op) or multiple times.
 func (r *KnowledgeExpiryRunner) Stop() {
 	r.stopOnce.Do(func() {
-		if r.started {
+		if r.started.Load() {
 			close(r.stopCh)
 			<-r.doneCh
 		}

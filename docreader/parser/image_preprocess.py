@@ -377,6 +377,20 @@ def fit_quad(pts):
     return quad
 
 
+_MAX_WARP_EDGE = 12000
+
+
+def _clamp_warp_dims(img, wA: float, wB: float, hA: float, hB: float) -> tuple[int, int]:
+    max_edge = max(int(max(img.shape[:2]) * 2), 4096)
+    max_edge = min(max_edge, _MAX_WARP_EDGE)
+    raw_w = max(wA, wB)
+    raw_h = max(hA, hB)
+    if not (np.isfinite(raw_w) and np.isfinite(raw_h)) or raw_w < 1.0 or raw_h < 1.0:
+        return int(img.shape[1]), int(img.shape[0])
+    scale = min(1.0, max_edge / max(raw_w, raw_h))
+    return max(1, int(raw_w * scale)), max(1, int(raw_h * scale))
+
+
 def warp(img, quad, pad=PAD):
     """Perspective-warp the padded quad into a rectangle; return (rect, quad)."""
     q = order_pts(quad)
@@ -385,7 +399,7 @@ def warp(img, quad, pad=PAD):
     q = q + np.array([[-d, -d], [d, -d], [d, d], [-d, d]], "float32")
     wA, wB = np.linalg.norm(q[1] - q[0]), np.linalg.norm(q[2] - q[3])
     hA, hB = np.linalg.norm(q[3] - q[0]), np.linalg.norm(q[2] - q[1])
-    Wt, Ht = int(max(wA, wB)), int(max(hA, hB))
+    Wt, Ht = _clamp_warp_dims(img, wA, wB, hA, hB)
     dst = np.array([[0, 0], [Wt - 1, 0], [Wt - 1, Ht - 1], [0, Ht - 1]], "float32")
     rect = cv2.warpPerspective(img, cv2.getPerspectiveTransform(q, dst), (Wt, Ht),
                                borderValue=(255, 255, 255))
@@ -408,7 +422,7 @@ def warp_ordered(img, quad, pad=0.0):
         q = q + np.array([[-d, -d], [d, -d], [d, d], [-d, d]], "float32")
     wA, wB = np.linalg.norm(q[1] - q[0]), np.linalg.norm(q[2] - q[3])
     hA, hB = np.linalg.norm(q[3] - q[0]), np.linalg.norm(q[2] - q[1])
-    Wt, Ht = int(max(wA, wB)), int(max(hA, hB))
+    Wt, Ht = _clamp_warp_dims(img, wA, wB, hA, hB)
     dst = np.array([[0, 0], [Wt - 1, 0], [Wt - 1, Ht - 1], [0, Ht - 1]], "float32")
     return cv2.warpPerspective(img, cv2.getPerspectiveTransform(q, dst), (Wt, Ht),
                                borderValue=(255, 255, 255))

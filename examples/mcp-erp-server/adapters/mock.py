@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections import deque
 import copy
 from datetime import datetime
 import json
+import math
 from pathlib import Path
+import threading
 from typing import Any
 
 from .base import ERPAdapter, ERPAdapterError, parse_iso_date, summarize_ar_ap
@@ -20,7 +23,9 @@ class MockERPAdapter(ERPAdapter):
         self._data_path = Path(data_path) if data_path else DEFAULT_DATA_PATH
         with self._data_path.open(encoding="utf-8") as fh:
             self._seed: dict[str, Any] = json.load(fh)
-        self._drafts: list[dict[str, Any]] = []
+        self._lock = threading.Lock()
+        self._draft_seq = 0
+        self._drafts: deque[dict[str, Any]] = deque(maxlen=1000)
 
     def adapter_status(self) -> dict[str, Any]:
         return {
@@ -133,7 +138,11 @@ class MockERPAdapter(ERPAdapter):
         code = (material_code or "").strip()
         if not code:
             raise ERPAdapterError("material_code is required")
-        if qty is None or float(qty) <= 0:
+        try:
+            qty_val = float(qty) if qty is not None else float("nan")
+        except (TypeError, ValueError) as exc:
+            raise ERPAdapterError("qty must be a finite positive number") from exc
+        if not math.isfinite(qty_val) or qty_val <= 0:
             raise ERPAdapterError("qty must be greater than 0")
         if parse_iso_date(need_date) is None:
             raise ERPAdapterError("need_date must be a valid YYYY-MM-DD date")
@@ -141,31 +150,33 @@ class MockERPAdapter(ERPAdapter):
         if not clean_reason:
             raise ERPAdapterError("reason is required")
 
-        seq = len(self._drafts) + 1
-        date_tag = datetime.now().strftime("%Y%m%d")
-        bill_no = f"PR-{date_tag}-{seq:03d}"
+        with self._lock:
+            self._draft_seq += 1
+            seq = self._draft_seq
+            date_tag = datetime.now().strftime("%Y%m%d")
+            bill_no = f"PR-{date_tag}-{seq:03d}"
 
-        matched = next(
-            (
-                x
-                for x in self._seed.get("inventory", [])
-                if str(x.get("material_code", "")).lower() == code.lower()
-            ),
-            None,
-        )
-        draft = {
-            "bill_no": bill_no,
-            "material_code": matched["material_code"] if matched else code,
-            "material_name": matched["material_name"] if matched else "",
-            "qty": float(qty),
-            "need_date": need_date.strip()[:10],
-            "reason": clean_reason,
-            "requester": (requester or "").strip() or "WeKnora Agent",
-            "status": "draft_saved_pending_erp_audit",
-            "auto_audited": False,
-            "adapter": "mock",
-            "source_form": "PUR_Requisition",
-            "message": "采购申请草稿已保存（未自动提交审核），请由采购人员在 ERP 中复核并提交审批。",
-        }
-        self._drafts.append(draft)
-        return copy.deepcopy(draft)
+            matched = next(
+                (
+                    x
+                    for x in self._seed.get("inventory", [])
+                    if str(x.get("material_code", "")).lower() == code.lower()
+                ),
+                None,
+            )
+            draft = {
+                "bill_no": bill_no,
+                "material_code": matched["material_code"] if matched else code,
+                "material_name": matched["material_name"] if matched else "",
+                "qty": qty_val,
+                "need_date": need_date.strip()[:10],
+                "reason": clean_reason,
+                "requester": (requester or "").strip() or "WeKnora Agent",
+                "status": "draft_saved_pending_erp_audit",
+                "auto_audited": False,
+                "adapter": "mock",
+                "source_form": "PUR_Requisition",
+                "message": "采购申请草稿已保存（未自动提交审核），请由采购人员在 ERP 中复核并提交审批。",
+            }
+            self._drafts.append(draft)
+            return copy.deepcopy(draft)

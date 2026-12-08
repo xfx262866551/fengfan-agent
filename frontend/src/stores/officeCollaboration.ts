@@ -96,6 +96,7 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
   let streamDeptTenantId = 0
   let streamGeneration = 0
   let terminalStreamFailure = false
+  let streamAuthRefreshAttempted = false
   let restartTimer: number | null = null
 
   const items = computed<OfficePresenceItem[]>(() => snapshot.value?.items ?? [])
@@ -182,21 +183,28 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
     deptTenantId.value = Number(next) || 0
   }
 
+  let loadSeq = 0
+
   /** 拉快照。tenantId 由调用方传入（与路由/当前空间一致）。 */
   async function load(tenantId: number | string) {
     if (!tenantId) return
+    const seq = ++loadSeq
     loading.value = true
     lastError.value = ''
     try {
       const resp = await getOfficePresence(tenantId, deptTenantId.value || undefined)
+      if (seq !== loadSeq) return
       snapshot.value = resp.data
       syncCompanyDirectoryCache(snapshot.value)
     } catch (err: any) {
+      if (seq !== loadSeq) return
       // 403/404 都不该在这里重试：由页面渲染空态提示，交给上层决定文案。
       lastError.value = err?.message || ''
       snapshot.value = null
     } finally {
-      loading.value = false
+      if (seq === loadSeq) {
+        loading.value = false
+      }
     }
   }
 
@@ -351,7 +359,6 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
     terminalStreamFailure = false
     const generation = ++streamGeneration
     let reconnectAttempt = 0
-    let authRefreshAttempted = false
     const isCurrentStream = () =>
       generation === streamGeneration && streamAbort === controller && !controller.signal.aborted
 
@@ -371,6 +378,7 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
         if (!isCurrentStream()) return
         if (response.ok) {
           reconnectAttempt = 0
+          streamAuthRefreshAttempted = false
           streaming.value = true
           return
         }
@@ -379,10 +387,10 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
         // 无 refresh_token 或刷新失败则标为终态，绝不死循环重试。
         if (
           response.status === 401 &&
-          !authRefreshAttempted &&
+          !streamAuthRefreshAttempted &&
           Boolean(localStorage.getItem('weknora_refresh_token'))
         ) {
-          authRefreshAttempted = true
+          streamAuthRefreshAttempted = true
           try {
             const refreshed = await refreshAccessTokenShared()
             if (refreshed && isCurrentStream()) {
@@ -466,6 +474,8 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
   }
 
   function resetState() {
+    loadSeq += 1
+    streamAuthRefreshAttempted = false
     stopStream()
     snapshot.value = null
     loading.value = false
@@ -473,6 +483,9 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
     deptTenantId.value = 0
     beacons.value = []
     lastUpdatedAt.value = ''
+    cachedCompanyTenantId.value = 0
+    cachedCompanyZones.value = []
+    cachedCompanyDepartments.value = []
   }
 
   function stopStream() {

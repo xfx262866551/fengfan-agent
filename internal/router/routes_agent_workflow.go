@@ -19,38 +19,36 @@ func RegisterAgentWorkflowPublicRoutes(r *gin.Engine, h *handler.AgentWorkflowHa
 }
 
 func workflowWebhookRateLimitMiddleware(maxPerWindow int, window time.Duration) gin.HandlerFunc {
+	const maxTrackedKeys = 10000
 	var mu sync.Mutex
 	hits := make(map[string][]time.Time)
 	lastSweep := time.Now()
+	sweepLocked := func(now time.Time) {
+		for k, ts := range hits {
+			valid := ts[:0]
+			for _, t := range ts {
+				if now.Sub(t) < window {
+					valid = append(valid, t)
+				}
+			}
+			if len(valid) == 0 {
+				delete(hits, k)
+			} else {
+				hits[k] = valid
+			}
+		}
+		lastSweep = now
+	}
 	return func(c *gin.Context) {
 		now := time.Now()
-		key := c.ClientIP() + "|" + c.Param("id")
+		ipKey := "ip|" + c.ClientIP()
+		wfKey := ipKey + "|" + c.Param("id")
 		mu.Lock()
-		if now.Sub(lastSweep) > 2*window {
-			for k, ts := range hits {
-				valid := ts[:0]
-				for _, t := range ts {
-					if now.Sub(t) < window {
-						valid = append(valid, t)
-					}
-				}
-				if len(valid) == 0 {
-					delete(hits, k)
-				} else {
-					hits[k] = valid
-				}
-			}
-			lastSweep = now
+		if now.Sub(lastSweep) > 2*window || len(hits) >= maxTrackedKeys {
+			sweepLocked(now)
 		}
-		bucket := hits[key]
-		valid := bucket[:0]
-		for _, t := range bucket {
-			if now.Sub(t) < window {
-				valid = append(valid, t)
-			}
-		}
-		if len(valid) >= maxPerWindow {
-			hits[key] = valid
+		// Prevent unbounded map growth from random :id flooding when still full after sweep.
+		if _, exists := hits[wfKey]; !exists && len(hits) >= maxTrackedKeys {
 			mu.Unlock()
 			c.Header("Retry-After", "60")
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
@@ -59,7 +57,30 @@ func workflowWebhookRateLimitMiddleware(maxPerWindow int, window time.Duration) 
 			})
 			return
 		}
-		hits[key] = append(valid, now)
+		checkAndRecord := func(k string, limit int) bool {
+			bucket := hits[k]
+			valid := bucket[:0]
+			for _, t := range bucket {
+				if now.Sub(t) < window {
+					valid = append(valid, t)
+				}
+			}
+			if len(valid) >= limit {
+				hits[k] = valid
+				return false
+			}
+			hits[k] = append(valid, now)
+			return true
+		}
+		if !checkAndRecord(ipKey, maxPerWindow*3) || !checkAndRecord(wfKey, maxPerWindow) {
+			mu.Unlock()
+			c.Header("Retry-After", "60")
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
+				"success": false,
+				"error":   "webhook rate limit exceeded",
+			})
+			return
+		}
 		mu.Unlock()
 		c.Next()
 	}

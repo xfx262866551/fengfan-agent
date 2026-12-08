@@ -295,7 +295,8 @@ func (a *Adapter) VerifyCallback(c *gin.Context) error {
 		return fmt.Errorf("unmarshal event header: %w", err)
 	}
 
-	if eventBody.Header == nil || eventBody.Header.Token != a.verificationToken {
+	if eventBody.Header == nil ||
+		subtle.ConstantTimeCompare([]byte(eventBody.Header.Token), []byte(a.verificationToken)) != 1 {
 		return fmt.Errorf("invalid verification token")
 	}
 

@@ -171,7 +171,7 @@ RUN MIRROR_RAW="${APK_MIRROR_ARG:-${APT_MIRROR:-${DEBIAN_MIRROR:-}}}"; \
     fi && \
     apt-get -o Acquire::Retries=3 -o Acquire::http::Pipeline-Depth=0 update && \
     apt-get -o Acquire::Retries=3 -o Acquire::http::Pipeline-Depth=0 install -y --fix-missing --no-install-recommends \
-        ca-certificates libssl3 libffi8 postgresql-client default-mysql-client tzdata sed curl bash wget \
+        ca-certificates libssl3 libffi8 postgresql-client tzdata sed curl bash wget \
         libsqlite3-0 \
         python3 python3-pip \
         nodejs npm \

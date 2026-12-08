@@ -154,7 +154,7 @@ func (s *knowledgeBaseService) expiredKnowledgeIDs(
 		ids, err := s.kgRepo.ListExpiredKnowledgeIDs(ctx, kb.TenantID, kb.ID, now)
 		if err != nil {
 			logger.Warnf(ctx, "expiry policy: expired knowledge lookup failed for kb=%s: %v", kb.ID, err)
-			return nil
+			continue
 		}
 		for _, id := range ids {
 			if id == "" {
@@ -232,35 +232,13 @@ func filterExcludedExpired(
 	return out
 }
 
-// excludeSet 把 ID 切片转成查找集合（nil 安全）。
-func excludeSet(ids []string) map[string]struct{} {
-	if len(ids) == 0 {
-		return nil
-	}
-	out := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
-		if id != "" {
-			out[id] = struct{}{}
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
 // dropKnownExpiredChunks 是 exclude 策略的兜底过滤：把属于过期文档的分块丢掉。
 //
 // 逐库判断（返工单 P1-2）：**只对本库策略为 exclude 的库**查询并过滤过期分块，
 // 不再「一旦组里有 exclude 库就整组过滤」——那会把同一批混搜里 remind_only /
 // demote 库的过期文档连带误杀。
 //
-// 这里按「候选自带的库归属」逐库查过期清单，因此能覆盖父块水合与 FAQ 相邻问
-// 这类 chunk_id 直查路径——那两条路径根本不经过向量/关键词召回，引擎侧的
-// ExcludeKnowledgeIDs 对它们无效。
-//
-// 查询失败时 fail-open（原样返回）：宁可多出现一次过期结果，也不能因为
-// 一次辅助查询失败把整个检索变成空。
+// 批量加载涉及的知识库元信息；单个库查询失败时只跳过该库，不放弃其余已查出的过期过滤。
 func (s *knowledgeBaseService) dropKnownExpiredChunks(
 	ctx context.Context, chunks []*types.IndexWithScore,
 ) []*types.IndexWithScore {
@@ -268,33 +246,38 @@ func (s *knowledgeBaseService) dropKnownExpiredChunks(
 		return chunks
 	}
 	now := time.Now()
-	excluded := make(map[string]struct{})
-	checkedKB := make(map[string]bool, 8)
+	kbIDSet := make(map[string]struct{}, 8)
+	kbIDs := make([]string, 0, 8)
 	for _, chunk := range chunks {
 		if chunk == nil || chunk.KnowledgeBaseID == "" {
 			continue
 		}
-		if checkedKB[chunk.KnowledgeBaseID] {
+		if _, seen := kbIDSet[chunk.KnowledgeBaseID]; seen {
 			continue
 		}
-		checkedKB[chunk.KnowledgeBaseID] = true
-		loaded, err := s.repo.GetKnowledgeBaseByIDs(ctx, []string{chunk.KnowledgeBaseID})
-		if err != nil {
-			logger.Warnf(ctx, "expiry policy: kb lookup failed for %s: %v", chunk.KnowledgeBaseID, err)
-			return chunks
-		}
-		if len(loaded) == 0 || loaded[0] == nil {
+		kbIDSet[chunk.KnowledgeBaseID] = struct{}{}
+		kbIDs = append(kbIDs, chunk.KnowledgeBaseID)
+	}
+	if len(kbIDs) == 0 {
+		return chunks
+	}
+	loaded, err := s.repo.GetKnowledgeBaseByIDs(ctx, kbIDs)
+	if err != nil {
+		logger.Warnf(ctx, "expiry policy: kb batch lookup failed: %v", err)
+		return chunks
+	}
+	excluded := make(map[string]struct{})
+	for _, kb := range loaded {
+		if kb == nil || kb.ID == "" {
 			continue
 		}
-		kb := loaded[0]
-		// 只有 exclude 库才过滤：其余两档要么不干预，要么只降权。
 		if types.NormalizeExpiryRetrievalPolicy(kb.ExpiryRetrievalPolicy) != types.ExpiryPolicyExclude {
 			continue
 		}
 		ids, idsErr := s.kgRepo.ListExpiredKnowledgeIDs(ctx, kb.TenantID, kb.ID, now)
 		if idsErr != nil {
 			logger.Warnf(ctx, "expiry policy: expired lookup failed for kb=%s: %v", kb.ID, idsErr)
-			return chunks
+			continue
 		}
 		for _, id := range ids {
 			if id != "" {

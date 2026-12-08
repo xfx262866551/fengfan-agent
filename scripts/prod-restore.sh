@@ -275,7 +275,7 @@ fi
 
 # PROD-P0-14: Refuse destructive pg_restore --clean while fengfan-app is still running and holding DB locks
 # unless the operator explicitly acknowledges via --allow-running-app.
-APP_CONTAINER="${FENGFAN_APP_CONTAINER:-fengfan-app}"
+APP_CONTAINER="${APP_CONTAINER:-${FENGFAN_APP_CONTAINER:-fengfan-app}}"
 if [[ "${ALLOW_RUNNING_APP}" != "true" ]] && command -v docker >/dev/null 2>&1; then
   if [[ "$(docker inspect -f '{{.State.Running}}' "${APP_CONTAINER}" 2>/dev/null || true)" == "true" ]]; then
     echo "ERROR: container '${APP_CONTAINER}' is still running and may hold PostgreSQL locks during --clean restore." >&2
@@ -314,38 +314,63 @@ cleanup_restore_tmp() {
 trap cleanup_restore_tmp EXIT
 
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] Restoring PostgreSQL dump into database '${DB_NAME}'..."
-if ! {
-  if use_local_pg_container; then
-    docker exec -i "${PG_CONTAINER}" pg_restore -l < "${DUMP_FILE}" \
-      | grep -v 'COMMENT - EXTENSION' > "${TOC_FILE}"
-    docker exec -i "${PG_CONTAINER}" sh -c 'cat > /tmp/fengfan_restore.toc' < "${TOC_FILE}"
-    docker exec -i -e PGPASSWORD="${DB_PASSWORD:-}" "${PG_CONTAINER}" \
-      pg_restore -U "${DB_USER}" -d "${DB_NAME}" --clean --if-exists --no-owner --no-privileges --exit-on-error -L /tmp/fengfan_restore.toc < "${DUMP_FILE}"
-    SUMMARY="$(docker exec -e PGPASSWORD="${DB_PASSWORD:-}" "${PG_CONTAINER}" \
-      psql -U "${DB_USER}" -d "${DB_NAME}" -Atc \
-      "SELECT (SELECT COALESCE(MAX(version),0) FROM schema_migrations) || '|' || (SELECT COALESCE(COUNT(*),0) FROM tenants) || '|' || (SELECT COALESCE(COUNT(*),0) FROM users);")"
-  else
-    pg_restore -l "${DUMP_FILE}" | grep -v 'COMMENT - EXTENSION' > "${TOC_FILE}"
-    PGPASSWORD="${DB_PASSWORD:-}" PGSSLMODE="${DB_SSLMODE}" \
-      pg_restore -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" \
-      --clean --if-exists --no-owner --no-privileges --exit-on-error -L "${TOC_FILE}" "${DUMP_FILE}"
-    SUMMARY="$(PGPASSWORD="${DB_PASSWORD:-}" PGSSLMODE="${DB_SSLMODE}" \
-      psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" -Atc \
-      "SELECT (SELECT COALESCE(MAX(version),0) FROM schema_migrations) || '|' || (SELECT COALESCE(COUNT(*),0) FROM tenants) || '|' || (SELECT COALESCE(COUNT(*),0) FROM users);")"
+SUMMARY=""
+RESTORE_FAILED=0
+# Avoid `if ! { ... }` which silently disables `set -e` inside the compound block in Bash.
+# Export PGPASSWORD so `docker exec -e PGPASSWORD` inherits it without exposing plaintext in `ps`.
+export PGPASSWORD="${DB_PASSWORD:-}"
+if use_local_pg_container; then
+  if ! (docker exec -i "${PG_CONTAINER}" pg_restore -l < "${DUMP_FILE}" | grep -v 'COMMENT - EXTENSION' > "${TOC_FILE}"); then
+    RESTORE_FAILED=1
+  elif ! docker exec -i "${PG_CONTAINER}" sh -c 'cat > /tmp/fengfan_restore.toc' < "${TOC_FILE}"; then
+    RESTORE_FAILED=1
+  elif ! docker exec -i -e PGPASSWORD "${PG_CONTAINER}" \
+    pg_restore -U "${DB_USER}" -d "${DB_NAME}" --clean --if-exists --no-owner --no-privileges --exit-on-error -L /tmp/fengfan_restore.toc < "${DUMP_FILE}"; then
+    RESTORE_FAILED=1
+  elif ! SUMMARY="$(docker exec -e PGPASSWORD "${PG_CONTAINER}" \
+    psql -U "${DB_USER}" -d "${DB_NAME}" -Atc \
+    "SELECT (SELECT COALESCE(MAX(version),0) FROM schema_migrations) || '|' || (SELECT COALESCE(COUNT(*),0) FROM tenants) || '|' || (SELECT COALESCE(COUNT(*),0) FROM users);")"; then
+    RESTORE_FAILED=1
   fi
-}; then
+else
+  if ! (pg_restore -l "${DUMP_FILE}" | grep -v 'COMMENT - EXTENSION' > "${TOC_FILE}"); then
+    RESTORE_FAILED=1
+  elif ! PGSSLMODE="${DB_SSLMODE}" \
+    pg_restore -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" \
+    --clean --if-exists --no-owner --no-privileges --exit-on-error -L "${TOC_FILE}" "${DUMP_FILE}"; then
+    RESTORE_FAILED=1
+  elif ! SUMMARY="$(PGSSLMODE="${DB_SSLMODE}" \
+    psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" -Atc \
+    "SELECT (SELECT COALESCE(MAX(version),0) FROM schema_migrations) || '|' || (SELECT COALESCE(COUNT(*),0) FROM tenants) || '|' || (SELECT COALESCE(COUNT(*),0) FROM users);")"; then
+    RESTORE_FAILED=1
+  fi
+fi
+unset PGPASSWORD
+
+if [[ "${RESTORE_FAILED}" != "0" ]]; then
   send_dingtalk_msg "【风帆告警】数据库灾备恢复失败" "- **数据库**: ${DB_NAME}"$'\n'"- **归档**: \`${DUMP_FILE}\`"
   exit 1
 fi
 
 if [[ -n "${FILES_TAR}" ]]; then
+  if ! gzip -t "${FILES_TAR}" 2>/dev/null; then
+    echo "ERROR: files archive failed integrity check (gzip -t): ${FILES_TAR}" >&2
+    exit 1
+  fi
   if [[ -n "${FILES_DEST}" ]]; then
+    STAGE_DIR="$(mktemp -d "${RESOLVED_DEST}.stage.XXXXXX")"
+    if ! tar --no-same-owner --no-same-permissions -xzf "${FILES_TAR}" -C "${STAGE_DIR}"; then
+      rm -rf "${STAGE_DIR}"
+      echo "ERROR: failed to extract ${FILES_TAR} into staging dir; existing files preserved" >&2
+      exit 1
+    fi
     find "${RESOLVED_DEST}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-    tar --no-same-owner --no-same-permissions -xzf "${FILES_TAR}" -C "${RESOLVED_DEST}"
+    cp -a "${STAGE_DIR}/." "${RESOLVED_DEST}/"
+    rm -rf "${STAGE_DIR}"
     if [[ "$(id -u)" == "0" ]]; then
       chown -R 1000:1000 "${RESOLVED_DEST}" 2>/dev/null || true
     fi
-    echo "[OK] Restored file attachments into directory ${RESOLVED_DEST} (cleaned prior files)"
+    echo "[OK] Restored file attachments into directory ${RESOLVED_DEST} (staged & verified)"
   else
     if ! command -v docker >/dev/null 2>&1; then
       echo "ERROR: docker CLI not found to restore volume '${RESOLVED_RESTORE_VOL}'" >&2

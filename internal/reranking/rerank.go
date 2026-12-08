@@ -370,6 +370,9 @@ func CompositeScore(r *types.SearchResult, modelScore, baseScore float64) float6
 		baseScore = modelScore
 	}
 	composite := 0.80*modelScore + 0.15*baseScore + 0.05*sourceWeight
+	if r.IsExpired {
+		composite *= types.DemoteExpiryWeight
+	}
 	return math.Min(math.Max(composite, 0), 1)
 }
 

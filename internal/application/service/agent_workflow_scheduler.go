@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -160,6 +161,11 @@ func (s *AgentWorkflowScheduler) Tick(ctx context.Context, now time.Time) int {
 		// Determine reference baseline from latest scheduled run (or workflow update time).
 		base := def.UpdatedAt.UTC()
 		latest, latestErr := s.repo.LatestScheduledRun(ctx, def.TenantID, def.ID)
+		if latestErr != nil && !errors.Is(latestErr, repository.ErrWorkflowRunNotFound) {
+			logger.Warnf(ctx, "[AgentWorkflowScheduler] lookup latest scheduled run failed: workflow=%s err=%v",
+				def.ID, latestErr)
+			continue
+		}
 		if latestErr == nil && latest != nil {
 			// Only skip overlap when an execution is actively pending/running within TTL;
 			// waiting_approval runs do not wedge future scheduled cycles.
