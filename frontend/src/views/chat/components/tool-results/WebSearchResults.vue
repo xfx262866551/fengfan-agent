@@ -20,9 +20,9 @@
             <div class="result-header">
               <div class="result-index">#{{ result.result_index }}</div>
               <a 
-                v-if="result.url"
-                :href="result.url" 
-                :title="result.url"
+                v-if="safeUrl(result.url)"
+                :href="safeUrl(result.url)" 
+                :title="safeUrl(result.url)"
                 target="_blank" 
                 rel="noopener noreferrer"
                 class="result-title-link one-line"
@@ -56,6 +56,9 @@
 import { computed } from 'vue';
 import type { WebSearchResultsData, WebSearchResultItem } from '@/types/tool-results';
 import { useI18n } from 'vue-i18n';
+import { normalizeSafeExternalHttpUrl } from '@/utils/canvasSafeUrl';
+
+const safeUrl = (url?: string): string | undefined => normalizeSafeExternalHttpUrl(url) ?? undefined;
 
 interface Props {
   data: WebSearchResultsData;

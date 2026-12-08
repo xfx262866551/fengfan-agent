@@ -69,3 +69,18 @@ test('streame.ts removes unread buffer.push, auth.ts resets stores, and SSE clie
   const officeSrc = readFileSync(new URL('../stores/officeCollaboration.ts', import.meta.url), 'utf8')
   assert.ok(officeSrc.includes('Math.min(5000 * 2 ** Math.min(reconnectAttempt++, 3), 30000)'))
 })
+
+test('FE-4: ChatReferencesDrawer, WebFetchResults, and WebSearchResults enforce normalizeSafeExternalHttpUrl on all external hrefs', () => {
+  const refDrawer = readFileSync(new URL('../components/ChatReferencesDrawer.vue', import.meta.url), 'utf8')
+  assert.ok(refDrawer.includes('normalizeSafeExternalHttpUrl'))
+  assert.equal(/:href="item\.kind === 'web' \? item\.url/.test(refDrawer), false)
+  assert.equal(/:src="item\.faviconUrl"/.test(refDrawer), false)
+
+  const webFetch = readFileSync(new URL('../views/chat/components/tool-results/WebFetchResults.vue', import.meta.url), 'utf8')
+  assert.ok(webFetch.includes('normalizeSafeExternalHttpUrl'))
+  assert.equal(/:href="item\.url"/.test(webFetch), false)
+
+  const webSearch = readFileSync(new URL('../views/chat/components/tool-results/WebSearchResults.vue', import.meta.url), 'utf8')
+  assert.ok(webSearch.includes('normalizeSafeExternalHttpUrl'))
+  assert.equal(/:href="result\.url"/.test(webSearch), false)
+})

@@ -10,8 +10,8 @@
           <div class="result-title">
             <span class="result-index">#{{ index + 1 }}</span>
             <a
-              v-if="item.url"
-              :href="item.url"
+              v-if="safeUrl(item.url)"
+              :href="safeUrl(item.url)"
               class="result-link"
               target="_blank"
               rel="noopener noreferrer"
@@ -19,6 +19,7 @@
             >
               <span class="result-domain">{{ safeHostname(item.url) }}</span>
             </a>
+            <span v-else-if="item.url" class="result-domain">{{ safeHostname(item.url) }}</span>
             <span v-else class="result-domain">{{ $t('chat.unknownLink') }}</span>
           </div>
           <div class="result-meta">
@@ -42,11 +43,12 @@
               <span class="field-label">URL</span>
               <span class="field-value">
                 <a
-                  v-if="item.url"
-                  :href="item.url"
+                  v-if="safeUrl(item.url)"
+                  :href="safeUrl(item.url)"
                   target="_blank"
                   rel="noopener noreferrer"
                 >{{ item.url }}</a>
+                <span v-else-if="item.url">{{ item.url }}</span>
                 <span v-else>{{ $t('chat.notProvided') }}</span>
               </span>
             </div>
@@ -116,6 +118,9 @@
 import { computed, ref, watch } from 'vue';
 import type { WebFetchResultsData, WebFetchResultItem } from '@/types/tool-results';
 import { useI18n } from 'vue-i18n';
+import { normalizeSafeExternalHttpUrl } from '@/utils/canvasSafeUrl';
+
+const safeUrl = (url?: string): string | undefined => normalizeSafeExternalHttpUrl(url) ?? undefined;
 
 interface Props {
   data: WebFetchResultsData;

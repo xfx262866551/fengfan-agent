@@ -113,12 +113,12 @@
               }"
             >
               <component
-                :is="item.kind === 'web' ? 'a' : 'div'"
+                :is="safeWebHref(item) ? 'a' : 'div'"
                 class="reference-item__body"
                 :class="{ 'is-expandable': item.kind === 'document' && hasMoreContent(item) }"
-                :href="item.kind === 'web' ? item.url : undefined"
-                :target="item.kind === 'web' ? '_blank' : undefined"
-                :rel="item.kind === 'web' ? 'noopener noreferrer' : undefined"
+                :href="safeWebHref(item)"
+                :target="safeWebHref(item) ? '_blank' : undefined"
+                :rel="safeWebHref(item) ? 'noopener noreferrer' : undefined"
                 :role="item.kind === 'document' && hasMoreContent(item) ? 'button' : undefined"
                 :tabindex="item.kind === 'document' && hasMoreContent(item) ? 0 : undefined"
                 @mousedown="trackContentPointerDown"
@@ -172,9 +172,9 @@
                 <template v-else>
                   <div v-if="item.kind === 'web' && item.domain" class="reference-item__source">
                     <img
-                      v-if="item.faviconUrl"
+                      v-if="safeFaviconSrc(item)"
                       class="reference-item__source-mark"
-                      :src="item.faviconUrl"
+                      :src="safeFaviconSrc(item)"
                       alt=""
                       loading="lazy"
                       @error="onFaviconError"
@@ -228,6 +228,15 @@ import {
   stepDocumentSource,
   type ReferenceListItem,
 } from '@/utils/referenceSources'
+import { normalizeSafeExternalHttpUrl } from '@/utils/canvasSafeUrl'
+
+function safeWebHref(item: ReferenceListItem): string | undefined {
+  return item.kind === 'web' ? (normalizeSafeExternalHttpUrl(item.url) ?? undefined) : undefined
+}
+
+function safeFaviconSrc(item: ReferenceListItem): string | undefined {
+  return normalizeSafeExternalHttpUrl(item.faviconUrl) ?? undefined
+}
 
 const props = defineProps<{
   embeddedMode?: boolean
