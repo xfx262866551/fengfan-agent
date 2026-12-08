@@ -21,6 +21,11 @@ const cleanupStepTimeout = 5 * time.Second
 // hung callback cannot stall process shutdown indefinitely (#20).
 const defaultCleanupHookTimeout = 10 * time.Second
 
+// defaultMinCleanupHookFloor preserves a short grace window for critical tail
+// hooks (e.g. BrowserSkill/Redis/Database) even after the outer shutdown budget
+// expires, instead of letting every remaining hook burn a full 10s serially.
+const defaultMinCleanupHookFloor = 1 * time.Second
+
 type cleanupEntry struct {
 	name string
 	fn   types.CleanupFunc
@@ -28,9 +33,10 @@ type cleanupEntry struct {
 
 // ResourceCleaner is a resource cleaner that can be used to clean up resources
 type ResourceCleaner struct {
-	mu          sync.Mutex
-	cleanups    []cleanupEntry
-	hookTimeout time.Duration
+	mu             sync.Mutex
+	cleanups       []cleanupEntry
+	hookTimeout    time.Duration
+	minHookTimeout time.Duration
 }
 
 // NewResourceCleaner creates a new resource cleaner
@@ -139,6 +145,30 @@ func demoteFinalStageCleanups(cleaner interfaces.ResourceCleaner, names ...strin
 	}
 }
 
+func (c *ResourceCleaner) hookBudget(ctx context.Context, maxPerHook time.Duration) time.Duration {
+	floor := c.minHookTimeout
+	if floor <= 0 {
+		floor = defaultMinCleanupHookFloor
+	}
+	if floor > maxPerHook {
+		floor = maxPerHook
+	}
+	if ctx.Err() != nil {
+		return floor
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		rem := time.Until(deadline)
+		if rem <= floor {
+			return floor
+		}
+		if rem < maxPerHook {
+			return rem
+		}
+		return maxPerHook
+	}
+	return maxPerHook
+}
+
 // Cleanup executes all cleanup functions.
 // A cancelled or expired context does not skip remaining functions: the
 // deadline used to return on the first select and drop every later hook,
@@ -146,33 +176,39 @@ func demoteFinalStageCleanups(cleaner interfaces.ResourceCleaner, names ...strin
 // reported as hook failures when the hooks themselves still ran.
 func (c *ResourceCleaner) Cleanup(ctx context.Context) (errs []error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	entries := append([]cleanupEntry(nil), c.cleanups...)
+	maxPerHook := c.hookTimeout
+	c.mu.Unlock()
 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-
-	timeout := c.hookTimeout
-	if timeout <= 0 {
-		timeout = defaultCleanupHookTimeout
+	if maxPerHook <= 0 {
+		maxPerHook = defaultCleanupHookTimeout
 	}
 
-	for i := len(c.cleanups) - 1; i >= 0; i-- {
-		entry := c.cleanups[i]
-		// #20：单个 hook 超时必须从 context.Background() 派生，绝不继承已取消/短超时的外层 ctx，
-		// 以免跳过尚未执行的后续关键释放钩子（与既有 cleanup_test 契约一致）。
-		hookCtx, cancel := context.WithTimeout(context.Background(), timeout)
+	for i := len(entries) - 1; i >= 0; i-- {
+		entry := entries[i]
+		// #20 + GO-BIZ-8：既保证已过期的外层 ctx 不跳过后续关键释放钩子（保留 floor 兜底，
+		// 满足既有 cleanup_test 契约），又按外层剩余截止时间收紧单步上限，防止串行堆叠 N×10s 触发 SIGKILL。
+		stepTimeout := c.hookBudget(ctx, maxPerHook)
+		hookCtx, cancel := context.WithTimeout(context.Background(), stepTimeout)
 		done := make(chan error, 1)
-		go func(fn types.CleanupFunc) {
+		go func(name string, fn types.CleanupFunc) {
+			defer func() {
+				if rec := recover(); rec != nil {
+					done <- fmt.Errorf("cleanup hook %q panicked: %v", name, rec)
+				}
+			}()
 			done <- fn()
-		}(entry.fn)
+		}(entry.name, entry.fn)
 		select {
 		case err := <-done:
 			if err != nil {
 				errs = append(errs, err)
 			}
 		case <-hookCtx.Done():
-			errs = append(errs, fmt.Errorf("cleanup hook %q timed out after %s", entry.name, timeout))
+			errs = append(errs, fmt.Errorf("cleanup hook %q timed out after %s", entry.name, stepTimeout))
 		}
 		cancel()
 	}

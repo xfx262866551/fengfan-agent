@@ -2133,27 +2133,36 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		docWiring.SetApprovalCardDispatcher(cardSvc)
 	}))
 
-	must(container.Invoke(func(cleaner interfaces.ResourceCleaner) {
-		if cleaner == nil {
-			return
-		}
-		cleaner.Promote("AutomationService")
-		cleaner.Promote("AsynqServers")
-		cleaner.Promote("SyncTaskExecutor")
-		demoteFinalStageCleanups(cleaner,
-			"DocReader",
-			"Neo4j",
-			"DuckDB",
-			"StreamManager",
-			"AsynqInspector",
-			"AsynqClient",
-			"Redis",
-			"Database",
-		)
-	}))
+	must(container.Invoke(orderProductionCleanups))
 
 	logger.Infof(ctx, "[Container] Container initialization completed successfully")
 	return container
+}
+
+// orderProductionCleanups establishes deterministic LIFO shutdown ordering:
+// active workers/automations drain first, then background schedulers/services,
+// then PoolUsageRecorder flushes buffered usage rows into BudgetQuotaService
+// before BudgetQuotaService closes its Redis release workers, and finally
+// underlying storage/transport clients (DocReader/Neo4j/Redis/Database) close last.
+func orderProductionCleanups(cleaner interfaces.ResourceCleaner) {
+	if cleaner == nil {
+		return
+	}
+	cleaner.Promote("AutomationService")
+	cleaner.Promote("AsynqServers")
+	cleaner.Promote("SyncTaskExecutor")
+	demoteFinalStageCleanups(cleaner,
+		"PoolUsageRecorder",
+		"BudgetQuotaService",
+		"DocReader",
+		"Neo4j",
+		"DuckDB",
+		"StreamManager",
+		"AsynqInspector",
+		"AsynqClient",
+		"Redis",
+		"Database",
+	)
 }
 
 // registerChatLocalImageResolver wires the chat package's LocalImageResolver
