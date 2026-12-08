@@ -44,25 +44,30 @@ jobs:
       commit_id: ${{ steps.init.outputs.commit_id }}
       build_time: ${{ steps.init.outputs.build_time }}
       push_latest: ${{ steps.init.outputs.push_latest }}
-      include_arm64: ${{ steps.init.outputs.include_arm64 }}
       platforms: ${{ steps.init.outputs.platforms }}
+      matrix: ${{ steps.init.outputs.matrix }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
       - name: Resolve version, owner, and platforms
         id: init
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_PLATFORMS: ${{ inputs.platforms }}
+          INPUT_TAG_LATEST: ${{ inputs.tag_latest }}
+          REPO_OWNER: ${{ github.repository_owner }}
         run: |
           eval "$(./scripts/get_version.sh env)"
-          owner="$(printf '%s' '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          owner="$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
           echo "owner=${owner}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "commit_id=${COMMIT_ID}" >> "$GITHUB_OUTPUT"
           echo "build_time=${BUILD_TIME}" >> "$GITHUB_OUTPUT"
 
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            platforms="${{ inputs.platforms }}"
-            push_latest="${{ inputs.tag_latest }}"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            platforms="${INPUT_PLATFORMS:-linux/amd64,linux/arm64}"
+            push_latest="${INPUT_TAG_LATEST:-true}"
           else
             platforms="linux/amd64,linux/arm64"
             if [[ "${GITHUB_REF}" == refs/tags/v* && "${GITHUB_REF}" != *-* ]]; then
@@ -71,14 +76,14 @@ jobs:
               push_latest="false"
             fi
           fi
-          if [[ "${platforms}" == *"linux/arm64"* ]]; then
-            include_arm64="true"
+          if [[ "$platforms" == *"linux/arm64"* ]]; then
+            matrix='[{"arch":"amd64","platform":"linux/amd64","runs":"ubuntu-latest"},{"arch":"arm64","platform":"linux/arm64","runs":"ubuntu-24.04-arm"}]'
           else
-            include_arm64="false"
+            matrix='[{"arch":"amd64","platform":"linux/amd64","runs":"ubuntu-latest"}]'
           fi
           echo "platforms=${platforms}" >> "$GITHUB_OUTPUT"
           echo "push_latest=${push_latest}" >> "$GITHUB_OUTPUT"
-          echo "include_arm64=${include_arm64}" >> "$GITHUB_OUTPUT"
+          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
 
   build-ui:
     needs: meta
@@ -137,14 +142,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            platform: linux/amd64
-            runs: ubuntu-latest
-          - arch: arm64
-            platform: linux/arm64
-            runs: ubuntu-24.04-arm
-    if: matrix.arch == 'amd64' || needs.meta.outputs.include_arm64 == 'true'
+        include: ${{ fromJSON(needs.meta.outputs.matrix) }}
     runs-on: ${{ matrix.runs }}
     timeout-minutes: 60
     steps:
@@ -277,14 +275,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            platform: linux/amd64
-            runs: ubuntu-latest
-          - arch: arm64
-            platform: linux/arm64
-            runs: ubuntu-24.04-arm
-    if: matrix.arch == 'amd64' || needs.meta.outputs.include_arm64 == 'true'
+        include: ${{ fromJSON(needs.meta.outputs.matrix) }}
     runs-on: ${{ matrix.runs }}
     timeout-minutes: 60
     steps:
