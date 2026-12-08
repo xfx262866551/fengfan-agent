@@ -18,8 +18,6 @@ if command -v gofumpt >/dev/null 2>&1; then
   FMT="gofumpt -w"
 elif command -v gofmt >/dev/null 2>&1; then
   FMT="gofmt -w"
-elif [ -x /e/tmp/goroot-dl/go/bin/gofmt.exe ]; then
-  FMT="/e/tmp/goroot-dl/go/bin/gofmt.exe -w"
 else
   echo "pre-commit: no formatter found (need gofumpt or gofmt on PATH); skipping format." >&2
   exit 0

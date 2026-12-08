@@ -29,11 +29,12 @@ set -a
 set +a
 
 PORT="${SERVER_PORT:-18080}"
-BIN="${WEKNORA_SERVER_BIN:-/e/tmp/fengfan-server.exe}"
-LOG="${WEKNORA_SERVER_LOG:-/e/tmp/fengfan-server.log}"
+RUN_TMP="${TMPDIR:-/tmp}"
+BIN="${WEKNORA_SERVER_BIN:-${RUN_TMP}/fengfan-server}"
+LOG="${WEKNORA_SERVER_LOG:-${RUN_TMP}/fengfan-server.log}"
 # 启动/健康标记单独写一个文件：服务进程启动后会独占写入自己的日志，
 # 从 shell 再追加可能拿不到句柄（2026-11-17 实测 health 标记丢失）。
-META="${WEKNORA_SERVER_META:-/e/tmp/fengfan-server.supervisor.log}"
+META="${WEKNORA_SERVER_META:-${RUN_TMP}/fengfan-server.supervisor.log}"
 WEB_DIR="${WEKNORA_WEB_DIR:-$PROJECT_ROOT/web}"
 
 log_meta() {

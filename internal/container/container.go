@@ -3895,7 +3895,7 @@ func defaultGoldenSetPath() string {
 	if p := strings.TrimSpace(os.Getenv("WEKNORA_EVAL_GOLDEN")); p != "" {
 		return p
 	}
-	return "docs/enterprise/specs/阶段1-底座与知识问答/黄金集-阶段1.yaml"
+	return "docs/enterprise/eval/golden_stage1.yaml"
 }
 
 // callerUserIDFromCtx 取上下文里的调用者用户 ID（越权对照库判定按用户排除授权）。

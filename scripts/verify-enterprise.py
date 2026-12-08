@@ -747,14 +747,6 @@ def main() -> int:
 
     results.append(_run_gate("MCP ERP server unit tests", g_mcp_erp))
 
-    def g_trace() -> tuple[bool, list[str]]:
-        p = _run_cmd([sys.executable, "scripts/check-trace.py", "--git-days", "7"], cwd=REPO_ROOT, timeout=60)
-        if p.returncode != 0:
-            return False, [(p.stderr or p.stdout).strip()[-800:]]
-        return True, []
-
-    results.append(_run_gate("Traceability matrix consistency (check-trace)", g_trace))
-
     def g_skills() -> tuple[bool, list[str]]:
         # 技能结构 & 交付前自检契约（docs/enterprise/技能编写与交付验证规范.md）。
         # 2026-11-28：16 个内置技能已全部补齐「交付前自检」节，error 清零，

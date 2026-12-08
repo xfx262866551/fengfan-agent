@@ -171,5 +171,4 @@ jobs:
           go build -tags "desktop sqlite_fts5" -o /tmp/fengfan-desktop ./cmd/server
           go test -tags "desktop sqlite_fts5" ./internal/container -run "TestRouterWiring|TestContainerHasZeroAnonymousInterfaceTypeAssertions" -count=1
           python3 -m unittest helm/tests/test_enterprise_baseline.py -v
-          python3 scripts/check-trace.py --no-git
           python3 scripts/lint-skills.py

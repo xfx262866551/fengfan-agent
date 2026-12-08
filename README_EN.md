@@ -10,7 +10,7 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector_%2B_BM25-336791?style=flat-square&logo=postgresql&logoColor=white)](./docker-compose.yml)
 [![License](https://img.shields.io/badge/License-MIT-b8863b?style=flat-square)](./LICENSE)
 
-[简体中文](./README.md) · **English** · [Enterprise Traceability Matrix](./docs/enterprise/需求追踪矩阵.md)
+[简体中文](./README.md) · **English** · [Enterprise Architecture & Ops Docs](./docs/enterprise/README.md)
 
 </div>
 

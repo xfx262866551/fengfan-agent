@@ -10,7 +10,7 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector_%2B_BM25-336791?style=flat-square&logo=postgresql&logoColor=white)](./docker-compose.yml)
 [![License](https://img.shields.io/badge/License-MIT-b8863b?style=flat-square)](./LICENSE)
 
-**简体中文** · [English](./README_EN.md) · [企业需求与架构规格](./docs/enterprise/需求追踪矩阵.md)
+**简体中文** · [English](./README_EN.md) · [企业架构与运维文档](./docs/enterprise/README.md)
 
 </div>
 
@@ -105,7 +105,7 @@ fengfan-agent/
 ├── docker/                 # 多阶段生产容器镜像构建定义
 ├── website-docs/           # 服务端编译期内嵌帮助文档页（embed.go）
 ├── scripts/                # 企业级发布门禁 (verify-enterprise.py)、浏览器冒烟与 DSPy 提示词优化工具
-└── docs/enterprise/        # 企业平台 PRD、分阶段架构设计、需求追踪矩阵与黄金评测集
+└── docs/enterprise/        # 企业架构说明、API/数据模型、生产部署 Runbook 与黄金评测集
 ```
 
 ---

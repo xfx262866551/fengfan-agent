@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.0] - 2026-12-08
+
+### Production Readiness & High-Availability Hardening
+
+- **Database Schema & Multi-Replica Resilience**: Delivered paired PostgreSQL `000192` and SQLite `000096` migrations (widening `user_id` to `VARCHAR(64)` and `request_id` to `VARCHAR(128)`, deduplicated unique indexes), blocking PostgreSQL `pg_advisory_lock` serialization for multi-replica startup migrations, two-phase LIFO graceful shutdown, Redis distributed locks across IM directory sync / knowledge expiry / access reminders / multi-replica eval recovery, and UTC-aligned FinOps monthly budget windows.
+- **Document ACLs, Channel Guardrails & Credential Security**: Mapped Feishu / DingTalk / WeCom cloud connector department ACLs cleanly via `external_org_nodes` with fail-closed sync cursor protection; enforced document-level ACLs and `expiry_retrieval_policy=exclude` across `DatabaseQueryTool`, `GraphSearchService`, and `QueryKnowledgeGraphTool`; lowered Stage 1c input/output guardrails to the service layer across all channels (including pre-persistence `403` filtering on `/knowledge-chat` and Embed) with secure-by-default flags; added transparent AES-256-GCM at-rest encryption for `im_channels.credentials`; and defaulted `mcp-server` local file upload paths to fail-closed when `MCP_ALLOWED_UPLOAD_DIRS` is unset.
+- **Business Loop Closure & OpenAI Gateway**: Aligned workflow approval node UUIDs with IM interactive card callbacks and tenant-bound department secret fallback; wired real unattended `SessionService` execution (with async quick-answer stream waiting and recursion depth limit) for workflow `sub_agent` nodes; extended release-gate enforcement to direct `PUT /agents/:id` prompt edits, `SetABTest`, and real dry-run workflow DAG evaluation; added OpenAI-compatible `GET /v1/models`; fixed child-department external datasource validation, disabled-department sync cancellation, entity-alias company root resolution, graph subgraph `KBAccess` grants, and marketing image budget pre-deduction release.
+- **Frontend Security & Subpath Hardening**: Added subpath `BASE_URL` prefixing, `401` single-flight token refresh, and per-user/tenant `blob:` cache isolation wiped on logout for protected files; fixed `DocumentWorkflows`, `Departments` `PATCH`, `AgentEditorModal` A/B prompt locking, `TenantMembers` subpath invite URLs, local sandbox sensitive-file confirmation, and grouped all 17 `enterprise.*` settings across 6 locales.
+- **Zero-Touch Admin Bootstrap & Deployment Hardening**: Added empty-DB production superadmin bootstrap (`WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL` with atomic `0600` credentials file fallback inside the DB transaction); hardened Nginx/Caddy `X-Forwarded-Proto` & upload limits, locked down `docker-compose.prod.yml` middleware ports with log rotation and non-root containers, added Helm `app.env` passthrough / conditional migration hooks / optional `NetworkPolicy` & `PodDisruptionBudget`, sandboxed DocReader ImageMagick rasterization, and hardened `scripts/prod-restore.sh` & `scripts/start_all.sh`.
+
+### Open-Source Repository Hygiene
+
+- Removed internal R&D stage specs, PRDs, traceability matrix, local developer memos, local-only probe scripts, and the 23 MB legacy English demo video (`website-docs/public/videos/weknora-v0.9.0-en.mp4`), keeping clean public architecture/ops docs and golden evaluation datasets under `docs/enterprise/eval/`.
+- Verified zero leaked secrets, private proxy IPs, or local machine paths across the entire repository.
+
 ## [1.2.0] - 2026-12-08
 
 ### New Features

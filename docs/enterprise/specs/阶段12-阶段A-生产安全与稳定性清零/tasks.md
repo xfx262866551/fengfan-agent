@@ -1,7 +1,0 @@
-# 阶段 A（阶段 12）：生产安全与稳定性清零 — 任务清单
-
-| 任务 | 标题 | 关联验收 | 核心交付物 | 状态 |
-| :--- | :--- | :--- | :--- | :--- |
-| 211 | 生产编排 `docreader` 自有镜像收口、非 `root` 容器化与 LibreOffice `SandboxExecutor` 隔离 | A117 | `docker-compose.yml`、`docker-compose.prod.yml`、`docker/Dockerfile.docreader`、`docreader/utils/sandbox_executor.py`、`docreader/parser/{doc_parser.py,ppt_convert.py,excel_convert.py}`、`scripts/build_images.sh`、`scripts/verify-enterprise.py` 及 `docreader/tests/test_stage_a_sandbox.py` | ✅ 已完成并复核通过 |
-| 212 | Go 后端多租户成员活跃态、PG 过期预过滤、工作流在途配额释放、IM 回调验签与外源只读库/凭据/流稳定性收口 | A118 | `tenant_member.go`、`dingtalk_directory_sync.go`、`retriever/postgres/repository.go`、`agent_workflow_executors.go`、`dingtalk_directory_webhook.go`、`feishu/adapter.go`、`wecom/webhook_adapter.go`、`external_datasource_connector.go`、`external_datasource_readonly.go`、`external_sql_checker.go`、`mcp_oauth.go`、`user.go`、`authrevocation/store.go`、`cmd/server/main.go`、`memory_manager.go`、`qdrant/repository.go` 及全套 `-race` 单测 | ✅ 已完成并复核通过 |
-| 213 | 前端画布沙箱隔离、DOMPurify `<think>` 保留、SSE/登出状态清理与生产反代/持久化/CI 跨平台单测收口 | A119 | `CanvasPanel.vue`、`canvasSafeUrl.ts`、`markdownDomPurify.ts`、`security.ts`、`streame.ts`、`auth.ts`、`officeCollaboration.ts`、`agentWorkflow.ts`、`frontend/nginx.conf`、`deploy/nginx-ssl.conf.example`、`deploy/Caddyfile.example`、`.env.example`、`docker-compose.yml`、`helm/{templates/secrets.yaml,values.yaml,README.md}`、`scripts/prod-backup.sh`、`.github/workflows/{docker-image.yml,app.yml,helm.yml}`、`scripts/check-trace.py` 及跨平台单测 | ✅ 已完成并复核通过 |

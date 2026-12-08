@@ -1,7 +1,7 @@
 #!/bin/bash
 # 本地演练启动脚本（不提交；仅开发机用）。
 # 用法: bash scripts/run-drill.sh [extra env assignments...]
-# 说明: 二进制是 /e/tmp/weknora-server.exe，日志 /e/tmp/server.log。
+# 说明: 默认二进制为 ${TMPDIR:-/tmp}/fengfan-server，可通过 WEKNORA_BIN 覆盖。
 #       显式加载 .env —— 服务器进程自己不读 .env（只读进程环境）。
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -24,7 +24,7 @@ export GIN_MODE="${GIN_MODE:-release}"
 # 允许命令行追加/覆盖（如 DINGTALK_CALLBACK_TOKEN=... ）
 for kv in "$@"; do export "$kv"; done
 
-BIN="${WEKNORA_BIN:-/e/tmp/weknora-server.exe}"
+BIN="${WEKNORA_BIN:-${TMPDIR:-/tmp}/fengfan-server}"
 if [ ! -x "$BIN" ]; then
   echo "二进制不存在: $BIN（先 go build -o $BIN ./cmd/server）" >&2
   exit 1
