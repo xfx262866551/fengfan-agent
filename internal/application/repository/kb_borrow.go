@@ -138,29 +138,51 @@ func (r *KBAccessGrantRepository) Revoke(ctx context.Context, id string) error {
 	return nil
 }
 
-// ExpireDue marks expired active grants and returns their ids, so the caller
-// can notify grantees（A56⑦/A58⑦：到期通知）。由"我的授权"查询触发，被动结算。
+// ExpireDue marks expired active grants and returns only the rows transitioned
+// by this call (A56⑦/A58⑦：到期通知). Each candidate is flipped with a
+// conditional WHERE status = 'active' update so concurrent callers never
+// double-notify for the same grant.
 func (r *KBAccessGrantRepository) ExpireDue(ctx context.Context) ([]*types.KBBorrowGrant, error) {
+	return r.expireDueFiltered(ctx, "")
+}
+
+// ExpireDueForUser marks only the given user's expired active grants without
+// triggering a global cross-tenant/cross-user table write.
+func (r *KBAccessGrantRepository) ExpireDueForUser(ctx context.Context, userID string) ([]*types.KBBorrowGrant, error) {
+	if userID == "" {
+		return nil, nil
+	}
+	return r.expireDueFiltered(ctx, userID)
+}
+
+func (r *KBAccessGrantRepository) expireDueFiltered(ctx context.Context, userID string) ([]*types.KBBorrowGrant, error) {
 	now := time.Now().UTC()
 	var due []*types.KBBorrowGrant
-	if err := r.db.WithContext(ctx).
-		Where("status = ? AND expires_at IS NOT NULL AND expires_at <= ?", types.KBGrantStatusActive, now).
-		Find(&due).Error; err != nil {
+	q := r.db.WithContext(ctx).
+		Where("status = ? AND expires_at IS NOT NULL AND expires_at <= ?", types.KBGrantStatusActive, now)
+	if userID != "" {
+		q = q.Where("grantee_user_id = ?", userID)
+	}
+	if err := q.Find(&due).Error; err != nil {
 		return nil, err
 	}
 	if len(due) == 0 {
 		return nil, nil
 	}
-	ids := make([]string, 0, len(due))
+	transitioned := make([]*types.KBBorrowGrant, 0, len(due))
 	for _, g := range due {
-		ids = append(ids, g.ID)
+		res := r.db.WithContext(ctx).Model(&types.KBBorrowGrant{}).
+			Where("id = ? AND status = ?", g.ID, types.KBGrantStatusActive).
+			Updates(map[string]interface{}{"status": types.KBGrantStatusExpired})
+		if res.Error != nil {
+			return transitioned, res.Error
+		}
+		if res.RowsAffected > 0 {
+			g.Status = types.KBGrantStatusExpired
+			transitioned = append(transitioned, g)
+		}
 	}
-	if err := r.db.WithContext(ctx).Model(&types.KBBorrowGrant{}).
-		Where("id IN ? AND status = ?", ids, types.KBGrantStatusActive).
-		Updates(map[string]interface{}{"status": types.KBGrantStatusExpired}).Error; err != nil {
-		return nil, err
-	}
-	return due, nil
+	return transitioned, nil
 }
 
 // KBBorrowRequestRepository 读写 kb_borrow_requests（迁移 000155）。
@@ -259,4 +281,57 @@ func (r *KBBorrowRequestRepository) SetReviewed(
 		return ErrKBBorrowGrantNotFound
 	}
 	return nil
+}
+
+// ApproveWithGrant atomically inserts the approved grant row and marks the
+// pending borrow request approved inside a single database transaction so
+// concurrent reviews or mid-flight failures can never leave orphan active grants.
+func (r *KBBorrowRequestRepository) ApproveWithGrant(
+	ctx context.Context,
+	requestID, target, reviewer, comment string,
+	grant *types.KBBorrowGrant,
+) error {
+	if grant == nil {
+		return errors.New("kb borrow grant is required")
+	}
+	now := time.Now().UTC()
+	if grant.ID == "" {
+		grant.ID = uuid.NewString()
+	}
+	grant.Status = types.KBGrantStatusActive
+	grant.CreatedAt = now
+	if grant.ExpiresAt != nil {
+		utc := grant.ExpiresAt.UTC()
+		grant.ExpiresAt = &utc
+	}
+	var targetValue interface{}
+	if target != "" {
+		targetValue = target
+	}
+	var commentValue interface{}
+	if comment != "" {
+		commentValue = comment
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Claim the pending borrow request first so losing concurrent approvals fail fast
+		// without inserting and rolling back an unnecessary grant row.
+		res := tx.Model(&types.KBBorrowRequest{}).
+			Where("id = ? AND status = ?", requestID, types.KBBorrowStatusPending).
+			Updates(map[string]interface{}{
+				"status":         types.KBBorrowStatusApproved,
+				"target":         targetValue,
+				"reviewed_by":    reviewer,
+				"reviewed_at":    &now,
+				"grant_id":       grant.ID,
+				"review_comment": commentValue,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			logger.Warnf(ctx, "borrow approve tx affected no rows (already reviewed?): id=%s", requestID)
+			return ErrKBBorrowGrantNotFound
+		}
+		return tx.Create(grant).Error
+	})
 }

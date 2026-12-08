@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -573,12 +574,10 @@ func (s *kbBorrowService) ReviewBorrowRequest(
 		}
 		grant.GranteeTenantID = &borrowerDept
 	}
-	if err := s.grants.Create(ctx, grant); err != nil {
-		return nil, err
-	}
-	if err := s.requests.SetReviewed(ctx, req.ID, types.KBBorrowStatusApproved, target, caller.UserID, grant.ID, comment); err != nil {
-		// 授权行已建：回滚授权，避免"批准失败但授权生效"的悬空授权。
-		_ = s.grants.Revoke(ctx, grant.ID)
+	if err := s.requests.ApproveWithGrant(ctx, req.ID, target, caller.UserID, comment, grant); err != nil {
+		if errors.Is(err, repository.ErrKBBorrowGrantNotFound) {
+			return nil, werrors.NewConflictError("该借调申请已被处理")
+		}
 		return nil, err
 	}
 	s.emitGrantAudit(ctx, caller, types.AuditActionKBBorrowApproved, req.KBID, grant.ID, map[string]interface{}{
@@ -718,9 +717,24 @@ func (s *kbBorrowService) AssignDepartmentGrant(
 // 不再发第二条通知。这正是「被动触发」升级为「主动结算」所依赖的性质。
 func (s *kbBorrowService) SettleExpiredGrants(ctx context.Context) (int, error) {
 	due, err := s.grants.ExpireDue(ctx)
-	if err != nil {
-		return 0, err
+	settled := 0
+	if len(due) > 0 {
+		settled = s.notifySettledGrants(ctx, due)
 	}
+	return settled, err
+}
+
+// settleExpiredGrantsForUser 仅结算当前调用者本人的到期授权（A56⑦/A58⑦），
+// 避免 GET /kb-grants/mine 触发全表跨租户全局写（GO-BIZ-9）。
+func (s *kbBorrowService) settleExpiredGrantsForUser(ctx context.Context, userID string) {
+	due, _ := s.grants.ExpireDueForUser(ctx, userID)
+	if len(due) == 0 {
+		return
+	}
+	_ = s.notifySettledGrants(ctx, due)
+}
+
+func (s *kbBorrowService) notifySettledGrants(ctx context.Context, due []*types.KBBorrowGrant) int {
 	settled := 0
 	for _, g := range due {
 		settled++
@@ -734,16 +748,7 @@ func (s *kbBorrowService) SettleExpiredGrants(ctx context.Context) (int, error) 
 			fmt.Sprintf("你对「%s」的访问授权已到期，如需继续使用请重新申请。", kbName),
 			"/knowledge", g.ID)
 	}
-	return settled, nil
-}
-
-// settleExpirations 被动结算到期授权并发通知（A56⑦/A58⑦）。
-// 由"我的授权"查询触发——到期后可见列表消失、检索 403（门内 expires 过滤）。
-//
-// 任务165：与后台主动结算共用同一份实现（SettleExpiredGrants），避免两处
-// 逻辑各自演进后对「什么时候算到期、通知文案是什么」产生分歧。
-func (s *kbBorrowService) settleExpirations(ctx context.Context) {
-	_, _ = s.SettleExpiredGrants(ctx)
+	return settled
 }
 
 // kbName 查库名（元数据展示用；best-effort）。
@@ -763,7 +768,7 @@ func (s *kbBorrowService) ListMyGrants(ctx context.Context, userID string) ([]*t
 	if !s.orgEnabled(ctx) {
 		return nil, werrors.NewForbiddenError("组织架构未开启")
 	}
-	s.settleExpirations(ctx)
+	s.settleExpiredGrantsForUser(ctx, userID)
 	rows, err := s.grants.ListActiveForUser(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -808,7 +813,6 @@ func (s *kbBorrowService) ListDepartmentBorrowGrants(
 	if caller.UserID == "" {
 		return []*types.KBGrantView{}, nil
 	}
-	s.settleExpirations(ctx)
 	memberships, err := s.memberSvc.ListByUser(ctx, caller.UserID)
 	if err != nil {
 		return nil, err
@@ -836,7 +840,7 @@ func (s *kbBorrowService) ListDepartmentBorrowGrants(
 		return []*types.KBGrantView{}, nil
 	}
 	var rows []*types.KBBorrowGrant
-	now := time.Now()
+	now := time.Now().UTC()
 	if err := s.db.WithContext(ctx).
 		Where(
 			"grant_kind = ? AND grantee_tenant_id IN ? AND status = ? AND (expires_at IS NULL OR expires_at > ?)",

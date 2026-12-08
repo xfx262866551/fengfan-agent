@@ -303,6 +303,78 @@ func TestGrantExpiryPassiveSettlement(t *testing.T) {
 	assert.Positive(t, notifications, "expiry must notify the grantee")
 }
 
+// P0-04 (GO-BIZ-9): ListMyGrants must only settle the caller's own expired grants
+// (no global cross-user write), and ApproveWithGrant must atomically roll back
+// grant creation when a borrow request was already processed concurrently.
+func TestKBBorrowAtomicApprovalAndScopedMyGrantsSettlement(t *testing.T) {
+	svc, db, _ := kbGrantHarness(t)
+	ctx := context.Background()
+
+	// 1. Scoped settlement: ListMyGrants("newbie") must NOT touch "emp"'s expired grant.
+	past := time.Now().UTC().Add(-2 * time.Hour)
+	newbieExp := &types.KBBorrowGrant{
+		ID: "g-exp-newbie-p004", KBID: "kb-personal-emp", GrantKind: types.KBGrantKindShare,
+		GranteeUserID: strPtr("newbie"), ExpiresAt: &past,
+		GrantedBy: "emp", Status: types.KBGrantStatusActive,
+	}
+	otherExp := &types.KBBorrowGrant{
+		ID: "g-exp-emp-p004", KBID: "kb-dept3", GrantKind: types.KBGrantKindBorrow,
+		GranteeUserID: strPtr("emp"), ExpiresAt: &past,
+		GrantedBy: "mgr3", Status: types.KBGrantStatusActive,
+	}
+	require.NoError(t, db.Create(newbieExp).Error)
+	require.NoError(t, db.Create(otherExp).Error)
+
+	_, err := svc.ListMyGrants(ctx, "newbie")
+	require.NoError(t, err)
+
+	var newbieRow, otherRow types.KBBorrowGrant
+	require.NoError(t, db.Where("id = ?", newbieExp.ID).First(&newbieRow).Error)
+	require.NoError(t, db.Where("id = ?", otherExp.ID).First(&otherRow).Error)
+	assert.Equal(t, types.KBGrantStatusExpired, newbieRow.Status, "caller's own expired grant is settled")
+	assert.Equal(t, types.KBGrantStatusActive, otherRow.Status, "other user's expired grant must NOT be modified by caller's GET /mine")
+
+	// 2. Atomic approval tx: if borrow request is no longer pending, ApproveWithGrant rolls back grant creation cleanly.
+	empCaller := types.Caller{TenantID: 2, UserID: "emp"}
+	reqs, err := svc.CreateBorrowRequest(ctx, empCaller, []string{"kb-dept3"}, intPtr(7), "need access")
+	require.NoError(t, err)
+	reqID := reqs[0].ID
+
+	// Pre-mark rejected to simulate a losing concurrent approval.
+	require.NoError(t, db.Model(&types.KBBorrowRequest{}).
+		Where("id = ?", reqID).
+		Update("status", types.KBBorrowStatusRejected).Error)
+
+	reqRepo := repository.NewKBBorrowRequestRepository(db)
+	orphanCandidate := &types.KBBorrowGrant{
+		KBID: "kb-dept3", GrantKind: types.KBGrantKindBorrow,
+		GranteeUserID: strPtr("emp"), GrantedBy: "mgr3",
+	}
+	err = reqRepo.ApproveWithGrant(ctx, reqID, types.KBBorrowTargetSelf, "mgr3", "", orphanCandidate)
+	require.ErrorIs(t, err, repository.ErrKBBorrowGrantNotFound)
+
+	var orphanCount int64
+	require.NoError(t, db.Model(&types.KBBorrowGrant{}).Where("id = ?", orphanCandidate.ID).Count(&orphanCount).Error)
+	assert.Zero(t, orphanCount, "rolled-back approval transaction must leave zero orphan grants")
+
+	// 3. Nil grant validation fails cleanly without panic.
+	require.Error(t, reqRepo.ApproveWithGrant(ctx, reqID, types.KBBorrowTargetSelf, "mgr3", "", nil))
+
+	// 4. ListDepartmentBorrowGrants filters expired department grants using UTC without writing DB.
+	dept2 := uint64(2)
+	expDept := &types.KBBorrowGrant{
+		ID: "g-dept-exp-p004", KBID: "kb-dept3", GrantKind: types.KBGrantKindBorrow,
+		GranteeTenantID: &dept2, ExpiresAt: &past, GrantedBy: "mgr3", Status: types.KBGrantStatusActive,
+	}
+	require.NoError(t, db.Create(expDept).Error)
+	deptGrants, err := svc.ListDepartmentBorrowGrants(ctx, types.Caller{TenantID: 2, UserID: "mgr"})
+	require.NoError(t, err)
+	assert.Empty(t, deptGrants, "expired department borrow grant must be filtered out in UTC")
+	var stillUntouched types.KBBorrowGrant
+	require.NoError(t, db.Where("id = ?", expDept.ID).First(&stillUntouched).Error)
+	assert.Equal(t, types.KBGrantStatusActive, stillUntouched.Status, "ListDepartmentBorrowGrants must stay read-only")
+}
+
 func strPtr(s string) *string { return &s }
 
 func intPtr(v int) *int { return &v }
