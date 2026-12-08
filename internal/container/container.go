@@ -2472,12 +2472,21 @@ func initDatabase(cfg *config.Config, cleaner interfaces.ResourceCleaner) (*gorm
 			os.Getenv("DB_NAME"),
 			sslMode,
 		)
-		dialector = postgres.Open(gormDSN)
+		pgBouncerMode := isPgBouncerTransactionMode()
+		if pgBouncerMode {
+			dialector = postgres.New(postgres.Config{
+				DSN:                  gormDSN,
+				PreferSimpleProtocol: true,
+			})
+		} else {
+			dialector = postgres.Open(gormDSN)
+		}
 
+		migrateHost, migratePort := resolveDirectMigrateHostPort()
 		var skipEmbedding string
 		migrateDSN, skipEmbedding = buildPostgresMigrateDSN(
-			os.Getenv("DB_HOST"),
-			os.Getenv("DB_PORT"),
+			migrateHost,
+			migratePort,
 			os.Getenv("DB_USER"),
 			os.Getenv("DB_PASSWORD"),
 			os.Getenv("DB_NAME"),
@@ -2487,12 +2496,13 @@ func initDatabase(cfg *config.Config, cleaner interfaces.ResourceCleaner) (*gorm
 		logger.Infof(context.Background(), "Skip embedding: %s", skipEmbedding)
 
 		// Debug log (don't log password)
-		logger.Infof(context.Background(), "DB Config: user=%s host=%s port=%s dbname=%s sslmode=%s",
+		logger.Infof(context.Background(), "DB Config: user=%s host=%s port=%s dbname=%s sslmode=%s pgbouncer=%v",
 			os.Getenv("DB_USER"),
 			os.Getenv("DB_HOST"),
 			os.Getenv("DB_PORT"),
 			os.Getenv("DB_NAME"),
 			sslMode,
+			pgBouncerMode,
 		)
 	case "sqlite":
 		dbPath := os.Getenv("DB_PATH")
@@ -2592,12 +2602,15 @@ func initDatabase(cfg *config.Config, cleaner interfaces.ResourceCleaner) (*gorm
 		sqlDB.SetMaxOpenConns(1)
 	} else {
 		sqlDB.SetMaxIdleConns(10)
-		// 兜底最大连接数（#13）与空闲回收（#34）；若配置了 DB_MAX_OPEN_CONNS 则覆盖。
+		// 兜底最大连接数（#13）与空闲回收（#34）；若配置了 DB_MAX_OPEN_CONNS / DB_MAX_IDLE_CONNS / 生命周期则覆盖。
 		sqlDB.SetMaxOpenConns(50)
 		sqlDB.SetConnMaxIdleTime(5 * time.Minute)
-		applyDBMaxOpenConns(context.Background(), sqlDB)
+		sqlDB.SetConnMaxLifetime(10 * time.Minute)
+		applyDBPoolConfig(context.Background(), sqlDB)
 	}
-	sqlDB.SetConnMaxLifetime(time.Duration(10) * time.Minute)
+	if os.Getenv("DB_DRIVER") == "sqlite" {
+		sqlDB.SetConnMaxLifetime(time.Duration(10) * time.Minute)
+	}
 	registerFinalStageCleanup(cleaner, "Database", sqlDB.Close)
 
 	return db, nil

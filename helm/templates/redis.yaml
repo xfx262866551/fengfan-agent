@@ -48,6 +48,10 @@ spec:
             - "yes"
             - --dir
             - /data
+            - --maxmemory
+            - {{ .Values.redis.maxMemory | default "200mb" | quote }}
+            - --maxmemory-policy
+            - {{ .Values.redis.maxMemoryPolicy | default "noeviction" | quote }}
           env:
             - name: REDIS_PASSWORD
               valueFrom:

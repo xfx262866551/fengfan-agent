@@ -1,0 +1,44 @@
+name: ParadeDB PostgreSQL Migrations
+
+on:
+  pull_request:
+    paths:
+      - "migrations/versioned/**"
+      - "scripts/verify-pg-migrations.py"
+      - ".github/workflows/pg-migrations.yml"
+  push:
+    branches:
+      - main
+      - "feat/**"
+    paths:
+      - "migrations/versioned/**"
+      - "scripts/verify-pg-migrations.py"
+
+jobs:
+  verify-paradedb-migrations:
+    runs-on: ubuntu-latest
+    services:
+      paradedb:
+        image: paradedb/paradedb:v0.25.11-pg17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_paradedb_password
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U postgres -d postgres"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Replay all versioned PostgreSQL migrations against ParadeDB 17
+        env:
+          PGPASSWORD: ci_paradedb_password
+        run: python3 scripts/verify-pg-migrations.py --host 127.0.0.1 --port 5432 --user postgres

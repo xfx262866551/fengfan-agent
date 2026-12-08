@@ -36,6 +36,9 @@ spec:
         - name: postgres
           image: {{ include "weknora.postgresql.image" . }}
           imagePullPolicy: IfNotPresent
+          args:
+            - -c
+            - max_connections={{ .Values.postgresql.maxConnections | default 300 }}
           {{- with .Values.postgresql.securityContext }}
           securityContext:
             {{- toYaml . | nindent 12 }}

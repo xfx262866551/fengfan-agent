@@ -44,6 +44,12 @@ services:
       - AUTO_RECOVER_DIRTY=${AUTO_RECOVER_DIRTY:-false}
       # 云托管 RDS 生产部署务必设为 require 或 verify-full；本地同宿主机容器内网可保持 disable
       - DB_SSLMODE=${DB_SSLMODE:-disable}
+      # 数据库连接池与可选 PgBouncer 事务池（多副本部署建议配 DB_MAX_OPEN_CONNS=25 或启用 --profile pgbouncer）
+      - DB_MAX_OPEN_CONNS=${DB_MAX_OPEN_CONNS:-25}
+      - DB_MAX_IDLE_CONNS=${DB_MAX_IDLE_CONNS:-10}
+      - DB_PGBOUNCER_MODE=${DB_PGBOUNCER_MODE:-false}
+      - DB_DIRECT_HOST=${DB_DIRECT_HOST:-}
+      - DB_DIRECT_PORT=${DB_DIRECT_PORT:-}
       # 生产环境建议配置 >=16 字节 GRPC_AUTH_TOKEN，并配合下方 docreader DOCREADER_REQUIRE_AUTH=true 及 GRPC_TLS_ENABLED=true 启用 gRPC 双向鉴权与 TLS/mTLS
       # 证书可通过 scripts/gen-grpc-tls.sh 一键签发并通过额外挂载卷注入 /etc/docreader/tls
       - GRPC_AUTH_TOKEN=${GRPC_AUTH_TOKEN:-}
@@ -117,11 +123,55 @@ services:
     pids_limit: ${ODL_HYBRID_PIDS_LIMIT:-512}
 
   postgres:
+    command:
+      - postgres
+      - -c
+      - max_connections=${POSTGRES_MAX_CONNECTIONS:-300}
+      - -c
+      - shared_buffers=${POSTGRES_SHARED_BUFFERS:-512MB}
     logging: *default-logging
     mem_limit: ${POSTGRES_MEM_LIMIT:-4g}
     pids_limit: ${POSTGRES_PIDS_LIMIT:-512}
 
+  # 可选 PgBouncer 事务级连接池（多副本高并发生产启用：--profile pgbouncer，并将 app 的
+  # DB_HOST=pgbouncer、DB_PORT=6432、DB_PGBOUNCER_MODE=true、DB_DIRECT_HOST=postgres）
+  pgbouncer:
+    image: ${PGBOUNCER_IMAGE:-edoburu/pgbouncer:v1.23.1-p3}
+    profiles: ["pgbouncer"]
+    ports:
+      - "${PGBOUNCER_BIND:-127.0.0.1}:${PGBOUNCER_PORT:-6432}:5432"
+    environment:
+      - DB_HOST=${PGBOUNCER_UPSTREAM_HOST:-postgres}
+      - DB_PORT=${PGBOUNCER_UPSTREAM_PORT:-5432}
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - POOL_MODE=transaction
+      - MAX_CLIENT_CONN=${PGBOUNCER_MAX_CLIENT_CONN:-1000}
+      - DEFAULT_POOL_SIZE=${PGBOUNCER_DEFAULT_POOL_SIZE:-40}
+      - RESERVE_POOL_SIZE=10
+      - SERVER_RESET_QUERY=DISCARD ALL
+      - AUTH_TYPE=scram-sha-256
+    networks:
+      - WeKnora-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: ${PGBOUNCER_MEM_LIMIT:-256m}
+    pids_limit: ${PGBOUNCER_PIDS_LIMIT:-128}
+
   redis:
+    # 生产强制设置 maxmemory 上限（默认 768mb < 1g mem_limit），使用 noeviction 策略避免 Asynq 队列与分布式锁被静默淘汰
+    command: >-
+      redis-server
+      --appendonly yes
+      --requirepass ${REDIS_PASSWORD}
+      --maxmemory ${REDIS_MAXMEMORY:-768mb}
+      --maxmemory-policy ${REDIS_MAXMEMORY_POLICY:-noeviction}
+      --auto-aof-rewrite-percentage 100
+      --auto-aof-rewrite-min-size 64mb
     logging: *default-logging
     mem_limit: ${REDIS_MEM_LIMIT:-1g}
     pids_limit: ${REDIS_PIDS_LIMIT:-256}

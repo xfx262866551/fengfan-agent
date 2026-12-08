@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Real ParadeDB PostgreSQL full-migration & schema-invariant verification gate (P2).
+
+Replays EVERY `migrations/versioned/*.up.sql` file in strict numeric order from
+scratch against a disposable database on a real ParadeDB PG 17 instance (either
+an existing container like `WeKnora-postgres`/`fengfan-postgres` or a direct
+TCP Postgres endpoint via `--host`/`--port` for GitHub Actions CI), verifies
+critical production schema invariants, tests downgrade + re-upgrade of the
+latest migration, and drops the disposable database cleanly.
+
+Usage:
+  python scripts/verify-pg-migrations.py                  # auto-detect running ParadeDB container
+  python scripts/verify-pg-migrations.py --container WeKnora-postgres
+  python scripts/verify-pg-migrations.py --host 127.0.0.1 --port 5432 --user postgres --password postgres
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+MIGRATIONS_DIR = REPO_ROOT / "migrations" / "versioned"
+UP_RE = re.compile(r"^(\d+)_(.+)\.up\.sql$")
+
+
+def detect_paradedb_container() -> str | None:
+    for name in ("WeKnora-postgres", "fengfan-postgres"):
+        p = subprocess.run(
+            ["docker", "inspect", "-f", "{{.State.Running}}", name],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if p.returncode == 0 and p.stdout.strip().lower() == "true":
+            return name
+    return None
+
+
+class PSQLRunner:
+    def __init__(
+        self,
+        container: str | None,
+        host: str | None,
+        port: str,
+        user: str,
+        password: str,
+    ) -> None:
+        self.container = container
+        self.host = host
+        self.port = port
+        self.user = user
+        self.password = password
+
+    def run_sql(self, db: str, sql: str, *, extra_pgoptions: str = "") -> str:
+        env = os.environ.copy()
+        if self.container:
+            cmd = ["docker", "exec", "-i"]
+            if self.password:
+                cmd.extend(["-e", f"PGPASSWORD={self.password}"])
+            if extra_pgoptions:
+                cmd.extend(["-e", f"PGOPTIONS={extra_pgoptions}"])
+            cmd.extend(
+                [
+                    self.container,
+                    "psql",
+                    "-U",
+                    self.user,
+                    "-d",
+                    db,
+                    "-v",
+                    "ON_ERROR_STOP=1",
+                    "-q",
+                    "-t",
+                    "-A",
+                ]
+            )
+        else:
+            if self.password:
+                env["PGPASSWORD"] = self.password
+            if extra_pgoptions:
+                env["PGOPTIONS"] = extra_pgoptions
+            cmd = [
+                "psql",
+                "-h",
+                self.host or "127.0.0.1",
+                "-p",
+                self.port,
+                "-U",
+                self.user,
+                "-d",
+                db,
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-q",
+                "-t",
+                "-A",
+            ]
+        proc = subprocess.run(
+            cmd,
+            input=sql.encode("utf-8"),
+            capture_output=True,
+            env=env,
+            check=False,
+        )
+        if proc.returncode != 0:
+            err = proc.stderr.decode("utf-8", errors="replace").strip()
+            out = proc.stdout.decode("utf-8", errors="replace").strip()
+            raise RuntimeError(f"psql failed (rc={proc.returncode}): {err or out}")
+        return proc.stdout.decode("utf-8", errors="replace").strip()
+
+
+def list_up_migrations() -> list[tuple[int, Path]]:
+    items: list[tuple[int, Path]] = []
+    for path in sorted(MIGRATIONS_DIR.glob("*.up.sql")):
+        m = UP_RE.match(path.name)
+        if not m:
+            continue
+        items.append((int(m.group(1)), path))
+    items.sort(key=lambda x: x[0])
+    return items
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Verify all PostgreSQL migrations against real ParadeDB.")
+    ap.add_argument("--container", default="", help="Running ParadeDB Docker container name")
+    ap.add_argument("--host", default="", help="Direct TCP PostgreSQL host (used when --container is omitted and no container detected)")
+    ap.add_argument("--port", default="5432", help="PostgreSQL port")
+    ap.add_argument("--user", default="postgres", help="PostgreSQL superuser")
+    ap.add_argument("--password", default=os.environ.get("PGPASSWORD", ""), help="PostgreSQL password")
+    args = ap.parse_args()
+
+    container = args.container or (None if args.host else detect_paradedb_container())
+    if not container and not args.host:
+        print("[FAIL] No running ParadeDB container found and --host not specified", file=sys.stderr)
+        return 1
+
+    runner = PSQLRunner(
+        container=container,
+        host=args.host or None,
+        port=args.port,
+        user=args.user,
+        password=args.password,
+    )
+
+    migrations = list_up_migrations()
+    if not migrations:
+        print(f"[FAIL] No migrations found in {MIGRATIONS_DIR}", file=sys.stderr)
+        return 1
+
+    temp_db = f"weknora_pg_mig_{uuid.uuid4().hex[:10]}"
+    t0 = time.perf_counter()
+    print(
+        f"=== ParadeDB PG Migration Gate: replaying {len(migrations)} migrations "
+        f"(000000..{migrations[-1][0]:06d}) on {container or args.host} / {temp_db} ===",
+        flush=True,
+    )
+
+    try:
+        runner.run_sql("postgres", f"DROP DATABASE IF EXISTS {temp_db};")
+        runner.run_sql("postgres", f"CREATE DATABASE {temp_db};")
+
+        pgopts = "-c app.skip_embedding=false"
+        for version, up_path in migrations:
+            sql = up_path.read_text(encoding="utf-8")
+            try:
+                runner.run_sql(temp_db, sql, extra_pgoptions=pgopts)
+            except Exception as exc:
+                print(f"[FAIL] Migration {up_path.name} failed: {exc}", file=sys.stderr)
+                return 1
+
+        # Verify critical production schema invariants
+        emb_id_type = runner.run_sql(
+            temp_db,
+            "SELECT data_type FROM information_schema.columns "
+            "WHERE table_schema='public' AND table_name='embeddings' AND column_name='id';",
+        )
+        if emb_id_type != "bigint":
+            raise AssertionError(f"embeddings.id expected bigint, got {emb_id_type!r}")
+
+        legacy_join_idx = runner.run_sql(
+            temp_db,
+            "SELECT count(*) FROM pg_indexes WHERE indexname='idx_org_join_requests_org_user_pending';",
+        )
+        if legacy_join_idx != "0":
+            raise AssertionError("legacy idx_org_join_requests_org_user_pending still present")
+
+        eval_idx_def = runner.run_sql(
+            temp_db,
+            "SELECT indexdef FROM pg_indexes WHERE indexname='uq_eval_runs_tenant_running';",
+        )
+        if "deleted_at IS NULL" not in eval_idx_def:
+            raise AssertionError(f"uq_eval_runs_tenant_running missing deleted_at IS NULL: {eval_idx_def!r}")
+
+        brin_count = int(
+            runner.run_sql(
+                temp_db,
+                "SELECT count(*) FROM pg_indexes WHERE indexname IN ("
+                "'idx_audit_logs_created_at_brin',"
+                "'idx_llm_usage_created_at_brin',"
+                "'idx_api_key_usage_created_at_brin',"
+                "'idx_no_answer_records_created_at_brin',"
+                "'idx_sync_logs_created_at_brin');",
+            )
+        )
+        if brin_count != 5:
+            raise AssertionError(f"expected 5 P2 BRIN indexes, found {brin_count}")
+
+        # Verify BM25 index works on BIGINT embeddings.id
+        runner.run_sql(
+            temp_db,
+            "INSERT INTO embeddings (source_id, source_type, chunk_id, knowledge_id, knowledge_base_id, content, dimension, is_enabled) "
+            "VALUES ('src-pg-gate', 0, 'chk-1', 'k-1', 'kb-1', '风帆企业知识库生产迁移验证', 1024, true);",
+        )
+        hit = runner.run_sql(
+            temp_db,
+            "SELECT count(*) FROM embeddings WHERE embeddings @@@ 'content:风帆';",
+        )
+        if int(hit) < 1:
+            raise AssertionError(f"ParadeDB BM25 query failed on BIGINT embeddings.id (hits={hit})")
+
+        # Verify latest migration down + idempotent re-up
+        latest_ver, latest_up = migrations[-1]
+        latest_down = latest_up.with_name(latest_up.name.replace(".up.sql", ".down.sql"))
+        if latest_down.is_file():
+            runner.run_sql(temp_db, latest_down.read_text(encoding="utf-8"), extra_pgoptions=pgopts)
+            runner.run_sql(temp_db, latest_up.read_text(encoding="utf-8"), extra_pgoptions=pgopts)
+            brin_after = int(
+                runner.run_sql(
+                    temp_db,
+                    "SELECT count(*) FROM pg_indexes WHERE indexname LIKE 'idx_%_created_at_brin';",
+                )
+            )
+            if brin_after < 5:
+                raise AssertionError(f"re-applying {latest_up.name} left only {brin_after} BRIN indexes")
+
+        elapsed = time.perf_counter() - t0
+        print(
+            f"[PASS] Replayed {len(migrations)} PostgreSQL migrations (000000..{latest_ver:06d}), "
+            f"verified BIGINT embeddings + BM25 + 000193/000194 invariants + down/re-up in {elapsed:.2f}s"
+        )
+        return 0
+    finally:
+        try:
+            runner.run_sql("postgres", f"DROP DATABASE IF EXISTS {temp_db} WITH (FORCE);")
+        except Exception:
+            try:
+                runner.run_sql("postgres", f"DROP DATABASE IF EXISTS {temp_db};")
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    sys.exit(main())

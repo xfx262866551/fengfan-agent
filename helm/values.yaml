@@ -368,6 +368,9 @@ postgresql:
     # -- Image tag
     tag: v0.25.11-pg17
 
+  # -- Maximum concurrent PostgreSQL connections (raised from default 100 for multi-replica app/worker pods)
+  maxConnections: 300
+
   # -- Resource requests and limits (ParadeDB pg_search + pgvector HNSW require >= 2Gi limit)
   resources:
     requests:
@@ -417,6 +420,10 @@ redis:
     repository: redis
     # -- Image tag
     tag: 7-alpine
+
+  # -- Memory ceiling (keep <= 80% of resources.limits.memory; noeviction protects Asynq queues & locks)
+  maxMemory: "200mb"
+  maxMemoryPolicy: "noeviction"
 
   # -- Resource requests and limits
   resources:
