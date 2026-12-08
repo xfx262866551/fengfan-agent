@@ -183,7 +183,7 @@ docker compose up -d
 
 > **Local Source Build / Air-Gapped / Production Overlay**:
 > - To build images locally from source, set `FENGFAN_IMAGE_REGISTRY=` (empty) in `.env` and run `docker compose up -d --build`. To skip embedded Rust toolchains for faster local builds, pass `WITH_ANYDOC=0 WITH_BROWSERSKILL=0`.
-> - For hardened production behind Caddy/Nginx ([deploy/Caddyfile.example](./deploy/Caddyfile.example), [deploy/nginx-ssl.conf.example](./deploy/nginx-ssl.conf.example)), layer the production overlay: `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`.
+> - For hardened production behind Caddy/Nginx ([deploy/Caddyfile.example](./deploy/Caddyfile.example), [deploy/nginx-ssl.conf.example](./deploy/nginx-ssl.conf.example)), append a >=16-byte `GRPC_AUTH_TOKEN=$(openssl rand -hex 16)` to `.env` (enforced by default in the production overlay) and run `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`.
 
 ### Option 2: Kubernetes Helm Chart
 

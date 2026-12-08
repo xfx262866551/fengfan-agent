@@ -309,6 +309,9 @@ docker compose up -d
 叠加 `docker-compose.prod.yml` 后，所有服务端口默认仅绑定 `127.0.0.1`（前端默认 `127.0.0.1:8081`、后端 `127.0.0.1:8080`），强制开启生产安全基线、容器内存/进程数限额与 50MB×5 日志轮转，交由宿主机 Caddy 或 Nginx 终结公网 HTTPS（示例模板见 [deploy/Caddyfile.example](./deploy/Caddyfile.example) 与 [deploy/nginx-ssl.conf.example](./deploy/nginx-ssl.conf.example)）：
 
 ```bash
+# 生产叠加默认开启 DocReader gRPC 强鉴权（DOCREADER_REQUIRE_AUTH=true），请先写入 >=16 字节 GRPC_AUTH_TOKEN
+echo "GRPC_AUTH_TOKEN=$(openssl rand -hex 16)" >> .env
+
 # 本地构建生产镜像并启动（如需直接拉取 GHCR 生产运行，可设置 FENGFAN_IMAGE_REGISTRY=ghcr.io/xfx262866551/ FENGFAN_PULL_POLICY=missing）
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
@@ -371,7 +374,8 @@ python scripts/verify-enterprise.py
 | `FENGFAN_IMAGE_REGISTRY` | `ghcr.io/xfx262866551/` | 镜像前缀；设为空走本地镜像名，内网可改私有 Harbor 前缀 |
 | `FENGFAN_VERSION` | `latest`（建议生产锁 `v1.3.1`） | 风帆自有镜像标签，与上游 `UPSTREAM_WEKNORA_VERSION` 独立隔离 |
 | `FRONTEND_PORT` / `APP_PORT` | `80` / `8080` | Docker Compose 宿主机 Web 与 API 映射端口 |
-| `DB_PASSWORD` / `REDIS_PASSWORD` | 生产请务必替换 | PostgreSQL 与 Redis 访问口令 |
+| `DB_PASSWORD` / `REDIS_PASSWORD` | 生产请务必替换 | PostgreSQL 与 Redis 访问口令（云 RDS 同步设 `DB_SSLMODE=require`） |
+| `GRPC_AUTH_TOKEN` | 生产叠加必填（`openssl rand -hex 16`） | App ↔ DocReader 共享 gRPC 鉴权令牌（≥16 字节，`docker-compose.prod.yml` 默认开启强校验） |
 | `STORAGE_TYPE` | `local`（支持 `minio` / `cos` / `tos` / `s3`） | 文档与产物文件存储后端 |
 | `WEKNORA_SANDBOX_DOCKER_ENABLED` | `false` | 是否启用 Docker 代码执行沙箱（默认关闭保安全） |
 
