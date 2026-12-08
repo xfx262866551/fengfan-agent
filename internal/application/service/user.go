@@ -148,12 +148,69 @@ func ValidateProductionSecrets(ginMode, rawJWTSecret, rawAESKey string) error {
 			len(rawAESKey),
 		)
 	}
-	return ValidateProductionStorageSecrets(
+	if err := ValidateProductionStorageSecrets(
 		ginMode,
 		os.Getenv("STORAGE_TYPE"),
 		os.Getenv("MINIO_ACCESS_KEY_ID"),
 		os.Getenv("MINIO_SECRET_ACCESS_KEY"),
+	); err != nil {
+		return err
+	}
+	return ValidateProductionInternalServiceAuth(
+		ginMode,
+		os.Getenv("GRPC_AUTH_TOKEN"),
+		os.Getenv("GRPC_TLS_ENABLED"),
+		os.Getenv("GRPC_TLS_CERT"),
+		os.Getenv("GRPC_TLS_KEY"),
+		os.Getenv("EVAL_RAGAS_API_KEY"),
 	)
+}
+
+// ValidateProductionInternalServiceAuth 校验生产模式（GIN_MODE=release）下内部服务鉴权与 TLS 配置：
+//   - 若配置了 GRPC_AUTH_TOKEN，则长度必须 >= 16 字节且不能是占位弱口令（与 DocReader 端对齐）；
+//   - 若启用了 GRPC_TLS_ENABLED=true，GRPC_TLS_CERT 与 GRPC_TLS_KEY 不能只配其一（半套 mTLS 配置直接 fail-fast）；
+//   - 若配置了 EVAL_RAGAS_API_KEY，则长度必须 >= 16 字节且不能是占位弱口令。
+func ValidateProductionInternalServiceAuth(
+	ginMode, grpcAuthToken, grpcTLSEnabled, grpcTLSCert, grpcTLSKey, evalRagasKey string,
+) error {
+	if !strings.EqualFold(strings.TrimSpace(ginMode), "release") {
+		return nil
+	}
+	if tok := strings.TrimSpace(grpcAuthToken); tok != "" {
+		if len(tok) < MinJWTSecretLength || isWeakInternalToken(tok) {
+			return fmt.Errorf(
+				"GRPC_AUTH_TOKEN must be a strong non-placeholder token of at least %d bytes in production (GIN_MODE=release)",
+				MinJWTSecretLength,
+			)
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(grpcTLSEnabled), "true") {
+		hasCert := strings.TrimSpace(grpcTLSCert) != ""
+		hasKey := strings.TrimSpace(grpcTLSKey) != ""
+		if hasCert != hasKey {
+			return errors.New(
+				"GRPC_TLS_CERT and GRPC_TLS_KEY must be configured together when GRPC_TLS_ENABLED=true in production (GIN_MODE=release)",
+			)
+		}
+	}
+	if key := strings.TrimSpace(evalRagasKey); key != "" {
+		if len(key) < MinJWTSecretLength || isWeakInternalToken(key) {
+			return fmt.Errorf(
+				"EVAL_RAGAS_API_KEY must be a strong non-placeholder token of at least %d bytes in production (GIN_MODE=release)",
+				MinJWTSecretLength,
+			)
+		}
+	}
+	return nil
+}
+
+func isWeakInternalToken(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	return strings.Contains(lower, "changeme") ||
+		strings.Contains(lower, "change-me") ||
+		strings.Contains(lower, "your-secret") ||
+		strings.Contains(lower, "your-token") ||
+		strings.Contains(lower, "replace-me")
 }
 
 // ValidateProductionStorageSecrets 校验生产模式对象存储凭据：

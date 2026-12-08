@@ -146,6 +146,36 @@ func TestValidateStartupSecurity(t *testing.T) {
 		t.Setenv("SYSTEM_AES_KEY", validAES)
 		require.NoError(t, ValidateStartupSecurityFromEnv())
 	})
+
+	t.Run("release mode rejects short or placeholder GRPC_AUTH_TOKEN, partial mTLS, and weak EVAL_RAGAS_API_KEY", func(t *testing.T) {
+		t.Setenv("STORAGE_TYPE", "local")
+		t.Setenv("GRPC_AUTH_TOKEN", "short-token")
+		err := ValidateStartupSecurity("release", validJWT, validAES)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "GRPC_AUTH_TOKEN")
+
+		t.Setenv("GRPC_AUTH_TOKEN", "your-secret-token-at-least-16-bytes")
+		err = ValidateStartupSecurity("release", validJWT, validAES)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "GRPC_AUTH_TOKEN")
+
+		t.Setenv("GRPC_AUTH_TOKEN", "prod-grpc-token-0123456789abcdef")
+		t.Setenv("GRPC_TLS_ENABLED", "true")
+		t.Setenv("GRPC_TLS_CERT", "/etc/docreader/tls/client.crt")
+		t.Setenv("GRPC_TLS_KEY", "")
+		err = ValidateStartupSecurity("release", validJWT, validAES)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "GRPC_TLS_CERT and GRPC_TLS_KEY")
+
+		t.Setenv("GRPC_TLS_KEY", "/etc/docreader/tls/client.key")
+		t.Setenv("EVAL_RAGAS_API_KEY", "changeme-ragas-secret-key")
+		err = ValidateStartupSecurity("release", validJWT, validAES)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "EVAL_RAGAS_API_KEY")
+
+		t.Setenv("EVAL_RAGAS_API_KEY", "prod-ragas-token-0123456789abcdef")
+		require.NoError(t, ValidateStartupSecurity("release", validJWT, validAES))
+	})
 }
 
 // 任务137/#3：测试 GIN_MODE=release 或 AUTO_MIGRATE_STRICT=true 时数据库迁移失败 fail-fast。

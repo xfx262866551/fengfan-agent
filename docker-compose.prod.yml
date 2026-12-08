@@ -42,8 +42,21 @@ services:
       - AUTO_RECOVER_DIRTY=${AUTO_RECOVER_DIRTY:-false}
       # 云托管 RDS 生产部署务必设为 require 或 verify-full；本地同宿主机容器内网可保持 disable
       - DB_SSLMODE=${DB_SSLMODE:-disable}
-      # 生产环境建议配置 >=16 字节 GRPC_AUTH_TOKEN，并配合下方 docreader DOCREADER_REQUIRE_AUTH=true 启用 gRPC 双向鉴权
+      # 生产环境建议配置 >=16 字节 GRPC_AUTH_TOKEN，并配合下方 docreader DOCREADER_REQUIRE_AUTH=true 及 GRPC_TLS_ENABLED=true 启用 gRPC 双向鉴权与 TLS/mTLS
+      # 证书可通过 scripts/gen-grpc-tls.sh 一键签发并通过额外挂载卷注入 /etc/docreader/tls
       - GRPC_AUTH_TOKEN=${GRPC_AUTH_TOKEN:-}
+      - GRPC_TLS_ENABLED=${GRPC_TLS_ENABLED:-false}
+      - GRPC_TLS_CERT=${GRPC_TLS_CERT:-}
+      - GRPC_TLS_KEY=${GRPC_TLS_KEY:-}
+      - GRPC_TLS_CA=${GRPC_TLS_CA:-}
+      - GRPC_TLS_SERVER_NAME=${GRPC_TLS_SERVER_NAME:-}
+      # 生产评测侧车共享令牌（>=16 字节强随机值，与下方 eval-ragas 保持一致）
+      - EVAL_RAGAS_API_KEY=${EVAL_RAGAS_API_KEY:-}
+      # 生产 SSRF 白名单默认留空，严禁放行 localhost / 127.0.0.1 / *.svc.cluster.local；仅按需填精确内部服务名
+      - SSRF_WHITELIST=${SSRF_WHITELIST:-}
+      - SSRF_WHITELIST_EXTRA=${SSRF_WHITELIST_EXTRA:-}
+      # 多副本生产环境必须使用共享对象存储（s3 / oss / cos / tos / obs / minio），禁止使用单机 local 盘
+      - STORAGE_TYPE=${STORAGE_TYPE:-local}
       - DISABLE_REGISTRATION=${DISABLE_REGISTRATION:-true}
       - WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED=${WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED:-true}
       - ENTERPRISE_ORG_STRUCTURE=${ENTERPRISE_ORG_STRUCTURE:-true}
@@ -84,6 +97,14 @@ services:
       - GRPC_AUTH_TOKEN=${GRPC_AUTH_TOKEN:-}
       # 生产强制 gRPC Token 鉴权（缺省开启；若仅在隔离私网单机试跑且暂未配置 GRPC_AUTH_TOKEN 可显式置 false）
       - DOCREADER_REQUIRE_AUTH=${DOCREADER_REQUIRE_AUTH:-true}
+      # 生产推荐同时开启 gRPC TLS / mTLS（使用 scripts/gen-grpc-tls.sh 签发证书并只读挂载至 /etc/docreader/tls）
+      - GRPC_TLS_ENABLED=${GRPC_TLS_ENABLED:-false}
+      - GRPC_TLS_CERT=${GRPC_TLS_CERT:-}
+      - GRPC_TLS_KEY=${GRPC_TLS_KEY:-}
+      - GRPC_TLS_CA=${GRPC_TLS_CA:-}
+      - GRPC_MTLS_REQUIRE_CLIENT_CERT=${GRPC_MTLS_REQUIRE_CLIENT_CERT:-false}
+      - SSRF_WHITELIST=${SSRF_WHITELIST:-}
+      - SSRF_WHITELIST_EXTRA=${SSRF_WHITELIST_EXTRA:-}
     logging: *default-logging
     mem_limit: ${DOCREADER_MEM_LIMIT:-4g}
     pids_limit: ${DOCREADER_PIDS_LIMIT:-512}
@@ -262,6 +283,8 @@ services:
     pull_policy: build
     ports: !override
       - "${EVAL_RAGAS_BIND:-127.0.0.1}:${EVAL_RAGAS_PORT:-8022}:8022"
+    environment:
+      - EVAL_RAGAS_API_KEY=${EVAL_RAGAS_API_KEY:-}
     logging: *default-logging
     mem_limit: ${EVAL_RAGAS_MEM_LIMIT:-2g}
     pids_limit: ${EVAL_RAGAS_PIDS_LIMIT:-512}
