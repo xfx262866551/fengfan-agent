@@ -640,7 +640,7 @@ networkPolicy:
   allowAllNamespacesFromIngress: false
 
 podDisruptionBudget:
-  # -- Enable PodDisruptionBudgets for stateless components (app, frontend, docreader)
+  # -- Enable PodDisruptionBudgets for stateless multi-replica components (app, worker, frontend, docreader)
   enabled: false
   minAvailable: 1
   # maxUnavailable: 1
@@ -659,3 +659,111 @@ migrationJob:
     limits:
       cpu: 500m
       memory: 512Mi
+
+# -----------------------------------------------------------------------------
+# Architecture #1a: Opt-in Multi-Role Split (api / worker / scheduler) & CronJobs
+# -----------------------------------------------------------------------------
+roleSplit:
+  # -- Split monolith `app` (WEKNORA_ROLE=all) into stateless `app` (api),
+  # dedicated `worker` (Asynq queues), and dedicated `scheduler` (periodic loops + IM gateways).
+  # Requires object storage (dataFiles.persistence.enabled=false) or ReadWriteMany PVC.
+  enabled: false
+  worker:
+    enabled: true
+    replicaCount: 2
+    terminationGracePeriodSeconds: 90
+    strategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxSurge: 1
+        maxUnavailable: 0
+    resources:
+      requests:
+        cpu: 500m
+        memory: 512Mi
+      limits:
+        cpu: 2000m
+        memory: 2Gi
+    startupProbe:
+      httpGet:
+        path: /health
+        port: http
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 30
+    livenessProbe:
+      httpGet:
+        path: /health
+        port: http
+      initialDelaySeconds: 30
+      periodSeconds: 15
+      timeoutSeconds: 5
+      failureThreshold: 3
+    readinessProbe:
+      httpGet:
+        path: /health/ready
+        port: http
+      initialDelaySeconds: 15
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 3
+    # -- Scalar env overrides merged on top of app.env (no duplicate keys)
+    env: {}
+    extraEnv: []
+    podAnnotations: {}
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  scheduler:
+    enabled: true
+    replicaCount: 1
+    terminationGracePeriodSeconds: 60
+    resources:
+      requests:
+        cpu: 250m
+        memory: 256Mi
+      limits:
+        cpu: 1000m
+        memory: 1Gi
+    startupProbe:
+      httpGet:
+        path: /health
+        port: http
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 30
+    livenessProbe:
+      httpGet:
+        path: /health
+        port: http
+      initialDelaySeconds: 30
+      periodSeconds: 15
+      timeoutSeconds: 5
+      failureThreshold: 3
+    readinessProbe:
+      httpGet:
+        path: /health/ready
+        port: http
+      initialDelaySeconds: 15
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 3
+    # -- Scalar env overrides merged on top of app.env (no duplicate keys)
+    env: {}
+    extraEnv: []
+    podAnnotations: {}
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+
+cronJobs:
+  # -- Optional Kubernetes batch/v1 CronJobs for scheduled operational tasks
+  enabled: false
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  restartPolicy: OnFailure
+  # Each entry supports: name, schedule, image, command, args, activeDeadlineSeconds,
+  # concurrencyPolicy, restartPolicy, successfulJobsHistoryLimit, failedJobsHistoryLimit,
+  # env, resources, nodeSelector, tolerations, affinity
+  jobs: []

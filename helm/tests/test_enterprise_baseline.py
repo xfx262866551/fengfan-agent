@@ -77,6 +77,8 @@ class EnterpriseBaselineStaticTests(unittest.TestCase):
         self.assertIn('"nginx.ingress.kubernetes.io/proxy-buffering" "off"', ingress_tpl)
 
         app_tpl = (CHART / "templates" / "app.yaml").read_text(encoding="utf-8")
+        self.assertIn('include "weknora.app.commonEnv"', app_tpl)
+        helpers_tpl = (CHART / "templates" / "_helpers.tpl").read_text(encoding="utf-8")
         for key in (
             "DISABLE_REGISTRATION",
             "ENTERPRISE_AGENT_INPUT_FILTER",
@@ -89,7 +91,7 @@ class EnterpriseBaselineStaticTests(unittest.TestCase):
             "ENTERPRISE_GRAPH_HYBRID_RETRIEVAL",
             "ENTERPRISE_EVAL_CONSOLE",
         ):
-            self.assertIn(f"- name: {key}", app_tpl)
+            self.assertIn(f'"{key}"', helpers_tpl)
 
         pg_tpl = (CHART / "templates" / "postgres.yaml").read_text(encoding="utf-8")
         self.assertNotIn("$(POSTGRES_USER)", pg_tpl)
@@ -143,6 +145,47 @@ class EnterpriseBaselineStaticTests(unittest.TestCase):
         prod_compose_raw = (CHART.parent / "docker-compose.prod.yml").read_text(encoding="utf-8").replace("!override", "")
         prod_compose = yaml.safe_load(prod_compose_raw)
         self.assertIn("stop_grace_period", prod_compose["services"]["app"])
+
+    def test_p2_01_role_split_and_cronjob_templates_static(self) -> None:
+        values = yaml.safe_load((CHART / "values.yaml").read_text(encoding="utf-8"))
+        self.assertFalse(values["roleSplit"]["enabled"])
+        self.assertEqual(values["roleSplit"]["worker"]["replicaCount"], 2)
+        self.assertEqual(values["roleSplit"]["worker"]["terminationGracePeriodSeconds"], 90)
+        self.assertEqual(values["roleSplit"]["scheduler"]["replicaCount"], 1)
+        self.assertFalse(values["cronJobs"]["enabled"])
+        self.assertEqual(values["cronJobs"]["concurrencyPolicy"], "Forbid")
+
+        helpers_tpl = (CHART / "templates" / "_helpers.tpl").read_text(encoding="utf-8")
+        self.assertIn('define "weknora.app.commonEnv"', helpers_tpl)
+        self.assertIn('define "weknora.roleSplit.validateStorage"', helpers_tpl)
+        self.assertIn("WEKNORA_ROLE", helpers_tpl)
+        self.assertIn("WEKNORA_MULTI_REPLICA", helpers_tpl)
+
+        worker_tpl = (CHART / "templates" / "worker.yaml").read_text(encoding="utf-8")
+        self.assertIn('"role" "worker"', worker_tpl)
+        self.assertIn('"forceAutoMigrateFalse" true', worker_tpl)
+        self.assertIn('include "weknora.roleSplit.validateStorage"', worker_tpl)
+
+        sched_tpl = (CHART / "templates" / "scheduler.yaml").read_text(encoding="utf-8")
+        self.assertIn('"role" "scheduler"', sched_tpl)
+        self.assertIn("type: Recreate", sched_tpl)
+        self.assertIn('"forceAutoMigrateFalse" true', sched_tpl)
+        self.assertIn("replicaCount must be <= 1", sched_tpl)
+
+        cron_tpl = (CHART / "templates" / "cronjob.yaml").read_text(encoding="utf-8")
+        self.assertIn("kind: CronJob", cron_tpl)
+        self.assertIn("concurrencyPolicy:", cron_tpl)
+        self.assertIn("nodeSelector:\n            {{- toYaml . | nindent 12 }}", cron_tpl)
+        self.assertIn("affinity:\n            {{- toYaml . | nindent 12 }}", cron_tpl)
+        self.assertIn("tolerations:\n            {{- toYaml . | nindent 12 }}", cron_tpl)
+
+        pdb_tpl = (CHART / "templates" / "pdb.yaml").read_text(encoding="utf-8")
+        self.assertIn("weknora.fullname", pdb_tpl)
+        self.assertIn("-worker", pdb_tpl)
+
+        np_tpl = (CHART / "templates" / "networkpolicy.yaml").read_text(encoding="utf-8")
+        for comp in ('"worker"', '"scheduler"', '"cronjob"'):
+            self.assertIn(comp, np_tpl)
 
 
 @unittest.skipUnless(HELM_BIN, "helm CLI not installed on PATH")
@@ -313,6 +356,121 @@ class EnterpriseBaselineRenderTests(unittest.TestCase):
         ext_app = next(d for d in ext_docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "audit-weknora-app")
         ext_app_vals = {e["name"]: e.get("value") for e in ext_app["spec"]["template"]["spec"]["containers"][0]["env"] if "value" in e}
         self.assertEqual(ext_app_vals["AUTO_MIGRATE"], "false")
+
+    def test_p2_01_role_split_and_cronjobs_render(self) -> None:
+        # P2-01: roleSplit with RWO persistence must fail fast.
+        bad_rwo = subprocess.run(
+            [
+                HELM_BIN, "template", "audit", str(CHART),
+                "--namespace", "audit",
+                "--set", "secrets.existingSecret=fixture-secret",
+                "--set", "roleSplit.enabled=true",
+                "--set", "dataFiles.persistence.enabled=true",
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(bad_rwo.returncode, 0)
+        self.assertIn("ReadWriteOnce", bad_rwo.stderr)
+
+        # P2-01: roleSplit with persistence disabled + STORAGE_TYPE=local must fail fast (emptyDir data loss).
+        bad_local = subprocess.run(
+            [
+                HELM_BIN, "template", "audit", str(CHART),
+                "--namespace", "audit",
+                "--set", "secrets.existingSecret=fixture-secret",
+                "--set", "roleSplit.enabled=true",
+                "--set", "dataFiles.persistence.enabled=false",
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(bad_local.returncode, 0)
+        self.assertIn("STORAGE_TYPE != local", bad_local.stderr)
+
+        # P2-01: scheduler.replicaCount > 1 must fail fast.
+        bad_sched = subprocess.run(
+            [
+                HELM_BIN, "template", "audit", str(CHART),
+                "--namespace", "audit",
+                "--set", "secrets.existingSecret=fixture-secret",
+                "--set", "roleSplit.enabled=true",
+                "--set", "dataFiles.persistence.enabled=false",
+                "--set", "app.env.STORAGE_TYPE=s3",
+                "--set", "roleSplit.scheduler.replicaCount=2",
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(bad_sched.returncode, 0)
+        self.assertIn("replicaCount must be <= 1", bad_sched.stderr)
+
+        docs = self.render_docs(
+            "--set", "roleSplit.enabled=true",
+            "--set", "dataFiles.persistence.enabled=false",
+            "--set", "app.replicaCount=2",
+            "--set", "app.env.STORAGE_TYPE=s3",
+            "--set", "app.env.ENABLE_DEMO_SEED=true",
+            "--set", "app.extraEnv[0].name=AUTO_MIGRATE",
+            "--set-string", "app.extraEnv[0].value=true",
+            "--set", "roleSplit.worker.env.ENABLE_DEMO_SEED=false",
+            "--set", "roleSplit.worker.extraEnv[0].name=CONCURRENCY_POOL_SIZE",
+            "--set-string", "roleSplit.worker.extraEnv[0].value=20",
+            "--set", "podDisruptionBudget.enabled=true",
+            "--set", "networkPolicy.enabled=true",
+            "--set", "cronJobs.enabled=true",
+            "--set", "cronJobs.jobs[0].name=ready-probe",
+            "--set", "cronJobs.jobs[0].schedule=*/15 * * * *",
+            "--set", "cronJobs.jobs[0].successfulJobsHistoryLimit=0",
+            "--set", "cronJobs.jobs[0].failedJobsHistoryLimit=0",
+            "--set", "cronJobs.jobs[0].nodeSelector.pool=ops",
+            "--set", "cronJobs.jobs[0].tolerations[0].key=dedicated",
+            "--set", "cronJobs.jobs[0].tolerations[0].operator=Equal",
+            "--set", "cronJobs.jobs[0].tolerations[0].value=ops",
+            "--set", "cronJobs.jobs[0].command[0]=/bin/sh",
+            "--set", "cronJobs.jobs[0].command[1]=-c",
+            "--set", "cronJobs.jobs[0].command[2]=echo ok",
+        )
+        by_kind_name = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+        app_dep = by_kind_name[("Deployment", "audit-weknora-app")]
+        worker_dep = by_kind_name[("Deployment", "audit-weknora-worker")]
+        sched_dep = by_kind_name[("Deployment", "audit-weknora-scheduler")]
+        cron_job = by_kind_name[("CronJob", "audit-weknora-cron-ready-probe")]
+
+        def env_dict_unique(spec_container):
+            names = [e["name"] for e in spec_container["env"]]
+            self.assertEqual(len(names), len(set(names)), f"duplicate env keys: {names}")
+            return {e["name"]: e.get("value") for e in spec_container["env"]}
+
+        app_env = env_dict_unique(app_dep["spec"]["template"]["spec"]["containers"][0])
+        worker_env = env_dict_unique(worker_dep["spec"]["template"]["spec"]["containers"][0])
+        sched_env = env_dict_unique(sched_dep["spec"]["template"]["spec"]["containers"][0])
+        cron_env = env_dict_unique(cron_job["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0])
+
+        self.assertEqual(app_env["WEKNORA_ROLE"], "api")
+        self.assertEqual(app_env["WEKNORA_MULTI_REPLICA"], "true")
+        self.assertEqual(worker_env["WEKNORA_ROLE"], "worker")
+        self.assertEqual(worker_env["AUTO_MIGRATE"], "false")
+        self.assertEqual(worker_env["CONCURRENCY_POOL_SIZE"], "20")
+        self.assertEqual(worker_env["ENABLE_DEMO_SEED"], "false")
+        self.assertEqual(sched_env["WEKNORA_ROLE"], "scheduler")
+        self.assertEqual(sched_env["AUTO_MIGRATE"], "false")
+        self.assertEqual(cron_env["AUTO_MIGRATE"], "false")
+        self.assertEqual(sched_dep["spec"]["strategy"]["type"], "Recreate")
+        self.assertEqual(cron_job["spec"]["concurrencyPolicy"], "Forbid")
+        self.assertEqual(cron_job["spec"]["successfulJobsHistoryLimit"], 0)
+        self.assertEqual(cron_job["spec"]["failedJobsHistoryLimit"], 0)
+        cron_pod_spec = cron_job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+        self.assertEqual(cron_pod_spec["nodeSelector"], {"pool": "ops"})
+        self.assertEqual(cron_pod_spec["tolerations"][0]["key"], "dedicated")
+
+        pdb_names = sorted(d["metadata"]["name"] for d in docs if d["kind"] == "PodDisruptionBudget")
+        self.assertEqual(pdb_names, ["audit-weknora-app", "audit-weknora-worker"])
+
+        pg_np = by_kind_name[("NetworkPolicy", "audit-weknora-postgres")]
+        pg_comps = {
+            peer["podSelector"]["matchLabels"]["app.kubernetes.io/component"]
+            for peer in pg_np["spec"]["ingress"][0]["from"]
+            if "podSelector" in peer
+        }
+        self.assertTrue({"app", "worker", "scheduler", "cronjob", "migration"}.issubset(pg_comps))
 
 
 if __name__ == "__main__":

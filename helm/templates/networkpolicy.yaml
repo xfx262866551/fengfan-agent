@@ -28,6 +28,15 @@ spec:
               {{- include "weknora.componentSelectorLabels" (dict "component" "app" "context" .) | nindent 14 }}
         - podSelector:
             matchLabels:
+              {{- include "weknora.componentSelectorLabels" (dict "component" "worker" "context" .) | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "weknora.componentSelectorLabels" (dict "component" "scheduler" "context" .) | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "weknora.componentSelectorLabels" (dict "component" "cronjob" "context" .) | nindent 14 }}
+        - podSelector:
+            matchLabels:
               {{- include "weknora.componentSelectorLabels" (dict "component" "migration" "context" .) | nindent 14 }}
       ports:
         - protocol: TCP
@@ -53,6 +62,15 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "weknora.componentSelectorLabels" (dict "component" "app" "context" .) | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "weknora.componentSelectorLabels" (dict "component" "worker" "context" .) | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "weknora.componentSelectorLabels" (dict "component" "scheduler" "context" .) | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "weknora.componentSelectorLabels" (dict "component" "cronjob" "context" .) | nindent 14 }}
       ports:
         - protocol: TCP
           port: 6379
@@ -77,6 +95,12 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "weknora.componentSelectorLabels" (dict "component" "app" "context" .) | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "weknora.componentSelectorLabels" (dict "component" "worker" "context" .) | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "weknora.componentSelectorLabels" (dict "component" "scheduler" "context" .) | nindent 14 }}
       ports:
         - protocol: TCP
           port: 50051
@@ -101,6 +125,12 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "weknora.componentSelectorLabels" (dict "component" "app" "context" .) | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "weknora.componentSelectorLabels" (dict "component" "worker" "context" .) | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "weknora.componentSelectorLabels" (dict "component" "scheduler" "context" .) | nindent 14 }}
       ports:
         - protocol: TCP
           port: 7474
@@ -130,6 +160,15 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "weknora.componentSelectorLabels" (dict "component" "app" "context" .) | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "weknora.componentSelectorLabels" (dict "component" "worker" "context" .) | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "weknora.componentSelectorLabels" (dict "component" "scheduler" "context" .) | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "weknora.componentSelectorLabels" (dict "component" "cronjob" "context" .) | nindent 14 }}
         {{- if and (not (empty .Values.networkPolicy.ingressNamespaceSelector)) (not (empty .Values.networkPolicy.ingressPodSelector)) }}
         - namespaceSelector:
             {{- toYaml .Values.networkPolicy.ingressNamespaceSelector | nindent 12 }}

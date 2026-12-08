@@ -2,7 +2,7 @@
 Copyright 2025 Tencent
 SPDX-License-Identifier: MIT
 
-Optional PodDisruptionBudgets for stateless components (app, frontend, docreader).
+Optional PodDisruptionBudgets for stateless multi-replica components (app, worker, frontend, docreader).
 */}}
 {{- if (.Values.podDisruptionBudget).enabled }}
 {{- $pdb := .Values.podDisruptionBudget }}
@@ -27,6 +27,30 @@ spec:
   selector:
     matchLabels:
       {{- include "weknora.componentSelectorLabels" (dict "component" $comp "context" $) | nindent 6 }}
+{{- end }}
+{{- end }}
+{{- $roleSplit := .Values.roleSplit | default dict }}
+{{- $worker := $roleSplit.worker | default dict }}
+{{- if and $roleSplit.enabled $worker.enabled }}
+{{- $workerReplicas := int ($worker.replicaCount | default 1) }}
+{{- if gt $workerReplicas 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "weknora.fullname" . }}-worker
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "weknora.componentLabels" (dict "component" "worker" "context" .) | nindent 4 }}
+spec:
+  {{- if hasKey $pdb "maxUnavailable" }}
+  maxUnavailable: {{ $pdb.maxUnavailable }}
+  {{- else }}
+  minAvailable: {{ $pdb.minAvailable | default 1 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "weknora.componentSelectorLabels" (dict "component" "worker" "context" .) | nindent 6 }}
 {{- end }}
 {{- end }}
 {{- end }}

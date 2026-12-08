@@ -1,0 +1,111 @@
+{{/*
+Copyright 2025 Tencent
+SPDX-License-Identifier: MIT
+
+Optional WeKnora Background Worker Deployment (WEKNORA_ROLE=worker).
+Enabled when roleSplit.enabled=true and roleSplit.worker.enabled=true.
+Runs Asynq document ingestion/enrichment/wiki queues plus /health, /health/ready, /metrics.
+*/}}
+{{- $roleSplit := .Values.roleSplit | default dict }}
+{{- $worker := $roleSplit.worker | default dict }}
+{{- if and $roleSplit.enabled $worker.enabled }}
+{{- include "weknora.roleSplit.validateStorage" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "weknora.fullname" . }}-worker
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "weknora.componentLabels" (dict "component" "worker" "context" .) | nindent 4 }}
+spec:
+  replicas: {{ $worker.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "weknora.componentSelectorLabels" (dict "component" "worker" "context" .) | nindent 6 }}
+  strategy:
+    {{- $strategy := $worker.strategy | default dict }}
+    {{- $strategyType := $strategy.type | default "RollingUpdate" }}
+    {{- if not (has $strategyType (list "RollingUpdate" "Recreate")) }}
+    {{- fail "roleSplit.worker.strategy.type must be RollingUpdate or Recreate" }}
+    {{- end }}
+    type: {{ $strategyType }}
+    {{- if eq $strategyType "RollingUpdate" }}
+    rollingUpdate:
+      {{- toYaml ($strategy.rollingUpdate | default (dict "maxSurge" 1 "maxUnavailable" 0)) | nindent 6 }}
+    {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "weknora.componentSelectorLabels" (dict "component" "worker" "context" .) | nindent 8 }}
+      {{- with $worker.podAnnotations | default .Values.app.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "weknora.imagePullSecrets" . | nindent 6 }}
+      serviceAccountName: {{ include "weknora.serviceAccountName" . }}
+      {{- with .Values.app.podSecurityContext | default .Values.global.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if and (not (kindIs "invalid" $worker.terminationGracePeriodSeconds)) (ne (toString $worker.terminationGracePeriodSeconds) "") }}
+      terminationGracePeriodSeconds: {{ int $worker.terminationGracePeriodSeconds }}
+      {{- end }}
+      containers:
+        - name: worker
+          image: {{ include "weknora.app.image" . }}
+          imagePullPolicy: {{ .Values.app.image.pullPolicy }}
+          {{- with .Values.app.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - containerPort: 8080
+              name: http
+              protocol: TCP
+          env:
+            {{- include "weknora.app.commonEnv" (dict "context" . "role" "worker" "forceAutoMigrateFalse" true "roleEnv" $worker.env "extraEnv" $worker.extraEnv) | nindent 12 }}
+          volumeMounts:
+            - name: data-files
+              mountPath: /data/files
+            {{- with .Values.app.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          resources:
+            {{- toYaml ($worker.resources | default .Values.app.resources) | nindent 12 }}
+          {{- with $worker.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $worker.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $worker.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: data-files
+          {{- if .Values.dataFiles.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.dataFiles.persistence.existingClaim | default (printf "%s-data-files" (include "weknora.fullname" .)) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- with .Values.app.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $worker.nodeSelector | default .Values.app.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $worker.affinity | default .Values.app.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $worker.tolerations | default .Values.app.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

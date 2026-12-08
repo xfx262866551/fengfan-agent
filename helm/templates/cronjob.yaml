@@ -1,0 +1,106 @@
+{{/*
+Copyright 2025 Tencent
+SPDX-License-Identifier: MIT
+
+Optional Kubernetes batch/v1 CronJobs for scheduled operational tasks
+(e.g., maintenance probes, retention triggers, or external backup scripts).
+*/}}
+{{- $cronJobs := .Values.cronJobs | default dict }}
+{{- $migJob := .Values.migrationJob | default dict }}
+{{- if and $cronJobs.enabled $cronJobs.jobs }}
+{{- range $job := $cronJobs.jobs }}
+{{- if not $job.name }}
+{{- fail "cronJobs.jobs[].name is required" }}
+{{- end }}
+{{- if not $job.schedule }}
+{{- fail (printf "cronJobs.jobs[%s].schedule is required" $job.name) }}
+{{- end }}
+{{- if not $job.command }}
+{{- fail (printf "cronJobs.jobs[%s].command is required" $job.name) }}
+{{- end }}
+{{- $succLimit := 3 }}
+{{- if and (hasKey $cronJobs "successfulJobsHistoryLimit") (not (kindIs "invalid" $cronJobs.successfulJobsHistoryLimit)) }}
+{{- $succLimit = int $cronJobs.successfulJobsHistoryLimit }}
+{{- end }}
+{{- if and (hasKey $job "successfulJobsHistoryLimit") (not (kindIs "invalid" $job.successfulJobsHistoryLimit)) }}
+{{- $succLimit = int $job.successfulJobsHistoryLimit }}
+{{- end }}
+{{- $failLimit := 3 }}
+{{- if and (hasKey $cronJobs "failedJobsHistoryLimit") (not (kindIs "invalid" $cronJobs.failedJobsHistoryLimit)) }}
+{{- $failLimit = int $cronJobs.failedJobsHistoryLimit }}
+{{- end }}
+{{- if and (hasKey $job "failedJobsHistoryLimit") (not (kindIs "invalid" $job.failedJobsHistoryLimit)) }}
+{{- $failLimit = int $job.failedJobsHistoryLimit }}
+{{- end }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ printf "%s-cron-%s" (include "weknora.fullname" $) $job.name | trunc 52 | trimSuffix "-" }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "weknora.componentLabels" (dict "component" "cronjob" "context" $) | nindent 4 }}
+spec:
+  schedule: {{ $job.schedule | quote }}
+  concurrencyPolicy: {{ $job.concurrencyPolicy | default $cronJobs.concurrencyPolicy | default "Forbid" }}
+  successfulJobsHistoryLimit: {{ $succLimit }}
+  failedJobsHistoryLimit: {{ $failLimit }}
+  jobTemplate:
+    spec:
+      {{- if $job.activeDeadlineSeconds }}
+      activeDeadlineSeconds: {{ int $job.activeDeadlineSeconds }}
+      {{- end }}
+      template:
+        metadata:
+          labels:
+            {{- include "weknora.componentSelectorLabels" (dict "component" "cronjob" "context" $) | nindent 12 }}
+        spec:
+          {{- include "weknora.imagePullSecrets" $ | nindent 10 }}
+          serviceAccountName: {{ include "weknora.serviceAccountName" $ }}
+          restartPolicy: {{ $job.restartPolicy | default $cronJobs.restartPolicy | default "OnFailure" }}
+          {{- with $.Values.app.podSecurityContext | default $.Values.global.podSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: {{ $job.name | trunc 63 | trimSuffix "-" }}
+              image: {{ $job.image | default (include "weknora.app.image" $) }}
+              imagePullPolicy: {{ $.Values.app.image.pullPolicy }}
+              {{- with $.Values.app.securityContext }}
+              securityContext:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              command:
+                {{- toYaml $job.command | nindent 16 }}
+              {{- with $job.args }}
+              args:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              env:
+                {{- include "weknora.app.commonEnv" (dict "context" $ "role" "scheduler" "forceAutoMigrateFalse" true "extraEnv" ($job.env | default (list))) | nindent 16 }}
+              {{- with $.Values.app.extraVolumeMounts }}
+              volumeMounts:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              {{- with $job.resources | default $migJob.resources }}
+              resources:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+          {{- with $.Values.app.extraVolumes }}
+          volumes:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $job.nodeSelector | default $.Values.app.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $job.affinity | default $.Values.app.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $job.tolerations | default $.Values.app.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}
+{{- end }}
