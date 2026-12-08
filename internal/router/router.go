@@ -357,7 +357,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 	}
 	// S1: 外部 Webhook 触发端点走独立 X-Workflow-Secret 常量时间鉴权，必须在全局 Auth 之前挂载。
 	if params.AgentWorkflowHandler != nil {
-		RegisterAgentWorkflowPublicRoutes(r, params.AgentWorkflowHandler)
+		RegisterAgentWorkflowPublicRoutesWithRedis(r, params.AgentWorkflowHandler, params.RedisClient)
 	}
 
 	// 认证中间件（任务157/A83：接入用户令牌吊销水位检查）

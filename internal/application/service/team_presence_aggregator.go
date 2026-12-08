@@ -114,7 +114,21 @@ func (s *PresenceSubscriber) closeOnce() {
 	close(s.Ch)
 }
 
-const presencePubSubChannel = "weknora:office:presence:v1"
+const (
+	presencePubSubChannel       = "weknora:office:presence:v1"
+	presenceRedisStateKeyPrefix = "weknora:office:presence:state:"
+	presenceRedisSeenKeyPrefix  = "weknora:office:presence:lastseen:"
+	presenceRedisFocusKey       = "weknora:office:presence:focus"
+	presenceRedisStateTTL       = 15 * time.Minute
+	presenceRedisFocusTTL       = 24 * time.Hour
+)
+
+type presenceRedisRecord struct {
+	Status     types.OfficePresenceStatus `json:"status"`
+	TopicLabel string                     `json:"topic_label,omitempty"`
+	SinceNS    int64                      `json:"since_ns"`
+	UpdatedNS  int64                      `json:"updated_ns"`
+}
 
 type presenceClusterMessage struct {
 	Origin     string                        `json:"origin"`
@@ -145,12 +159,14 @@ type TeamPresenceAggregator struct {
 	// stateSeq 单调递增，任何工作态/在线活跃度/订阅/通知变更时推进，供快照合并缓存精准失效。
 	stateSeq atomic.Uint64
 	// lastSeen 记录人类员工最近活跃请求时间；每用户 60s 最多写一次。
-	lastSeen    map[string]time.Time
-	focusByUser map[string]bool
-	seq         uint64
-	instanceID  string
-	redis       *redis.Client
-	bridgeOnce  sync.Once
+	lastSeen        map[string]time.Time
+	focusByUser     map[string]bool
+	hydratedTenants map[uint64]bool
+	focusHydrated   bool
+	seq             uint64
+	instanceID      string
+	redis           *redis.Client
+	bridgeOnce      sync.Once
 }
 
 // NewTeamPresenceAggregatorForContainer 构造聚合器（容器用；无外部依赖）。
@@ -162,6 +178,7 @@ func NewTeamPresenceAggregatorForContainer() *TeamPresenceAggregator {
 		subscriberCount: make(map[string]int),
 		lastSeen:        make(map[string]time.Time),
 		focusByUser:     make(map[string]bool),
+		hydratedTenants: make(map[uint64]bool),
 		now:             time.Now,
 		instanceID:      uuid.NewString(),
 	}
@@ -176,8 +193,176 @@ func (a *TeamPresenceAggregator) SetRedisClient(rdb *redis.Client) {
 	}
 	a.mu.Lock()
 	a.redis = rdb
+	a.hydratedTenants = make(map[uint64]bool)
+	a.focusHydrated = false
 	if a.instanceID == "" {
 		a.instanceID = uuid.NewString()
+	}
+	a.mu.Unlock()
+}
+
+func (a *TeamPresenceAggregator) persistEntryToRedis(tenantID uint64, userID string, entry presenceEntry) {
+	a.mu.RLock()
+	rdb := a.redis
+	a.mu.RUnlock()
+	if rdb == nil || tenantID == 0 || userID == "" {
+		return
+	}
+	raw, err := json.Marshal(presenceRedisRecord{
+		Status:     entry.status,
+		TopicLabel: entry.topicLabel,
+		SinceNS:    entry.since.UnixNano(),
+		UpdatedNS:  entry.updatedAt.UnixNano(),
+	})
+	if err != nil {
+		return
+	}
+	rctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	stateKey := presenceRedisStateKeyPrefix + strconvUint(tenantID)
+	seenKey := presenceRedisSeenKeyPrefix + strconvUint(tenantID)
+	pipe := rdb.Pipeline()
+	pipe.HSet(rctx, stateKey, userID, raw)
+	pipe.Expire(rctx, stateKey, presenceRedisStateTTL)
+	pipe.HSet(rctx, seenKey, userID, strconvUint(uint64(entry.updatedAt.UnixNano())))
+	pipe.Expire(rctx, seenKey, presenceRedisStateTTL)
+	_, _ = pipe.Exec(rctx)
+}
+
+func (a *TeamPresenceAggregator) persistLastSeenToRedis(tenantID uint64, userID string, at time.Time) {
+	a.mu.RLock()
+	rdb := a.redis
+	a.mu.RUnlock()
+	if rdb == nil || tenantID == 0 || userID == "" {
+		return
+	}
+	rctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	seenKey := presenceRedisSeenKeyPrefix + strconvUint(tenantID)
+	pipe := rdb.Pipeline()
+	pipe.HSet(rctx, seenKey, userID, strconvUint(uint64(at.UnixNano())))
+	pipe.Expire(rctx, seenKey, presenceRedisStateTTL)
+	_, _ = pipe.Exec(rctx)
+}
+
+func (a *TeamPresenceAggregator) persistFocusToRedis(userID string, focus bool) {
+	a.mu.RLock()
+	rdb := a.redis
+	a.mu.RUnlock()
+	if rdb == nil || userID == "" {
+		return
+	}
+	rctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	if focus {
+		pipe := rdb.Pipeline()
+		pipe.HSet(rctx, presenceRedisFocusKey, userID, "1")
+		pipe.Expire(rctx, presenceRedisFocusKey, presenceRedisFocusTTL)
+		_, _ = pipe.Exec(rctx)
+	} else {
+		_ = rdb.HDel(rctx, presenceRedisFocusKey, userID).Err()
+	}
+}
+
+func (a *TeamPresenceAggregator) ensureTenantHydrated(tenantID uint64) {
+	if a == nil || tenantID == 0 {
+		return
+	}
+	a.mu.RLock()
+	rdb := a.redis
+	done := a.hydratedTenants != nil && a.hydratedTenants[tenantID]
+	a.mu.RUnlock()
+	if rdb == nil || done {
+		return
+	}
+
+	rctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	stateMap, errState := rdb.HGetAll(rctx, presenceRedisStateKeyPrefix+strconvUint(tenantID)).Result()
+	seenMap, errSeen := rdb.HGetAll(rctx, presenceRedisSeenKeyPrefix+strconvUint(tenantID)).Result()
+	if errState != nil && errSeen != nil {
+		return
+	}
+
+	a.mu.Lock()
+	if a.hydratedTenants == nil {
+		a.hydratedTenants = make(map[uint64]bool)
+	}
+	if !a.hydratedTenants[tenantID] {
+		for uid, raw := range stateMap {
+			var rec presenceRedisRecord
+			if json.Unmarshal([]byte(raw), &rec) != nil || rec.UpdatedNS <= 0 {
+				continue
+			}
+			key := presenceKey(tenantID, uid)
+			updated := time.Unix(0, rec.UpdatedNS)
+			if cur := a.entries[key]; cur == nil || updated.After(cur.updatedAt) {
+				since := updated
+				if rec.SinceNS > 0 {
+					since = time.Unix(0, rec.SinceNS)
+				}
+				a.entries[key] = &presenceEntry{
+					userID:     uid,
+					tenantID:   tenantID,
+					status:     rec.Status,
+					topicLabel: rec.TopicLabel,
+					since:      since,
+					updatedAt:  updated,
+				}
+			}
+		}
+		for uid, rawNS := range seenMap {
+			var ns uint64
+			for i := 0; i < len(rawNS); i++ {
+				if rawNS[i] < '0' || rawNS[i] > '9' {
+					ns = 0
+					break
+				}
+				ns = ns*10 + uint64(rawNS[i]-'0')
+			}
+			if ns == 0 {
+				continue
+			}
+			key := presenceKey(tenantID, uid)
+			seen := time.Unix(0, int64(ns))
+			if cur, ok := a.lastSeen[key]; !ok || seen.After(cur) {
+				a.lastSeen[key] = seen
+			}
+		}
+		a.hydratedTenants[tenantID] = true
+	}
+	a.mu.Unlock()
+}
+
+func (a *TeamPresenceAggregator) ensureFocusHydrated() {
+	if a == nil {
+		return
+	}
+	a.mu.RLock()
+	rdb := a.redis
+	done := a.focusHydrated
+	a.mu.RUnlock()
+	if rdb == nil || done {
+		return
+	}
+
+	rctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	focusMap, err := rdb.HGetAll(rctx, presenceRedisFocusKey).Result()
+	if err != nil {
+		return
+	}
+	a.mu.Lock()
+	if !a.focusHydrated {
+		if a.focusByUser == nil {
+			a.focusByUser = make(map[string]bool)
+		}
+		for uid, val := range focusMap {
+			if val == "1" {
+				a.focusByUser[uid] = true
+			}
+		}
+		a.focusHydrated = true
 	}
 	a.mu.Unlock()
 }
@@ -374,9 +559,11 @@ func (a *TeamPresenceAggregator) Report(ctx context.Context, report types.Office
 	if status != types.OfficeStatusIdle || report.Kind != "" {
 		a.appendTimelineLocked(report, topic, at)
 	}
+	savedEntry := *a.entries[key]
 	a.mu.Unlock()
 	a.stateSeq.Add(1)
 
+	a.persistEntryToRedis(report.TenantID, report.UserID, savedEntry)
 	a.fanout()
 	a.publishCluster(presenceClusterMessage{
 		Kind:       "report",
@@ -686,6 +873,8 @@ func (a *TeamPresenceAggregator) SnapshotFor(
 	if a == nil {
 		return nil
 	}
+	a.ensureTenantHydrated(tenantID)
+	a.ensureFocusHydrated()
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return a.snapshotLocked(tenantID, userID, now)
@@ -838,6 +1027,10 @@ func (a *TeamPresenceAggregator) SetFocusMode(tenantID uint64, userID string, fo
 	}
 	a.mu.Unlock()
 	a.stateSeq.Add(1)
+	a.persistFocusToRedis(uid, focus)
+	if tenantID != 0 {
+		a.persistLastSeenToRedis(tenantID, uid, now)
+	}
 	a.fanout()
 	a.publishCluster(presenceClusterMessage{
 		Kind:       "focus",
@@ -853,6 +1046,7 @@ func (a *TeamPresenceAggregator) IsUserFocusing(userID string) bool {
 	if a == nil || strings.TrimSpace(userID) == "" {
 		return false
 	}
+	a.ensureFocusHydrated()
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return a.focusByUser != nil && a.focusByUser[strings.TrimSpace(userID)]
@@ -888,6 +1082,7 @@ func (a *TeamPresenceAggregator) TouchUserActivity(tenantID uint64, userID strin
 	a.lastSeen[key] = now
 	a.mu.Unlock()
 	a.stateSeq.Add(1)
+	a.persistLastSeenToRedis(tenantID, userID, now)
 	a.publishCluster(presenceClusterMessage{
 		Kind:       "touch",
 		TenantID:   tenantID,
@@ -901,6 +1096,7 @@ func (a *TeamPresenceAggregator) IsUserOnline(tenantID uint64, userID string, no
 	if a == nil {
 		return false
 	}
+	a.ensureTenantHydrated(tenantID)
 	key := presenceKey(tenantID, userID)
 	a.mu.RLock()
 	last, ok := a.lastSeen[key]

@@ -1,89 +1,66 @@
 package router
 
 import (
+	"fmt"
+	"math"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/handler"
+	"github.com/Tencent/WeKnora/internal/ratelimit"
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 )
 
 // RegisterAgentWorkflowPublicRoutes registers the secret-authenticated webhook trigger
 // endpoint BEFORE the global JWT/API-key auth middleware, guarded by per-IP+workflow sliding-window rate limiting.
 func RegisterAgentWorkflowPublicRoutes(r *gin.Engine, h *handler.AgentWorkflowHandler) {
+	RegisterAgentWorkflowPublicRoutesWithRedis(r, h, nil)
+}
+
+// RegisterAgentWorkflowPublicRoutesWithRedis wires the public webhook route with a
+// Redis-backed cluster-wide sliding-window rate limiter (falling back to bounded
+// local memory when rdb is nil, e.g. Lite mode or unit tests).
+func RegisterAgentWorkflowPublicRoutesWithRedis(r *gin.Engine, h *handler.AgentWorkflowHandler, rdb *redis.Client) {
 	if h == nil {
 		return
 	}
-	r.POST("/api/v1/workflows/:id/webhook", workflowWebhookRateLimitMiddleware(60, time.Minute), h.TriggerWebhook)
+	r.POST("/api/v1/workflows/:id/webhook", workflowWebhookRateLimitMiddlewareWithRedis(60, time.Minute, rdb), h.TriggerWebhook)
 }
 
 func workflowWebhookRateLimitMiddleware(maxPerWindow int, window time.Duration) gin.HandlerFunc {
-	const maxTrackedKeys = 10000
-	var mu sync.Mutex
-	hits := make(map[string][]time.Time)
-	lastSweep := time.Now()
-	sweepLocked := func(now time.Time) {
-		for k, ts := range hits {
-			valid := ts[:0]
-			for _, t := range ts {
-				if now.Sub(t) < window {
-					valid = append(valid, t)
-				}
-			}
-			if len(valid) == 0 {
-				delete(hits, k)
-			} else {
-				hits[k] = valid
-			}
-		}
-		lastSweep = now
-	}
+	return workflowWebhookRateLimitMiddlewareWithRedis(maxPerWindow, window, nil)
+}
+
+func workflowWebhookRateLimitMiddlewareWithRedis(maxPerWindow int, window time.Duration, rdb *redis.Client) gin.HandlerFunc {
+	limiter := ratelimit.New(rdb, "weknora:workflow:webhook_rl:", window, "")
 	return func(c *gin.Context) {
-		now := time.Now()
+		ctx := c.Request.Context()
 		ipKey := "ip|" + c.ClientIP()
 		wfKey := ipKey + "|" + c.Param("id")
-		mu.Lock()
-		if now.Sub(lastSweep) > 2*window || len(hits) >= maxTrackedKeys {
-			sweepLocked(now)
-		}
-		// Prevent unbounded map growth from random :id flooding when still full after sweep.
-		if _, exists := hits[wfKey]; !exists && len(hits) >= maxTrackedKeys {
-			mu.Unlock()
-			c.Header("Retry-After", "60")
-			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
-				"success": false,
-				"error":   "webhook rate limit exceeded",
-			})
+
+		if ok, retryAfter := limiter.AllowWithRetry(ctx, ipKey, maxPerWindow*3); !ok {
+			abortWebhookRateLimited(c, retryAfter)
 			return
 		}
-		checkAndRecord := func(k string, limit int) bool {
-			bucket := hits[k]
-			valid := bucket[:0]
-			for _, t := range bucket {
-				if now.Sub(t) < window {
-					valid = append(valid, t)
-				}
-			}
-			if len(valid) >= limit {
-				hits[k] = valid
-				return false
-			}
-			hits[k] = append(valid, now)
-			return true
-		}
-		if !checkAndRecord(ipKey, maxPerWindow*3) || !checkAndRecord(wfKey, maxPerWindow) {
-			mu.Unlock()
-			c.Header("Retry-After", "60")
-			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
-				"success": false,
-				"error":   "webhook rate limit exceeded",
-			})
+		if ok, retryAfter := limiter.AllowWithRetry(ctx, wfKey, maxPerWindow); !ok {
+			abortWebhookRateLimited(c, retryAfter)
 			return
 		}
-		mu.Unlock()
 		c.Next()
 	}
+}
+
+func abortWebhookRateLimited(c *gin.Context, retryAfter time.Duration) {
+	secs := int(math.Ceil(retryAfter.Seconds()))
+	if secs < 1 {
+		secs = 60
+	}
+	c.Header("Retry-After", fmt.Sprintf("%d", secs))
+	c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
+		"success": false,
+		"error":   "webhook rate limit exceeded",
+	})
 }
 
 // RegisterAgentWorkflowRoutes registers S1 visual Agent workflow orchestration endpoints

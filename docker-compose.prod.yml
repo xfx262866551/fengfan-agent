@@ -36,6 +36,8 @@ services:
     pids_limit: ${APP_PIDS_LIMIT:-512}
     environment:
       - GIN_MODE=release
+      # 同仓进程角色拆分：单机默认 all；多副本高并发生产可拆分为 api（仅在线 HTTP/SSE）、worker（仅 Asynq 队列）与 scheduler（定时任务+IM 长连）
+      - WEKNORA_ROLE=${WEKNORA_ROLE:-all}
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - AUTO_MIGRATE=${AUTO_MIGRATE:-true}
       - AUTO_MIGRATE_STRICT=true

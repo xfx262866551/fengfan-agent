@@ -24,6 +24,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"net/http"
 	"os"
@@ -44,6 +45,9 @@ import (
 )
 
 func main() {
+	roleFlag := flag.String("role", "", "process role: all|api|worker|scheduler (overrides WEKNORA_ROLE)")
+	flag.Parse()
+
 	// Load dotenv configuration before any container provider reads it.
 	// Explicit ENV_FILE is honored on every build; automatic .env.lite
 	// discovery is scoped to Lite builds (internal/handler.Edition is
@@ -55,6 +59,17 @@ func main() {
 	// Dotenv loading happens after the logger package initialized, so
 	// re-apply file-based LOG_LEVEL / LOG_PATH (mirrors cmd/desktop).
 	logger.ConfigureFromEnv()
+
+	role, err := runtime.ResolveProcessRole(*roleFlag)
+	if err != nil {
+		logger.Fatalf(context.Background(), "Invalid startup configuration: %v", err)
+	}
+	runtime.SetActiveProcessRole(role)
+	logger.Infof(context.Background(),
+		"Starting fengfan-server with role=%s (api=%v workers=%v schedulers=%v im_gateway=%v)",
+		role, role.RunHTTPAPI(), role.RunWorkers(), role.RunSchedulers(), role.RunIMGateway(),
+	)
+
 	// Set Gin mode
 	if os.Getenv("GIN_MODE") == "release" {
 		gin.SetMode(gin.ReleaseMode)
@@ -74,10 +89,12 @@ func main() {
 
 	// One-shot bootstrap hooks (e.g. promote env-named user to system
 	// admin). Best-effort: never aborts startup — see bootstrap.go.
-	runStartupBootstrap(c)
+	if role.RunHTTPAPI() || role.RunSchedulers() {
+		runStartupBootstrap(c)
+	}
 
 	// Run application
-	err := c.Invoke(func(
+	err = c.Invoke(func(
 		cfg *config.Config,
 		router *gin.Engine,
 		resourceCleaner interfaces.ResourceCleaner,
@@ -113,9 +130,11 @@ func main() {
 		if err := systemSettingSvc.SubscribeRedis(bgCtx); err != nil {
 			logger.Warnf(bgCtx, "[system_settings] subscribe failed: %v", err)
 		}
-		presence.StartRedisBridge(bgCtx)
-		wfSvc.StartRedisBridge(bgCtx)
-		service.StartAgentImageCacheBridge(bgCtx, agentSvc)
+		if role.RunAPIRealtimeBridges() {
+			presence.StartRedisBridge(bgCtx)
+			wfSvc.StartRedisBridge(bgCtx)
+			service.StartAgentImageCacheBridge(bgCtx, agentSvc)
+		}
 
 		signals := make(chan os.Signal, 1)
 		signal.Notify(signals, shutdownSignals...)

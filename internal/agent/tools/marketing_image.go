@@ -13,6 +13,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/utils"
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 )
 
 // generate_marketing_image 工具（阶段2a 任务77/A68①）。
@@ -116,13 +117,14 @@ func (t *MarketingImageTool) WithArtifactPersister(p ToolArtifactPersister) *Mar
 const referenceLast = "last"
 
 // LastImageCache 记住每个会话最近一次生成的图（data URI），
-// 供 reference_image="last" 引用。进程内存级：重启即失，与画布版本
-// （前端内存）同一生命周期，不落库。
+// 供 reference_image="last" 引用。配置 Redis 时自动同步至共享缓存（TTL 2h，单条 ≤8 MiB），
+// 多副本与滚动发布下跨 Pod 仍可命中；无 Redis 时自动退化为有界进程内存缓存。
 type LastImageCache struct {
 	mu       sync.Mutex
 	bySess   map[string]lastImageEntry
 	order    []string // FIFO 淘汰，防止长驻进程会话数无界
 	maxEntry int
+	redis    *redis.Client
 }
 
 type lastImageEntry struct {
@@ -130,11 +132,31 @@ type lastImageEntry struct {
 	size    string
 }
 
-const lastImageCacheMaxSessions = 512
+type lastImageRedisPayload struct {
+	DataURI string `json:"data_uri"`
+	Size    string `json:"size,omitempty"`
+}
+
+const (
+	lastImageCacheMaxSessions   = 512
+	lastImageCacheRedisPrefix   = "weknora:marketing:last_image:item:"
+	lastImageCacheRedisTTL      = 2 * time.Hour
+	lastImageCacheMaxRedisBytes = 8 * 1024 * 1024
+)
 
 // NewLastImageCache 构造跨回合共享的「上一张」缓存（service 层持有）。
 func NewLastImageCache() *LastImageCache {
 	return &LastImageCache{bySess: make(map[string]lastImageEntry), maxEntry: lastImageCacheMaxSessions}
+}
+
+// SetRedisClient attaches an optional Redis client for multi-replica shared caching.
+func (c *LastImageCache) SetRedisClient(rdb *redis.Client) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.redis = rdb
+	c.mu.Unlock()
 }
 
 func (c *LastImageCache) put(sessionID, dataURI, size string) {
@@ -144,7 +166,6 @@ func (c *LastImageCache) put(sessionID, dataURI, size string) {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if _, exists := c.bySess[sessionID]; !exists && len(c.order) >= c.maxEntry {
 		oldest := c.order[0]
 		c.order = c.order[1:]
@@ -154,6 +175,16 @@ func (c *LastImageCache) put(sessionID, dataURI, size string) {
 		c.order = append(c.order, sessionID)
 	}
 	c.bySess[sessionID] = lastImageEntry{dataURI: dataURI, size: size}
+	rdb := c.redis
+	c.mu.Unlock()
+
+	if rdb != nil && sessionID != "" && len(dataURI) <= lastImageCacheMaxRedisBytes {
+		if raw, err := json.Marshal(lastImageRedisPayload{DataURI: dataURI, Size: size}); err == nil {
+			rctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			_ = rdb.Set(rctx, lastImageCacheRedisPrefix+sessionID, raw, lastImageCacheRedisTTL).Err()
+			cancel()
+		}
+	}
 }
 
 func (c *LastImageCache) get(sessionID string) (lastImageEntry, bool) {
@@ -161,9 +192,38 @@ func (c *LastImageCache) get(sessionID string) (lastImageEntry, bool) {
 		return lastImageEntry{}, false
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	entry, ok := c.bySess[sessionID]
-	return entry, ok
+	rdb := c.redis
+	c.mu.Unlock()
+	if ok {
+		return entry, true
+	}
+	if rdb == nil || sessionID == "" {
+		return lastImageEntry{}, false
+	}
+	rctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	raw, err := rdb.Get(rctx, lastImageCacheRedisPrefix+sessionID).Bytes()
+	cancel()
+	if err != nil {
+		return lastImageEntry{}, false
+	}
+	var payload lastImageRedisPayload
+	if json.Unmarshal(raw, &payload) != nil || payload.DataURI == "" {
+		return lastImageEntry{}, false
+	}
+	fetched := lastImageEntry{dataURI: payload.DataURI, size: payload.Size}
+	c.mu.Lock()
+	if _, exists := c.bySess[sessionID]; !exists {
+		if len(c.order) >= c.maxEntry {
+			oldest := c.order[0]
+			c.order = c.order[1:]
+			delete(c.bySess, oldest)
+		}
+		c.order = append(c.order, sessionID)
+		c.bySess[sessionID] = fetched
+	}
+	c.mu.Unlock()
+	return fetched, true
 }
 
 // Put stores the most recent generated image for sessionID.
@@ -179,22 +239,27 @@ func (c *LastImageCache) Has(sessionID string) bool {
 
 // Delete removes the cached last image for sessionID so deleting an image
 // artifact from the library or message drawer cannot leave a stale in-memory
-// copy reachable via reference_image="last".
+// or Redis copy reachable via reference_image="last".
 func (c *LastImageCache) Delete(sessionID string) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, exists := c.bySess[sessionID]; !exists {
-		return
-	}
-	delete(c.bySess, sessionID)
-	for i, id := range c.order {
-		if id == sessionID {
-			c.order = append(c.order[:i], c.order[i+1:]...)
-			break
+	rdb := c.redis
+	if _, exists := c.bySess[sessionID]; exists {
+		delete(c.bySess, sessionID)
+		for i, id := range c.order {
+			if id == sessionID {
+				c.order = append(c.order[:i], c.order[i+1:]...)
+				break
+			}
 		}
+	}
+	c.mu.Unlock()
+	if rdb != nil && sessionID != "" {
+		rctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		_ = rdb.Del(rctx, lastImageCacheRedisPrefix+sessionID).Err()
+		cancel()
 	}
 }
 

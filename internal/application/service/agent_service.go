@@ -211,7 +211,7 @@ func (s *agentService) InvalidateLastImageCache(sessionID string) {
 	}
 }
 
-// SetMarketingImageCacheRedis attaches Redis for cross-replica last-image cache invalidation.
+// SetMarketingImageCacheRedis attaches Redis for cross-replica last-image cache sharing & invalidation.
 func (s *agentService) SetMarketingImageCacheRedis(rdb *redis.Client) {
 	if s == nil {
 		return
@@ -219,6 +219,7 @@ func (s *agentService) SetMarketingImageCacheRedis(rdb *redis.Client) {
 	s.marketingImageCacheMu.Lock()
 	s.marketingImageCacheRedis = rdb
 	s.marketingImageCacheMu.Unlock()
+	s.lastImageCache().SetRedisClient(rdb)
 }
 
 // StartMarketingImageCacheBridge subscribes to peer last-image invalidation events until ctx closes.

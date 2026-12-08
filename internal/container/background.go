@@ -12,6 +12,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/application/service/sandboxalloc"
 	"github.com/Tencent/WeKnora/internal/background"
+	appruntime "github.com/Tencent/WeKnora/internal/runtime"
 	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/stream"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -88,7 +89,7 @@ func newRemoteShellJobService(
 // startShellJobSweeper runs the remote handoff loop. Lite has no Redis index,
 // so RemoteAvailable is false and nothing is started.
 func startShellJobSweeper(svc *service.ShellJobService, cleaner interfaces.ResourceCleaner) {
-	if svc == nil || !svc.RemoteAvailable() || cleaner == nil {
+	if svc == nil || !svc.RemoteAvailable() || cleaner == nil || !appruntime.ActiveProcessRole().RunSchedulers() {
 		return
 	}
 	sweeperCtx, stop := context.WithCancel(context.Background())

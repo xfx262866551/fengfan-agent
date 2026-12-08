@@ -24,6 +24,7 @@ import (
 	_ "github.com/duckdb/duckdb-go/v2"
 	esv7 "github.com/elastic/go-elasticsearch/v7"
 	"github.com/elastic/go-elasticsearch/v8"
+	"github.com/gin-gonic/gin"
 	_ "github.com/go-sql-driver/mysql" // 给 Doris (database/sql) 注册 MySQL 协议驱动
 	"github.com/hibiken/asynq"
 	"github.com/milvus-io/milvus/client/v2/milvusclient"
@@ -103,6 +104,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/utils/ollama"
 	"github.com/Tencent/WeKnora/internal/ratelimit"
 	"github.com/Tencent/WeKnora/internal/router"
+	appruntime "github.com/Tencent/WeKnora/internal/runtime"
 	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/sandbox/admission"
 	"github.com/Tencent/WeKnora/internal/storageallowlist"
@@ -127,6 +129,7 @@ import (
 //   - Configured container with all application dependencies registered
 func BuildContainer(container *dig.Container) *dig.Container {
 	ctx := context.Background()
+	role := appruntime.ActiveProcessRole()
 	if err := ValidateStartupSecurityFromEnv(); err != nil {
 		logger.Fatalf(ctx, "Production security baseline check failed: %v", err)
 	}
@@ -135,7 +138,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	if err := modelruntime.Initialize(config.ConfigDir()); err != nil {
 		logger.Warnf(context.Background(), "Load models catalog overlay failed: %v", err)
 	}
-	logger.Debugf(ctx, "[Container] Starting container initialization...")
+	logger.Infof(ctx, "[Container] Starting container initialization (role=%s)...", role)
 
 	// Register resource cleaner for proper cleanup of resources
 	must(container.Provide(NewResourceCleaner, dig.As(new(interfaces.ResourceCleaner))))
@@ -1569,13 +1572,15 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		}
 		mcp.SetRunResumer(sessions)
 		mcp.SetScheduledPromptRouter(automations.HandlesPrompt)
-		collaboration.Runtime.Start(context.Background())
-		automations.Start(context.Background())
-		if cleaner != nil {
-			cleaner.RegisterWithName("AutomationService", func() error {
-				automations.Stop()
-				return nil
-			})
+		if role.RunSchedulers() {
+			collaboration.Runtime.Start(context.Background())
+			automations.Start(context.Background())
+			if cleaner != nil {
+				cleaner.RegisterWithName("AutomationService", func() error {
+					automations.Stop()
+					return nil
+				})
+			}
 		}
 	}))
 	// 产物链路安全与一致性装配：公文产物下载人审 409 门禁 + 删图清 LastImageCache（含多副本 Redis 广播）。
@@ -2029,17 +2034,27 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// (which is not encoded in the local:// URL).
 	must(container.Invoke(registerChatLocalImageResolver))
 
-	// Router configuration
-	logger.Debugf(ctx, "[Container] Registering router and starting task server...")
-	must(container.Provide(router.NewRouter))
-	if redisAvailable {
-		must(container.Invoke(router.RunAsynqServer))
-		must(container.Invoke(func(cleaner interfaces.ResourceCleaner) {
-			if cleaner != nil {
-				cleaner.RegisterWithName("AsynqServers", router.ShutdownAsynqServers)
-			}
-		}))
+	// Router & worker configuration (scoped by WEKNORA_ROLE: all|api|worker|scheduler)
+	logger.Debugf(ctx, "[Container] Registering router and task server for role=%s...", role)
+	if role.RunHTTPAPI() {
+		must(container.Provide(router.NewRouter))
 	} else {
+		must(container.Provide(func(db *gorm.DB, rdb *redis.Client) *gin.Engine {
+			return router.NewHealthOnlyRouter(db, rdb, string(role))
+		}))
+	}
+	if redisAvailable {
+		if role.RunWorkers() {
+			must(container.Invoke(router.RunAsynqServer))
+			must(container.Invoke(func(cleaner interfaces.ResourceCleaner) {
+				if cleaner != nil {
+					cleaner.RegisterWithName("AsynqServers", router.ShutdownAsynqServers)
+				}
+			}))
+		} else {
+			logger.Infof(ctx, "[Container] Skipping Asynq worker pools (role=%s)", role)
+		}
+	} else if role.RunWorkers() || role.RunHTTPAPI() {
 		must(container.Invoke(router.RegisterSyncHandlers))
 		must(container.Invoke(func(exec *router.SyncTaskExecutor, cleaner interfaces.ResourceCleaner) {
 			if cleaner != nil && exec != nil {
@@ -2054,8 +2069,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// Wiki operation rows are durable, while their wake-up triggers may be
 	// lost across a process restart (always in Lite mode, and in Redis mode if
 	// persistence succeeded immediately before trigger enqueue failed). Re-arm
-	// them only after the matching handlers are ready.
-	must(container.Invoke(recoverPendingWikiTasks))
+	// them only on worker-capable roles after the matching handlers are ready.
+	if role.RunWorkers() || (!redisAvailable && role.RunHTTPAPI()) {
+		must(container.Invoke(recoverPendingWikiTasks))
+	}
 
 	// BrowserSkill is registered when its manager is constructed, which is
 	// early, so reverse-order cleanup would run it last. Force the manager
@@ -3541,7 +3558,11 @@ func registerIMService(imService *imPkg.Service, cleaner interfaces.ResourceClea
 	imService.RegisterAdapterFactory("qqbot", qqbot.NewFactory())
 	imService.RegisterAdapterFactory("yunzhijia", yunzhijia.NewFactory())
 
-	// Load and start all enabled channels from database
+	// Load and start all enabled channels from database only on IM-gateway roles (all|scheduler).
+	if !appruntime.ActiveProcessRole().RunIMGateway() {
+		logger.Infof(context.Background(), "[IM] Adapter factories registered; skipping gateway channel connections (role=%s)", appruntime.ActiveProcessRole())
+		return
+	}
 	if err := imService.LoadAndStartChannels(); err != nil {
 		logger.Warnf(context.Background(), "[IM] Failed to load channels from database: %v", err)
 	}
@@ -3614,6 +3635,9 @@ func initConnectorRegistry() (*datasource.ConnectorRegistry, error) {
 
 // startDataSourceScheduler starts the data source cron scheduler and registers cleanup.
 func startDataSourceScheduler(scheduler *datasource.Scheduler, cleaner interfaces.ResourceCleaner) {
+	if !appruntime.ActiveProcessRole().RunSchedulers() {
+		return
+	}
 	if err := scheduler.Start(context.Background()); err != nil {
 		logger.Warnf(context.Background(), "[Container] data source scheduler start failed: %v", err)
 	}
@@ -3630,7 +3654,7 @@ func startDataSourceScheduler(scheduler *datasource.Scheduler, cleaner interface
 // rationale). Best-effort: a startup error is logged but does NOT abort the
 // container — the rest of the system stays usable.
 func startHousekeepingService(svc *service.HousekeepingService, cleaner interfaces.ResourceCleaner) {
-	if svc == nil {
+	if svc == nil || !appruntime.ActiveProcessRole().RunSchedulers() {
 		return
 	}
 	if err := svc.Start(context.Background()); err != nil {
@@ -3643,7 +3667,7 @@ func startHousekeepingService(svc *service.HousekeepingService, cleaner interfac
 }
 
 func startAgentWorkflowScheduler(sched *service.AgentWorkflowScheduler, cleaner interfaces.ResourceCleaner) {
-	if sched == nil {
+	if sched == nil || !appruntime.ActiveProcessRole().RunSchedulers() {
 		return
 	}
 	sched.Start(context.Background())
@@ -3657,7 +3681,7 @@ func startAgentWorkflowScheduler(sched *service.AgentWorkflowScheduler, cleaner 
 // registers cleanup. Best-effort: a startup error is logged but does NOT abort
 // the container — the rest of the system stays usable.
 func startTenantSkillReaper(svc *service.TenantSkillService, cleaner interfaces.ResourceCleaner) {
-	if svc == nil {
+	if svc == nil || !appruntime.ActiveProcessRole().RunSchedulers() {
 		return
 	}
 	if err := svc.Start(context.Background()); err != nil {
@@ -3672,6 +3696,9 @@ func startTenantSkillReaper(svc *service.TenantSkillService, cleaner interfaces.
 // startForkSnapshotReaper collects snapshots of forks that were never opened.
 // Best-effort: a wiring gap is logged but does NOT abort the container.
 func startForkSnapshotReaper(reaper *service.ForkSnapshotReaper, cleaner interfaces.ResourceCleaner) {
+	if !appruntime.ActiveProcessRole().RunSchedulers() {
+		return
+	}
 	if reaper == nil {
 		logger.Warnf(context.Background(), "[Container] fork snapshot reaper unavailable")
 		return
@@ -3705,6 +3732,9 @@ func startForkSnapshotReaper(reaper *service.ForkSnapshotReaper, cleaner interfa
 // lease and suspended prompts past their expiry, so a crash never leaves a
 // prompt or its run open forever.
 func startAgentPromptReaper(runs *service.SuspendedRunService, cleaner interfaces.ResourceCleaner) {
+	if !appruntime.ActiveProcessRole().RunSchedulers() {
+		return
+	}
 	stop := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(time.Minute)
@@ -3729,6 +3759,9 @@ func startAgentPromptReaper(runs *service.SuspendedRunService, cleaner interface
 // startUserMachineGC reclaims empty user machines hourly. Every replica runs
 // the ticker; the Redis lock inside RunOnce lets one of them scan.
 func startUserMachineGC(gc *sandboxalloc.UserMachineGC, cleaner interfaces.ResourceCleaner) {
+	if !appruntime.ActiveProcessRole().RunSchedulers() {
+		return
+	}
 	if gc == nil || cleaner == nil {
 		logger.Warnf(context.Background(), "[Container] user machine GC unavailable")
 		return
@@ -3759,6 +3792,9 @@ func startUserMachineGC(gc *sandboxalloc.UserMachineGC, cleaner interfaces.Resou
 // extracted images. The durable expiry timestamp is the source of truth; the
 // ticker only controls how quickly storage is reclaimed.
 func startTemporaryDocumentCleanup(svc interfaces.TemporaryDocumentService, cleaner interfaces.ResourceCleaner) {
+	if !appruntime.ActiveProcessRole().RunSchedulers() {
+		return
+	}
 	stop := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(10 * time.Minute)
@@ -3795,6 +3831,9 @@ func startAuditLogRetention(
 	cleaner interfaces.ResourceCleaner,
 ) {
 	runner.WithRedisClient(redisClient)
+	if !appruntime.ActiveProcessRole().RunSchedulers() {
+		return
+	}
 	runner.Start(context.Background())
 	cleaner.RegisterWithName("AuditLogRetentionRunner", func() error {
 		runner.StopWithin(cleanupStepTimeout)
@@ -3822,6 +3861,9 @@ func startEnterpriseRetention(
 	// #29：挂载已吊销/过期认证令牌每日清理器，并注入 Redis 分布式锁防多副本并发清扫。
 	runner.SetAuthTokenCleaner(service.NewAuthTokenCleaner(db))
 	runner.WithRedisClient(rdb)
+	if !appruntime.ActiveProcessRole().RunSchedulers() {
+		return
+	}
 	runner.Start(context.Background())
 	cleaner.RegisterWithName("EnterpriseRetentionRunner", func() error {
 		runner.StopWithin(cleanupStepTimeout)
@@ -3834,6 +3876,9 @@ func startEnterpriseRetention(
 func startKBAccessReminder(
 	runner *service.KBAccssReminderRunner, cleaner interfaces.ResourceCleaner,
 ) {
+	if !appruntime.ActiveProcessRole().RunSchedulers() {
+		return
+	}
 	runner.Start()
 	cleaner.RegisterWithName("KBAccessReminderRunner", func() error {
 		runner.Stop()
@@ -3846,6 +3891,9 @@ func startKBAccessReminder(
 func startKnowledgeExpiryScan(
 	runner *service.KnowledgeExpiryRunner, cleaner interfaces.ResourceCleaner,
 ) {
+	if !appruntime.ActiveProcessRole().RunSchedulers() {
+		return
+	}
 	runner.Start()
 	cleaner.RegisterWithName("KnowledgeExpiryRunner", func() error {
 		runner.Stop()
@@ -3860,6 +3908,9 @@ func startKnowledgeExpiryScan(
 func startIMDirectorySync(
 	runner *service.IMDirectorySyncRunner, cleaner interfaces.ResourceCleaner,
 ) {
+	if !appruntime.ActiveProcessRole().RunSchedulers() {
+		return
+	}
 	runner.Start(context.Background())
 	cleaner.RegisterWithName("IMDirectorySyncRunner", func() error {
 		runner.StopWithin(cleanupStepTimeout)
@@ -3870,6 +3921,9 @@ func startIMDirectorySync(
 func startCloudConnectorScheduler(
 	runner service.CloudConnectorSchedulerTarget, cleaner interfaces.ResourceCleaner,
 ) {
+	if !appruntime.ActiveProcessRole().RunSchedulers() {
+		return
+	}
 	runner.Start(context.Background())
 	cleaner.RegisterWithName("CloudConnectorScheduler", func() error {
 		runner.StopWithin(cleanupStepTimeout)

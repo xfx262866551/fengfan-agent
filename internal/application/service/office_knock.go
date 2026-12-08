@@ -18,12 +18,14 @@ import (
 )
 
 const (
-	officeKnockCooldown      = 30 * time.Second
-	officeKnockTTL           = 2 * time.Hour
-	officeKnockMaxPerTarget  = 50
-	officeKnockMaxTopicRunes = 80
-	officeKnockMaxTitleRunes = 80
-	officeKnockPubSubChannel = "weknora:office:knocks:v1"
+	officeKnockCooldown       = 30 * time.Second
+	officeKnockTTL            = 2 * time.Hour
+	officeKnockMaxPerTarget   = 50
+	officeKnockMaxTopicRunes  = 80
+	officeKnockMaxTitleRunes  = 80
+	officeKnockPubSubChannel  = "weknora:office:knocks:v1"
+	officeKnockItemKeyPrefix  = "weknora:office:knock:item:"
+	officeKnockInboxKeyPrefix = "weknora:office:knock:inbox:"
 )
 
 var (
@@ -311,6 +313,7 @@ func (s *OfficeKnockService) SendKnock(
 	cp := *item
 	s.mu.Unlock()
 
+	s.persistKnockToRedis(cp, now)
 	s.publishCluster(cp)
 	if s.presence != nil {
 		s.presence.NotifyChanged()
@@ -339,6 +342,12 @@ func (s *OfficeKnockService) ListInbox(
 	}
 	callerID := types.CallerFromContext(ctx).UserID
 	now := s.now()
+
+	// Multi-replica authoritative read: query Redis inbox ZSET + item keys when Redis is enabled
+	// so newly scaled/restarted pods never serve empty inboxes.
+	if items, ok := s.listInboxFromRedis(callerID, scope.CompanyTenantID, now); ok {
+		return items, nil
+	}
 
 	s.mu.Lock()
 	s.pruneExpiredLocked(now)
@@ -380,10 +389,24 @@ func (s *OfficeKnockService) AckKnock(
 
 	caller := types.CallerFromContext(ctx)
 	now := s.now()
+	id := strings.TrimSpace(knockID)
+
+	// Load authoritative knock state from Redis when configured so AckKnock on a peer
+	// or freshly restarted pod never returns spurious 404 or stale status.
+	var redisRow *types.OfficeKnockItem
+	if s.redis != nil && id != "" {
+		if fetched, ok := s.getKnockFromRedis(id, now); ok {
+			redisRow = fetched
+		}
+	}
 
 	s.mu.Lock()
 	s.pruneExpiredLocked(now)
-	row := s.byID[strings.TrimSpace(knockID)]
+	row := s.byID[id]
+	if redisRow != nil {
+		s.upsertLocked(redisRow)
+		row = s.byID[id]
+	}
 	if row == nil {
 		s.mu.Unlock()
 		return nil, ErrOfficeKnockNotFound
@@ -397,6 +420,7 @@ func (s *OfficeKnockService) AckKnock(
 	cp := *row
 	s.mu.Unlock()
 
+	s.persistKnockToRedis(cp, now)
 	s.publishCluster(cp)
 	if s.presence != nil {
 		s.presence.NotifyChanged()
@@ -455,6 +479,113 @@ func (s *OfficeKnockService) pruneExpiredLocked(now time.Time) {
 			}
 		}
 	}
+}
+
+func (s *OfficeKnockService) persistKnockToRedis(item types.OfficeKnockItem, now time.Time) {
+	if s == nil || s.redis == nil || item.ID == "" || item.TargetUserID == "" {
+		return
+	}
+	raw, err := json.Marshal(item)
+	if err != nil {
+		return
+	}
+	ttl := officeKnockTTL
+	if exp, perr := time.Parse(time.RFC3339, item.ExpiresAt); perr == nil {
+		if rem := exp.Sub(now); rem > 0 && rem < ttl {
+			ttl = rem
+		}
+	}
+	if ttl < time.Second {
+		ttl = time.Second
+	}
+	score := float64(now.UnixNano())
+	if created, cerr := time.Parse(time.RFC3339, item.CreatedAt); cerr == nil {
+		score = float64(created.UnixNano())
+	}
+	rctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	inboxKey := officeKnockInboxKeyPrefix + item.TargetUserID
+	pipe := s.redis.Pipeline()
+	pipe.Set(rctx, officeKnockItemKeyPrefix+item.ID, raw, ttl)
+	pipe.ZAdd(rctx, inboxKey, redis.Z{Score: score, Member: item.ID})
+	pipe.ZRemRangeByRank(rctx, inboxKey, 0, -int64(officeKnockMaxPerTarget)-1)
+	pipe.Expire(rctx, inboxKey, officeKnockTTL)
+	_, _ = pipe.Exec(rctx)
+}
+
+func (s *OfficeKnockService) getKnockFromRedis(id string, now time.Time) (*types.OfficeKnockItem, bool) {
+	if s == nil || s.redis == nil || id == "" {
+		return nil, false
+	}
+	rctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	raw, err := s.redis.Get(rctx, officeKnockItemKeyPrefix+id).Bytes()
+	if err != nil {
+		return nil, false
+	}
+	var item types.OfficeKnockItem
+	if json.Unmarshal(raw, &item) != nil || item.ID == "" {
+		return nil, false
+	}
+	if exp, perr := time.Parse(time.RFC3339, item.ExpiresAt); perr == nil && !now.Before(exp) {
+		return nil, false
+	}
+	return &item, true
+}
+
+func (s *OfficeKnockService) listInboxFromRedis(
+	targetUserID string, companyTenantID uint64, now time.Time,
+) ([]*types.OfficeKnockItem, bool) {
+	if s == nil || s.redis == nil || targetUserID == "" {
+		return nil, false
+	}
+	rctx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
+	defer cancel()
+	inboxKey := officeKnockInboxKeyPrefix + targetUserID
+	ids, err := s.redis.ZRevRange(rctx, inboxKey, 0, officeKnockMaxPerTarget-1).Result()
+	if err != nil {
+		return nil, false
+	}
+	if len(ids) == 0 {
+		return []*types.OfficeKnockItem{}, true
+	}
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = officeKnockItemKeyPrefix + id
+	}
+	vals, err := s.redis.MGet(rctx, keys...).Result()
+	if err != nil {
+		return nil, false
+	}
+	out := make([]*types.OfficeKnockItem, 0, len(vals))
+	var staleIDs []any
+	for i, v := range vals {
+		if v == nil {
+			staleIDs = append(staleIDs, ids[i])
+			continue
+		}
+		str, ok := v.(string)
+		if !ok {
+			continue
+		}
+		var item types.OfficeKnockItem
+		if json.Unmarshal([]byte(str), &item) != nil || item.ID == "" {
+			staleIDs = append(staleIDs, ids[i])
+			continue
+		}
+		if exp, perr := time.Parse(time.RFC3339, item.ExpiresAt); perr == nil && !now.Before(exp) {
+			staleIDs = append(staleIDs, ids[i])
+			continue
+		}
+		if item.Status == types.OfficeKnockStatusPending && item.CompanyTenantID == companyTenantID {
+			cp := item
+			out = append(out, &cp)
+		}
+	}
+	if len(staleIDs) > 0 {
+		_ = s.redis.ZRem(rctx, inboxKey, staleIDs...).Err()
+	}
+	return out, true
 }
 
 func (s *OfficeKnockService) publishCluster(item types.OfficeKnockItem) {
