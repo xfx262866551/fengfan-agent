@@ -32,22 +32,29 @@ export type CanvasImageResolver = (
 
 const blobUrlCache = new Map<string, string>()
 const inflightLoads = new Map<string, Promise<string>>()
+let cacheGeneration = 0
+
+function safeRevokeObjectUrl(url: string): void {
+  if (!url || !url.startsWith('blob:')) return
+  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    try {
+      URL.revokeObjectURL(url)
+    } catch {
+      // ignore revoke errors
+    }
+  }
+}
 
 export function clearProtectedImageCache(): void {
+  cacheGeneration++
   const urls = new Set<string>()
   for (const url of blobUrlCache.values()) {
     if (typeof url === 'string' && url.startsWith('blob:')) {
       urls.add(url)
     }
   }
-  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-    for (const u of urls) {
-      try {
-        URL.revokeObjectURL(u)
-      } catch {
-        // ignore revoke errors
-      }
-    }
+  for (const u of urls) {
+    safeRevokeObjectUrl(u)
   }
   blobUrlCache.clear()
   inflightLoads.clear()
@@ -118,7 +125,22 @@ export async function resolveCanvasImageUrl(
   const existing = inflightLoads.get(cacheKey)
   if (existing) return existing
 
-  const task = (async (): Promise<string> => {
+  const startGen = cacheGeneration
+  const commitBlobUrl = (objUrl: string, extraKeys: string[] = []): string => {
+    if (!objUrl) return ''
+    if (cacheGeneration !== startGen) {
+      safeRevokeObjectUrl(objUrl)
+      return ''
+    }
+    blobUrlCache.set(cacheKey, objUrl)
+    for (const k of extraKeys) {
+      blobUrlCache.set(k, objUrl)
+    }
+    return objUrl
+  }
+
+  let task!: Promise<string>
+  task = (async (): Promise<string> => {
     try {
       // 1. 若有 provider:// 或 resource:// 存储引用，优先通过受保护文件代理拉取
       if (trimmed && isProviderFileURL(trimmed)) {
@@ -130,23 +152,22 @@ export async function resolveCanvasImageUrl(
               messageId,
             })
             if (msgScoped) {
-              blobUrlCache.set(cacheKey, msgScoped)
-              blobUrlCache.set(`${cacheScope}:url:${trimmed}|s:|m:`, msgScoped)
-              return msgScoped
+              return commitBlobUrl(msgScoped, [`${cacheScope}:url:${trimmed}|s:|m:`])
             }
           } catch {
             // 回退到租户级 /files 代理
           }
+          if (cacheGeneration !== startGen) return ''
         }
         try {
           const tenantScoped = await fetchProtectedBlobUrl(trimmed, { mode: 'tenant' })
           if (tenantScoped) {
-            blobUrlCache.set(cacheKey, tenantScoped)
-            return tenantScoped
+            return commitBlobUrl(tenantScoped)
           }
         } catch {
           // 继续尝试 artifact 下载回退
         }
+        if (cacheGeneration !== startGen) return ''
       }
 
       // 2. 回退通过会话消息 artifact 下载端点拉取 Blob
@@ -154,16 +175,18 @@ export async function resolveCanvasImageUrl(
         const { downloadArtifact } = await import('@/api/chat')
         const blob = await downloadArtifact(sessionId, messageId, options.artifactIndex!)
         if (blob) {
+          if (cacheGeneration !== startGen) return ''
           const objUrl = URL.createObjectURL(blob)
-          blobUrlCache.set(cacheKey, objUrl)
-          return objUrl
+          return commitBlobUrl(objUrl)
         }
       }
       return ''
     } catch {
       return ''
     } finally {
-      inflightLoads.delete(cacheKey)
+      if (inflightLoads.get(cacheKey) === task) {
+        inflightLoads.delete(cacheKey)
+      }
     }
   })()
 

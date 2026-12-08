@@ -461,6 +461,7 @@ type ProtectedFileCacheState = {
   failures: Map<string, number>;
   inflight: Map<string, Promise<ProtectedFileLoadResult>>;
   retryGeneration: number;
+  cacheEpoch: number;
   imageRequests: WeakMap<HTMLImageElement, string>;
   hiddenImages: WeakMap<HTMLImageElement, HiddenProtectedImage>;
 };
@@ -476,6 +477,7 @@ const protectedFileCacheState = (() => {
     failures: new Map(),
     inflight: new Map(),
     retryGeneration: 0,
+    cacheEpoch: 0,
     imageRequests: new WeakMap(),
     hiddenImages: new WeakMap(),
   });
@@ -484,6 +486,9 @@ const protectedFileCacheState = (() => {
     __weknoraProtectedFileCacheV4__?: ProtectedFileCacheState;
   };
   scope.__weknoraProtectedFileCacheV4__ ||= fresh();
+  if (typeof scope.__weknoraProtectedFileCacheV4__.cacheEpoch !== 'number') {
+    scope.__weknoraProtectedFileCacheV4__.cacheEpoch = 0;
+  }
   return scope.__weknoraProtectedFileCacheV4__;
 })();
 
@@ -543,6 +548,7 @@ export function clearProtectedFileCaches(): void {
       }
     }
   }
+  protectedFileCacheState.cacheEpoch++;
   protectedFileCacheState.retryGeneration++;
   protectedFileBlobCache.clear();
   protectedFileBySource.clear();
@@ -708,17 +714,23 @@ export async function hydrateProtectedFileImages(
     // The previous Set-based de-dupe made later components return immediately;
     // only the component that started the fetch was updated, leaving all other
     // occurrences stuck on the transparent placeholder forever.
+    const startEpoch = protectedFileCacheState.cacheEpoch;
     let loadTask = protectedFileInflight.get(requestKey);
     if (!loadTask) {
-      loadTask = (async (): Promise<ProtectedFileLoadResult> => {
+      let createdTask!: Promise<ProtectedFileLoadResult>;
+      createdTask = (async (): Promise<ProtectedFileLoadResult> => {
         for (let attempt = 0; ; attempt++) {
           const generation = protectedFileCacheState.retryGeneration;
           try {
             const resp = await fetchProtectedFile(request, {
               credentials: 'include',
             });
+            // If logout / tenant switch cleared caches while in-flight, never retry or cache.
+            if (protectedFileCacheState.cacheEpoch !== startEpoch) {
+              return { status: 'failed' };
+            }
             if (!resp.ok) {
-              if (attempt === 0 && generation !== protectedFileCacheState.retryGeneration) continue;
+              if (attempt === 0 && generation !== protectedFileCacheState.retryGeneration && protectedFileCacheState.cacheEpoch === startEpoch) continue;
               if (resp.status === 404) {
                 protectedFileFailureCache.set(requestKey, Date.now());
                 return { status: 'missing' };
@@ -726,25 +738,41 @@ export async function hydrateProtectedFileImages(
               throw new Error(`HTTP ${resp.status}`);
             }
             const blob = await resp.blob();
+            if (protectedFileCacheState.cacheEpoch !== startEpoch) {
+              return { status: 'failed' };
+            }
             const blobURL = URL.createObjectURL(blob);
+            if (protectedFileCacheState.cacheEpoch !== startEpoch) {
+              try { URL.revokeObjectURL(blobURL); } catch { /* ignore */ }
+              return { status: 'failed' };
+            }
             const file = { blobURL, blob, fileName: responseFileName(resp.headers.get("Content-Disposition"), sourceURL) };
             protectedFileBlobCache.set(requestKey, file);
             protectedFileFailureCache.delete(requestKey);
             return { status: 'loaded', ...file };
           } catch (error) {
+            if (protectedFileCacheState.cacheEpoch !== startEpoch) {
+              return { status: 'failed' };
+            }
             if (attempt === 0 && generation !== protectedFileCacheState.retryGeneration) continue;
             console.warn('[security] hydrateProtectedFileImages failed:', error);
             protectedFileFailureCache.set(requestKey, Date.now());
             return { status: 'failed' };
           }
         }
-      })().finally(() => protectedFileInflight.delete(requestKey));
+      })().finally(() => {
+        if (protectedFileInflight.get(requestKey) === createdTask) {
+          protectedFileInflight.delete(requestKey);
+        }
+      });
+      loadTask = createdTask;
       protectedFileInflight.set(requestKey, loadTask);
     }
 
     const result = await loadTask;
-    // A late response for an old message ID must not remove or overwrite an
-    // image that has since been reauthorized under its persisted message ID.
+    // A late response for an old auth epoch or old message ID must never write back
+    // into caches or hydrate DOM images after logout/tenant switch.
+    if (protectedFileCacheState.cacheEpoch !== startEpoch) return;
     if (protectedImageRequests.get(img) !== requestKey) return;
     if (result.status === 'loaded') {
       protectedFileBySource.set(`${cacheScope}:${sourceURL}`, result);
