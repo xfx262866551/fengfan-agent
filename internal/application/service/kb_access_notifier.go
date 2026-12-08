@@ -18,8 +18,7 @@ import (
 //   - 真正的渠道投递（钉钉/飞书/企微）由可注入的 KBReminderSender 负责。
 //     未接入企业应用时注入 LogReminderSender —— 只记日志，不假装已送达。
 //
-// 与 LogKBAccssNotifier 的区别：后者完全不做解析，只打一行日志；
-// 这里会真的查出收件人集合，因此"发给了谁"可以被验证。
+// 本实现会实际查出收件人集合后再交由 KBReminderSender 投递，因此"发给了谁"可以被完整验证。
 
 // KBReminderSender 是渠道投递端口。返回错误表示投递失败，调用方不会
 // 写防重标记（下一轮 sweep 会重试）。

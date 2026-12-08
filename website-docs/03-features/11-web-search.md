@@ -106,7 +106,7 @@ flowchart TD
 - `content` 默认关闭。设为 `true` 时，并行抓取前 3 条结果的正文（整批 15 秒预算，每页最多 5,000 字符摘录）；其余结果保留搜索摘要，需用 `web_fetch` 继续读页。抓取失败仍保留摘要；完整正文地址通过 `full_output_path` 返回。搜索和独立 `web_fetch` 共用本轮快照，短超时不会取消正在进行的共享抓取。
 - Brave 的相对 `age` 与 SearchApi 的 `date` 原样保留，避免把“2 days ago”伪造为精确发布日期。
 - 去除空查询、无效 URL、重复结果；最大结果数来自 Agent 配置，上限 20。
-- Agent 搜索不做 RAG 压缩（`WebResultCompressor`），不创建临时知识库，不依赖嵌入/重排模型或 Redis 临时状态。聊天快速回答管线的 RAG 压缩配置仍由原管线处理。
+- Agent 搜索不做 RAG 临时知识库压缩，不依赖嵌入/重排模型或 Redis 临时状态。
 - 模型输出包含标题、域名、可用日期与 wN 页面 ID。摘要与 provider content 标为未经页面验证的搜索证据；每段最多 1,500 字符，整批证据预算 16,000 字符。
 
 ### web_fetch
@@ -181,8 +181,6 @@ type WebSearchService interface {
     Resolve(ctx context.Context, providerID string) (WebClient, error)
 }
 ```
-
-RAG 压缩独立为 `WebResultCompressor`，不属于搜索服务。
 
 `internal/infrastructure/web_search/registry.go` 维护 **provider 类型 -> Spec（工厂函数 + 能力声明）** 的注册表，实例按租户参数在调用时创建：
 

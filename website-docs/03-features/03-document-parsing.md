@@ -177,8 +177,9 @@ sequenceDiagram
 继承 `Docx2Parser`，处理链（依次尝试）：
 
 1. `_parse_with_docx`：用 LibreOffice（`soffice --headless --convert-to docx`，独立 profile + 3 次重试）把 DOC 转成 DOCX，再用父类 DOCX 链解析（**唯一能提取图片的路径**）；
-2. `_parse_with_antiword`：`antiword` 命令行纯文本提取（通过 `SandboxExecutor` 执行，强制注入代理环境变量，默认 `http://128.0.0.1:1` 的"黑洞代理"阻断子进程意外外联）；
-3. `_parse_with_textract`：**已禁用**（textract 存在 SSRF 漏洞，代码保留但注释掉）。
+2. `_parse_with_antiword`：`antiword` 命令行纯文本提取（通过 `SandboxExecutor` 执行，强制注入代理环境变量，默认 `http://127.0.0.1:1` 的本地回环"黑洞代理"阻断子进程意外外联，且隔离宿主机密钥环境变量）。
+
+（历史依赖 `textract` 与 `_parse_with_textract` 已彻底移除。）
 
 **依赖**：LibreOffice（soffice）、antiword（镜像内已装）；查找路径支持 `LIBREOFFICE_PATH`/`ANTIWORD_PATH` 环境变量。外部命令默认 60 秒超时；超时后会终止整个进程组（包括 soffice 派生的子进程），避免残留进程占住 docreader worker。**局限**：无 LibreOffice 时退化为 antiword 纯文本（无图片、无表格结构）。
 
@@ -322,7 +323,7 @@ Go 服务负责保存图片并执行知识库选定的图片处理流程。v0.9.
 
 知识库还可选择 OCR 图片预处理：`off`（默认关闭）、`auto`（根据观察结果决定是否矫正和裁边）、`always`（对可处理页面执行）。预处理在 Docreader 中进行，繁忙或失败时回退原图，处理轨迹会显示实际结果。部署参数与资源上限见[配置说明](../01-getting-started/04-configuration.md#image-preprocess)。
 
-各解析引擎输出中的内联 HTML `<table>`（常见于 MinerU、PaddleOCR-VL 与 VLM OCR）会在分块前统一转换为 Markdown 表格；含合并单元格等无法转换的表格保留 HTML，但每行单独成行，保证分块器能在行边界切分。**docreader 内没有任何 VLM 调用**；`models/read_config.py` 中的 `vlm_config`/`storage_config` 字段只是为了老构造函数签名兼容而保留的空壳（"Legacy config kept for backward compatibility"）。
+各解析引擎输出中的内联 HTML `<table>`（常见于 MinerU、PaddleOCR-VL 与 VLM OCR）会在分块前统一转换为 Markdown 表格；含合并单元格等无法转换的表格保留 HTML，但每行单独成行，保证分块器能在行边界切分。**docreader 内没有任何 VLM 调用**，图片 OCR/描述统一由 Go 侧管线调度。
 
 ---
 
@@ -441,7 +442,7 @@ gRPC 响应中不再返回 chunks（`ReadResponse` 没有 chunk 字段）；`Exc
 
 `scripts/` 下另有两个工具：`generate_proto.sh`（grpc_tools.protoc 生成 Python/Go 代码并修复 import 路径）与 `parse_local.py`（本地直接调 Parser 调试解析结果，不经 gRPC，支持 `--engine`、`--scanned`、`--out` 导出 markdown 与图片）。
 
-Python 依赖（`pyproject.toml` + `uv.lock` 锁定）：`grpcio`、`pypdfium2`、`markitdown[docx,pdf,xls,xlsx]`、`opendataloader-pdf`、`python-docx`、`pandas`/`openpyxl`/`xlrd`、`playwright`、`trafilatura`、`beautifulsoup4`/`markdownify`/`lxml`、`ebooklib`、`pillow`、`pydantic`、`textract`（已禁用路径）等。
+Python 依赖（`pyproject.toml` + `uv.lock` 锁定）：`grpcio`、`pypdfium2`、`markitdown[docx,pdf,xls,xlsx,pptx]`、`opendataloader-pdf`、`python-docx`、`pandas`/`openpyxl`/`xlrd`、`playwright`、`trafilatura`、`beautifulsoup4`/`markdownify`/`lxml`、`ebooklib`、`pillow`、`pydantic` 等。
 
 #### 扩容与调优 {#_7-2-扩容与调优}
 
