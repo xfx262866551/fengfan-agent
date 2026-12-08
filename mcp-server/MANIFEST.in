@@ -12,3 +12,6 @@ global-exclude *.py[co]
 global-exclude .DS_Store
 global-exclude *.so
 global-exclude .git*
+exclude test_*.py
+exclude check_imports.py
+prune tests
