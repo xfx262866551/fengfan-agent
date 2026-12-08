@@ -54,6 +54,9 @@ class TestProdAuditPythonHardening(unittest.TestCase):
                 ssrf.reset_ssrf_whitelist_cache_for_test()
 
     def test_eval_ragas_nan_and_overlap(self):
+        target = REPO_ROOT / "services" / "eval-ragas" / "app.py"
+        if not target.is_file():
+            self.skipTest("services/eval-ragas is not present in standalone docreader container")
         mod = _load_module("eval_ragas_app_audit", "services/eval-ragas/app.py")
         self.assertEqual(mod.clamp01(float("nan")), 0.0)
         self.assertEqual(mod.clamp01(float("inf")), 0.0)
@@ -61,7 +64,10 @@ class TestProdAuditPythonHardening(unittest.TestCase):
 
     def test_mcp_client_rejects_path_traversal(self):
         # Validate path-traversal guard directly without needing full mcp runtime import.
-        src = (REPO_ROOT / "mcp-server" / "weknora_mcp_server.py").read_text(encoding="utf-8")
+        target = REPO_ROOT / "mcp-server" / "weknora_mcp_server.py"
+        if not target.is_file():
+            self.skipTest("mcp-server is not present in standalone docreader container")
+        src = target.read_text(encoding="utf-8")
         self.assertIn("def _validate_endpoint_path", src)
         self.assertIn('any(seg in ("..", ".") for seg in segments)', src)
 

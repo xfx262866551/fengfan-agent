@@ -104,6 +104,14 @@ class TestEvalRagasService(unittest.TestCase):
         self.assertEqual(out["items"], [])
         self.assertEqual(out["summary"]["faithfulness"], 0.0)
 
+    def test_clamp01_rejects_nan_and_inf_and_overlap_ratio(self) -> None:
+        from app import clamp01, overlap_ratio
+
+        self.assertEqual(clamp01(float("nan")), 0.0)
+        self.assertEqual(clamp01(float("inf")), 0.0)
+        self.assertEqual(clamp01(float("-inf")), 0.0)
+        self.assertGreater(overlap_ratio("企业年假规定", "公司企业年假规定为5天"), 0.5)
+
 
 if __name__ == "__main__":
     unittest.main()

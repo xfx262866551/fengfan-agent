@@ -67,9 +67,10 @@ def _serve(control):
         server.wait_for_termination = wait
         return server
 
-    with patch.object(main.grpc, "server", create_server):
-        with patch.object(main.config, "print_config"):
-            main.main()
+    with patch.dict(os.environ, {"GRPC_TLS_ENABLED": "false", "GRPC_AUTH_TOKEN": "", "DOCREADER_REQUIRE_AUTH": "false"}):
+        with patch.object(main.grpc, "server", create_server):
+            with patch.object(main.config, "print_config"):
+                main.main()
 
 
 def _scanned_pdf(padding_bytes=0):
