@@ -177,24 +177,70 @@
           <t-loading v-else size="small" />
         </div>
         <div v-else class="assistant-welcome">
-          <div class="assistant-welcome-body">
-            <div class="assistant-welcome-icon">
-              <ResourceIcon type="assistant" :size="28" />
+          <div v-if="showOnboardingDialogue" class="assistant-onboarding">
+            <div class="assistant-onboarding__head">
+              <div class="assistant-onboarding__sender">
+                <span class="assistant-onboarding__avatar" aria-hidden="true">
+                  <ResourceIcon type="assistant" :size="18" />
+                </span>
+                <div class="assistant-onboarding__meta">
+                  <strong>{{ assistantName }}</strong>
+                  <span class="assistant-onboarding__badge">{{ onboardingDialogue.badge }}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                class="assistant-onboarding__skip"
+                @click="dismissOnboardingDialogue"
+              >
+                切换常规提问
+              </button>
             </div>
-            <h3 class="assistant-welcome-title">{{ assistant.actionSuggestions?.label || t('assistant.welcomeTitle') }}</h3>
-            <p class="assistant-welcome-desc">{{ assistant.actionSuggestions ? t('assistant.chooseAction') : welcomeContent.description }}</p>
+
+            <div class="assistant-onboarding__bubble">
+              <p class="assistant-onboarding__greeting">{{ onboardingDialogue.greeting }}</p>
+            </div>
+
+            <div class="assistant-onboarding__steps" role="list">
+              <button
+                v-for="step in onboardingDialogue.steps"
+                :key="step.key"
+                type="button"
+                class="assistant-onboarding__step"
+                :class="{ 'is-done': completedOnboardingStepKeys.includes(step.key) }"
+                :disabled="starting"
+                @click="runOnboardingStep(step)"
+              >
+                <span class="assistant-onboarding__step-no">{{ step.stepNo }}</span>
+                <span class="assistant-onboarding__step-body">
+                  <strong>{{ step.title }}</strong>
+                  <small>{{ step.subtitle }}</small>
+                </span>
+                <span class="assistant-onboarding__step-cta">{{ step.ctaLabel }}</span>
+              </button>
+            </div>
           </div>
-          <div v-if="assistant.actionSuggestions" class="assistant-starters">
-            <button v-for="action in assistant.actionSuggestions.actions" :key="action.key" type="button"
-              class="assistant-starter" :disabled="starting || action.disabled"
-              @click="assistant.askSuggestedAction(action.key)">{{ action.label }}</button>
-          </div>
-          <div v-else class="assistant-starters">
-            <button v-for="starter in welcomeContent.starters" :key="starter" type="button" class="assistant-starter"
-              :disabled="starting" @click="startConversation(starter)">
-              {{ starter }}
-            </button>
-          </div>
+
+          <template v-else>
+            <div class="assistant-welcome-body">
+              <div class="assistant-welcome-icon">
+                <ResourceIcon type="assistant" :size="28" />
+              </div>
+              <h3 class="assistant-welcome-title">{{ assistant.actionSuggestions?.label || t('assistant.welcomeTitle') }}</h3>
+              <p class="assistant-welcome-desc">{{ assistant.actionSuggestions ? t('assistant.chooseAction') : welcomeContent.description }}</p>
+            </div>
+            <div v-if="assistant.actionSuggestions" class="assistant-starters">
+              <button v-for="action in assistant.actionSuggestions.actions" :key="action.key" type="button"
+                class="assistant-starter" :disabled="starting || action.disabled"
+                @click="assistant.askSuggestedAction(action.key)">{{ action.label }}</button>
+            </div>
+            <div v-else class="assistant-starters">
+              <button v-for="starter in welcomeContent.starters" :key="starter" type="button" class="assistant-starter"
+                :disabled="starting" @click="startConversation(starter)">
+                {{ starter }}
+              </button>
+            </div>
+          </template>
           <div class="assistant-welcome-composer">
             <InputField ref="welcomeInput" :embedded-mode="true" compact :auto-focus="assistant.visible"
               :default-model-id="defaultModelId"
@@ -256,7 +302,13 @@ import {
   toHistoryItems,
   type SessionHistoryItem,
 } from '@/utils/sessionHistory'
-import { resolveEnterpriseWelcome } from '@/utils/assistantSmartGuidance'
+import {
+  buildNewAccountOnboardingDialogue,
+  OFFICE_NAVIGATE_EVENT,
+  OFFICE_OPEN_SELF_AVATAR_EVENT,
+  resolveEnterpriseWelcome,
+  type OnboardingDialogueStep,
+} from '@/utils/assistantSmartGuidance'
 import { BUILTIN_WEKNORA_ASSISTANT_ID } from '@/api/agent'
 import { useAuthStore } from '@/stores/auth'
 import { useAssistantDataChange } from '@/utils/assistantDataChange'
@@ -455,6 +507,7 @@ const welcomeContent = computed(() => {
   }
   const enterprise = resolveEnterpriseWelcome({
     routeName: typeof route.name === 'string' ? route.name : '',
+    isUnassigned: !(auth.effectiveTenantId ?? 0),
     pageContext: c,
     identity: {
       isCompanyAdmin: Boolean((auth as { isCompanyAdmin?: boolean }).isCompanyAdmin),
@@ -467,6 +520,116 @@ const welcomeContent = computed(() => {
   if (enterprise) return enterprise
   return general
 })
+
+const OPEN_ONBOARDING_EVENT = 'weknora:open-onboarding-dialogue'
+const ONBOARDING_DONE_PREFIX = 'weknora:new-account-dialogue-done:v1'
+
+function onboardingStorageKey(): string {
+  const uid = (auth.user as { id?: string } | null)?.id || 'anon'
+  return `${ONBOARDING_DONE_PREFIX}:${uid}`
+}
+
+function readOnboardingDone(): boolean {
+  try {
+    if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') return true
+    return localStorage.getItem(onboardingStorageKey()) === '1'
+  } catch {
+    return true
+  }
+}
+
+const onboardingDismissed = ref(readOnboardingDone())
+const onboardingRequested = ref(false)
+const completedOnboardingStepKeys = ref<string[]>([])
+
+const isOnOfficeRoute = computed(() => {
+  const rn = typeof route.name === 'string' ? route.name : ''
+  return rn === 'officeCollaboration' || assistant.pageContext?.page === 'office_collaboration'
+})
+
+const showOnboardingDialogue = computed(
+  () =>
+    !assistant.actionSuggestions &&
+    (onboardingRequested.value || (isOnOfficeRoute.value && !onboardingDismissed.value)),
+)
+
+const onboardingDialogue = computed(() => {
+  const userObj = auth.user as { username?: string; email?: string } | null
+  const tenantObj = (auth as { tenant?: { name?: string } | null }).tenant
+  const ctx = assistant.pageContext
+  return buildNewAccountOnboardingDialogue({
+    userName: userObj?.username || userObj?.email || '',
+    deptName: ctx?.officeDeptName || tenantObj?.name || '',
+    isUnassigned: !(auth.effectiveTenantId ?? 0),
+    identity: {
+      isCompanyAdmin: Boolean((auth as { isCompanyAdmin?: boolean }).isCompanyAdmin),
+      isDepartmentAdmin: Boolean((auth as { isDepartmentAdmin?: boolean }).isDepartmentAdmin),
+      isAdmin:
+        typeof (auth as { hasRole?: (r: string) => boolean }).hasRole === 'function'
+          ? (auth as { hasRole: (r: string) => boolean }).hasRole('admin')
+          : Boolean((auth as { isCompanyAdmin?: boolean }).isCompanyAdmin),
+    },
+  })
+})
+
+function markOnboardingDone() {
+  onboardingDismissed.value = true
+  onboardingRequested.value = false
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+      localStorage.setItem(onboardingStorageKey(), '1')
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function dismissOnboardingDialogue() {
+  markOnboardingDone()
+}
+
+function runOnboardingStep(step: OnboardingDialogueStep) {
+  if (!completedOnboardingStepKeys.value.includes(step.key)) {
+    completedOnboardingStepKeys.value = [...completedOnboardingStepKeys.value, step.key]
+  }
+  if (step.actionKind === 'avatar') {
+    if (
+      isOnOfficeRoute.value &&
+      typeof window !== 'undefined' &&
+      typeof window.dispatchEvent === 'function' &&
+      typeof CustomEvent !== 'undefined'
+    ) {
+      window.dispatchEvent(new CustomEvent(OFFICE_OPEN_SELF_AVATAR_EVENT))
+      return
+    }
+    markOnboardingDone()
+    void startConversation(step.prompt)
+    return
+  }
+  if (step.actionKind === 'navigate' && step.targetPath) {
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.dispatchEvent === 'function' &&
+      typeof CustomEvent !== 'undefined'
+    ) {
+      window.dispatchEvent(
+        new CustomEvent(OFFICE_NAVIGATE_EVENT, { detail: { path: step.targetPath } }),
+      )
+      return
+    }
+  }
+  markOnboardingDone()
+  void startConversation(step.prompt)
+}
+
+function handleOpenOnboardingDialogue() {
+  onboardingRequested.value = true
+  showHistory.value = false
+  if (assistant.sessionId) {
+    assistant.startNewConversation()
+  }
+  assistant.open()
+}
 
 // Page context is a hint, not an explicit retrieval selection. The backend
 // validates it against the agent's scope; only user selections narrow that scope.
@@ -857,6 +1020,9 @@ watch(conversationOwner, () => {
   historyLoading.value = false
   historyError.value = false
   showHistory.value = false
+  onboardingDismissed.value = readOnboardingDone()
+  onboardingRequested.value = false
+  completedOnboardingStepKeys.value = []
 })
 
 const handleSessionMutation = (event: Event) => {
@@ -865,10 +1031,12 @@ const handleSessionMutation = (event: Event) => {
 }
 onMounted(() => {
   window.addEventListener(SESSION_MUTATION_EVENT, handleSessionMutation)
+  window.addEventListener(OPEN_ONBOARDING_EVENT, handleOpenOnboardingDialogue)
   window.addEventListener('resize', onViewportResize)
 })
 onUnmounted(() => {
   window.removeEventListener(SESSION_MUTATION_EVENT, handleSessionMutation)
+  window.removeEventListener(OPEN_ONBOARDING_EVENT, handleOpenOnboardingDialogue)
   window.removeEventListener('resize', onViewportResize)
   if (typeof document !== 'undefined') {
     document.documentElement.classList.remove('has-assistant-dock')
@@ -1173,6 +1341,183 @@ onUnmounted(() => {
   gap: 8px;
   padding: 24px 24px 20px;
   text-align: center;
+}
+
+.assistant-onboarding {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 16px 12px;
+  text-align: left;
+
+  &__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  &__sender {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  &__avatar {
+    flex-shrink: 0;
+    width: 34px;
+    height: 34px;
+    border-radius: var(--app-radius-pill);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: color-mix(in srgb, var(--td-brand-color) 14%, var(--td-bg-color-secondarycontainer));
+    color: var(--td-brand-color);
+  }
+
+  &__meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+
+    strong {
+      font-size: var(--app-text-sm);
+      font-weight: 600;
+      color: var(--td-text-color-primary);
+    }
+  }
+
+  &__badge {
+    padding: 2px 8px;
+    border-radius: var(--app-radius-pill);
+    background: color-mix(in srgb, #2f5d62 12%, var(--td-bg-color-secondarycontainer));
+    color: #2f5d62;
+    font-size: var(--app-text-2xs);
+    font-weight: 600;
+  }
+
+  &__skip {
+    flex-shrink: 0;
+    border: none;
+    background: transparent;
+    padding: 4px 6px;
+    border-radius: var(--app-radius-sm);
+    color: var(--td-text-color-placeholder);
+    font-family: inherit;
+    font-size: var(--app-text-xs);
+    cursor: pointer;
+    transition: color var(--app-motion-fast), background-color var(--app-motion-fast);
+
+    &:hover {
+      color: var(--td-text-color-primary);
+      background: var(--td-bg-color-container-hover);
+    }
+  }
+
+  &__bubble {
+    padding: 12px 14px;
+    border-radius: var(--app-radius-lg);
+    border: 1px solid color-mix(in srgb, var(--td-brand-color) 18%, var(--td-component-stroke));
+    background: color-mix(in srgb, var(--td-brand-color) 5%, var(--td-bg-color-secondarycontainer));
+  }
+
+  &__greeting {
+    margin: 0;
+    font-size: var(--app-text-sm);
+    line-height: 1.65;
+    color: var(--td-text-color-primary);
+  }
+
+  &__steps {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  &__step {
+    width: 100%;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 12px;
+    border-radius: var(--app-radius-lg);
+    border: 1px solid var(--td-component-stroke);
+    background: var(--td-bg-color-container);
+    text-align: left;
+    font-family: inherit;
+    cursor: pointer;
+    transition:
+      border-color var(--app-motion-fast) ease,
+      background-color var(--app-motion-fast) ease,
+      transform var(--app-motion-fast) ease;
+
+    &:hover:not(:disabled) {
+      border-color: var(--td-brand-color);
+      background: color-mix(in srgb, var(--td-brand-color) 4%, var(--td-bg-color-container));
+      transform: translateY(-1px);
+    }
+
+    &.is-done {
+      border-color: color-mix(in srgb, #10b981 42%, var(--td-component-stroke));
+      background: color-mix(in srgb, #10b981 5%, var(--td-bg-color-container));
+    }
+
+    &:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+  }
+
+  &__step-no {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: var(--app-radius-pill);
+    background: color-mix(in srgb, #2f5d62 12%, var(--td-bg-color-secondarycontainer));
+    color: #2f5d62;
+    font-size: var(--app-text-2xs);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  &__step-body {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+
+    strong {
+      font-size: var(--app-text-sm);
+      font-weight: 600;
+      color: var(--td-text-color-primary);
+      line-height: 1.35;
+    }
+
+    small {
+      font-size: var(--app-text-xs);
+      color: var(--td-text-color-secondary);
+      line-height: 1.45;
+    }
+  }
+
+  &__step-cta {
+    flex-shrink: 0;
+    padding: 4px 10px;
+    border-radius: var(--app-radius-pill);
+    background: #2f5d62;
+    color: #ffffff;
+    font-size: var(--app-text-2xs);
+    font-weight: 600;
+    white-space: nowrap;
+  }
 }
 
 .assistant-welcome-icon {

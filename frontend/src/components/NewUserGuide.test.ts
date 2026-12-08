@@ -77,18 +77,19 @@ test('acknowledging the assistant entry is remembered across remounts', async t 
   assert.equal(f.guides.isGlobalUserGuideDone(), true)
 })
 
-test('new users see the assistant in the existing full tour without a second introduction', async t => {
+test('new users see the modernized 5-step Digital Office tour without dead classic-sidebar steps', async t => {
   const f = setup(t, { newUser: true })
   const first = f.mount()
   t.mock.timers.tick(700)
   assert.equal(first.vm.active, true)
   assert.equal(first.vm.assistantOnly, false)
   const keys = Array.from(first.vm.steps, (step: any) => step.key)
-  assert.deepEqual(keys, ['welcome', 'assistant', 'knowledge', 'agents', 'chat', 'settings', 'models', 'done'])
+  assert.deepEqual(keys, ['welcome', 'office', 'assistant', 'console', 'done'])
   f.assistant.visible = true
   await flush()
   assert.deepEqual(Array.from(first.vm.steps, (step: any) => step.key), keys,
     'opening the assistant must not shift the current tour step')
+  first.vm.onDismiss()
   first.vm.onFinish()
   first.close()
   f.assistant.visible = false

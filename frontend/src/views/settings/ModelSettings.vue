@@ -187,7 +187,7 @@
       </t-loading>
 
       <!-- 任务148/A74 + 任务223/P1-06：容灾模型池纳入统一滚动区，避免挤压模型卡片列表高度至 0px。 -->
-      <ModelPoolSettings v-if="authStore.isCompanyAdmin" :models="allModels" />
+      <ModelPoolSettings v-if="authStore.isCompanyAdmin" ref="modelPoolSettingsRef" :models="allModels" />
     </div>
 
     <t-dialog
@@ -405,8 +405,13 @@ const providersStore = useModelProvidersStore()
 const router = useRouter()
 const route = useRoute()
 const assistant = useAssistantStore()
-type ModelType = 'chat' | 'embedding' | 'rerank' | 'vllm' | 'asr'
+type ModelType = 'chat' | 'embedding' | 'rerank' | 'vllm' | 'asr' | 'imageGen'
 type FilterType = 'all' | ModelType
+
+const modelPoolSettingsRef = ref<{
+  reload?: () => Promise<void>
+  selectType?: (type: 'KnowledgeQA' | 'Embedding' | 'Rerank' | 'VLLM' | 'ASR' | 'ImageGen') => void
+} | null>(null)
 
 const showDialog = ref(false)
 const showDebugDrawer = ref(false)
@@ -420,7 +425,7 @@ const loading = ref(true)
 const activeTypeFilter = ref<FilterType>('all')
 const modelQuery = ref('')
 
-const MODEL_TAB_TYPES: ModelType[] = ['chat', 'embedding', 'rerank', 'vllm', 'asr']
+const MODEL_TAB_TYPES: ModelType[] = ['chat', 'embedding', 'rerank', 'vllm', 'asr', 'imageGen']
 const KNOWLEDGE_BASE_EDITOR_HOST_ROUTES = new Set([
   'home',
   'knowledgeBaseList',
@@ -455,7 +460,8 @@ const backendTypeToModelType: Record<string, ModelType> = {
   Embedding: 'embedding',
   Rerank: 'rerank',
   VLLM: 'vllm',
-  ASR: 'asr'
+  ASR: 'asr',
+  ImageGen: 'imageGen',
 }
 
 // 将后端模型格式转换为旧的前端格式（附带 _modelType 便于渲染）
@@ -526,6 +532,7 @@ const typeIcon = (type: ModelType): string => {
     rerank: 'filter-sort',
     vllm: 'image',
     asr: 'sound',
+    imageGen: 'palette',
   }
   return map[type]
 }
@@ -536,14 +543,15 @@ const typeLabel = (type: ModelType) => {
     embedding: t('modelSettings.typeShort.embedding'),
     rerank: t('modelSettings.typeShort.rerank'),
     vllm: t('modelSettings.typeShort.vllm'),
-    asr: t('modelSettings.typeShort.asr')
+    asr: t('modelSettings.typeShort.asr'),
+    imageGen: t('modelSettings.typeShort.imageGen'),
   }
   return map[type]
 }
 
 const sourceLabel = (type: ModelType) => {
-  // vllm / asr 的 remote 文案特殊，其余走通用 remote 文案
-  if (type === 'vllm' || type === 'asr') {
+  // vllm / asr / imageGen 的 remote 文案特殊，其余走通用 remote 文案
+  if (type === 'vllm' || type === 'asr' || type === 'imageGen') {
     return t('modelSettings.source.openaiCompatible')
   }
   return t('modelSettings.source.remote')
@@ -618,6 +626,11 @@ const setAsDefault = async (model: any) => {
     await setModelDefaultAPI(model.id, true, rootModelRequestConfig.value)
     MessagePlugin.success(t('modelSettings.toasts.defaultSet'))
     await loadModels()
+    if (model._modelType === 'imageGen') {
+      modelPoolSettingsRef.value?.selectType?.('ImageGen')
+    } else {
+      void modelPoolSettingsRef.value?.reload?.()
+    }
   } catch (error: any) {
     MessagePlugin.error(error.message || t('modelSettings.toasts.defaultFailed'))
   } finally {
@@ -647,9 +660,16 @@ const emptyHint = computed(() => {
     embedding: t('modelSettings.embedding.empty'),
     rerank: t('modelSettings.rerank.empty'),
     vllm: t('modelSettings.vllm.empty'),
-    asr: t('modelSettings.asr.empty')
+    asr: t('modelSettings.asr.empty'),
+    imageGen: t('modelSettings.imageGen.empty'),
   }
   return map[activeTypeFilter.value as ModelType]
+})
+
+watch(activeTypeFilter, (next) => {
+  if (next !== 'all') {
+    modelPoolSettingsRef.value?.selectType?.(getModelType(next))
+  }
 })
 
 // 加载模型列表
@@ -883,6 +903,11 @@ const handleModelSave = async (modelData: any) => {
     }
 
     await loadModels()
+    if (saveType === 'imageGen') {
+      modelPoolSettingsRef.value?.selectType?.('ImageGen')
+    } else {
+      void modelPoolSettingsRef.value?.reload?.()
+    }
   } catch (error: any) {
     console.error('保存模型失败:', error)
     throw error
@@ -901,6 +926,7 @@ const deleteModel = async (_type: ModelType, modelId: string) => {
     await deleteModelAPI(modelId, rootModelRequestConfig.value)
     MessagePlugin.success(t('modelSettings.toasts.deleted'))
     await loadModels()
+    void modelPoolSettingsRef.value?.reload?.()
   } catch (error: any) {
     console.error('删除模型失败:', error)
     if (error instanceof ModelInUseError) {
@@ -1108,13 +1134,14 @@ const confirmCopy = async () => {
 }
 
 // 获取后端模型类型
-function getModelType(type: ModelType): 'KnowledgeQA' | 'Embedding' | 'Rerank' | 'VLLM' | 'ASR' {
+function getModelType(type: ModelType): 'KnowledgeQA' | 'Embedding' | 'Rerank' | 'VLLM' | 'ASR' | 'ImageGen' {
   const typeMap = {
     chat: 'KnowledgeQA' as const,
     embedding: 'Embedding' as const,
     rerank: 'Rerank' as const,
     vllm: 'VLLM' as const,
-    asr: 'ASR' as const
+    asr: 'ASR' as const,
+    imageGen: 'ImageGen' as const,
   }
   return typeMap[type]
 }
@@ -1457,6 +1484,10 @@ useAssistantDataChange(() => { void loadModels() }, { areas: ['model'] })
 
 .model-card--asr .model-card__badge {
   .provider-card-badge-color(#118053);
+}
+
+.model-card--imageGen .model-card__badge {
+  .provider-card-badge-color(#a83882);
 }
 
 .model-card__body {

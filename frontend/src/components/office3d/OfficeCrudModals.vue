@@ -8,7 +8,7 @@
       <!-- ==================== 1. 新增 / 编辑真实部门空间弹窗 ==================== -->
       <div
         v-if="mode === 'dept-create' || mode === 'dept-edit'"
-        class="office-modal-card"
+        class="office-modal-card is-wide"
         role="dialog"
         aria-modal="true"
         :aria-label="mode === 'dept-create' ? '新增部门空间' : '编辑部门信息'"
@@ -97,6 +97,16 @@
                 :class="{ 'is-selected': deptForm.zoneStyle === st.value }"
                 @click="deptForm.zoneStyle = st.value"
               >
+                <div class="office-style-card__top">
+                  <div class="office-style-card__swatches" aria-hidden="true">
+                    <i :style="{ backgroundColor: st.previewFloorHex }" title="地面主色" />
+                    <i :style="{ backgroundColor: st.previewWallHex }" title="立面墙色" />
+                    <i :style="{ backgroundColor: st.previewAccentHex }" title="点缀灯色" />
+                  </div>
+                  <em class="office-style-card__badge" :style="styleBadgeStyle(st.previewFloorHex)">
+                    {{ st.archBadge }}
+                  </em>
+                </div>
                 <strong>{{ st.label }}</strong>
                 <span>{{ st.subtitle }}</span>
               </button>
@@ -753,6 +763,21 @@ const JOB_CATEGORY_LIST: ReadonlyArray<{ value: OfficeJobCategory; label: string
 ]
 
 const ZONE_STYLE_LIST = CAMPUS_ZONE_STYLE_OPTIONS
+
+function styleBadgeStyle(hex: string): Record<string, string> {
+  const clean = hex.replace('#', '').trim()
+  const num = Number.parseInt(clean.length === 6 ? clean : '334155', 16)
+  const r = (num >> 16) & 0xff
+  const g = (num >> 8) & 0xff
+  const b = num & 0xff
+  const luma = 0.299 * r + 0.587 * g + 0.114 * b
+  const isLight = luma >= 150
+  return {
+    backgroundColor: hex,
+    color: isLight ? '#1e293b' : '#ffffff',
+    borderColor: isLight ? 'rgba(15, 23, 42, 0.18)' : 'transparent',
+  }
+}
 
 const props = defineProps<{
   mode: OfficeModalMode
@@ -1688,9 +1713,6 @@ async function submitAISeats() {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  max-height: 210px;
-  overflow-y: auto;
-  padding-right: 4px;
 }
 
 .office-style-card {
@@ -1711,6 +1733,39 @@ async function submitAISeats() {
   border-color: #2f5d62;
   background: rgba(232, 244, 242, 0.92);
   box-shadow: inset 0 0 0 1px #2f5d62;
+}
+
+.office-style-card__top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.office-style-card__swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.office-style-card__swatches i {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--app-radius-xs);
+  border: 1px solid rgba(15, 23, 42, 0.16);
+}
+
+.office-style-card__badge {
+  font-style: normal;
+  padding: 1px 6px;
+  border-radius: var(--app-radius-xs);
+  border: 1px solid transparent;
+  color: #ffffff;
+  font-size: var(--app-text-2xs);
+  font-weight: 600;
+  line-height: 1.4;
 }
 
 .office-style-card strong {

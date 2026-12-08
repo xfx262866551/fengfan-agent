@@ -65,6 +65,7 @@ func newOpenrouterProvider() *Definition {
 			types.ModelTypeEmbedding:   OpenrouterBaseURL,
 			types.ModelTypeRerank:      OpenrouterBaseURL,
 			types.ModelTypeVLLM:        OpenrouterBaseURL,
+			types.ModelTypeImageGen:    OpenrouterBaseURL,
 		},
 		ModelTypes: []types.ModelType{
 			types.ModelTypeKnowledgeQA,
@@ -72,6 +73,7 @@ func newOpenrouterProvider() *Definition {
 			types.ModelTypeRerank,
 			types.ModelTypeVLLM,
 			types.ModelTypeASR,
+			types.ModelTypeImageGen,
 		},
 		Compat: VendorCompat{
 			Transcriptions: api.TranscriptionsCompat{

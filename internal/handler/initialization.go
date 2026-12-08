@@ -2409,6 +2409,152 @@ func (h *InitializationHandler) CheckASRModel(c *gin.Context) {
 	})
 }
 
+// CheckImageGenModel godoc
+// @Summary      检查出图模型
+// @Description  检查 OpenAI 兼容出图模型连接是否正常（依次探测 /models 与 /images/generations，不实际出图计费）
+// @Tags         初始化
+// @Accept       json
+// @Produce      json
+// @Param        request  body      handler.ModelTestRequest  true  "出图模型检查请求"
+// @Success      200      {object}  map[string]interface{}  "检查结果"
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Security     ApiKeyAuth
+// @Router       /initialization/imagegen/check [post]
+// @Security     Bearer
+func (h *InitializationHandler) CheckImageGenModel(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	logger.Info(ctx, "Checking ImageGen model connection")
+
+	var req ModelTestRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		logger.Error(ctx, "Failed to parse ImageGen model check request", err)
+		c.Error(errors.NewBadRequestError(err.Error()))
+		return
+	}
+	h.fillSecretsFromStoredModel(ctx, &req)
+
+	if strings.TrimSpace(req.ModelName) == "" || strings.TrimSpace(req.BaseURL) == "" {
+		logger.Error(ctx, "Model name and base URL are required for ImageGen check")
+		c.Error(errors.NewBadRequestError("模型名称和Base URL不能为空"))
+		return
+	}
+
+	if err := utils.ValidateURLForSSRF(req.BaseURL); err != nil {
+		logger.Warnf(ctx, "SSRF validation failed for ImageGen BaseURL: %v", err)
+		c.Error(errors.NewBadRequestError(utils.FormatSSRFError("Base URL", req.BaseURL, err)))
+		return
+	}
+
+	model := h.buildTestModel(&req, types.ModelTypeImageGen, types.ModelSourceRemote)
+	baseURL := strings.TrimRight(strings.TrimSpace(model.Parameters.BaseURL), "/")
+	apiKey := strings.TrimSpace(model.Parameters.APIKey)
+
+	httpCfg := utils.DefaultSSRFSafeHTTPClientConfig()
+	httpCfg.Timeout = 15 * time.Second
+	httpCfg.MaxRedirects = 0
+	client := utils.NewSSRFSafeHTTPClient(httpCfg)
+
+	applyHeaders := func(r *http.Request) {
+		if apiKey != "" {
+			r.Header.Set("Authorization", "Bearer "+apiKey)
+		}
+		for k, v := range model.Parameters.CustomHeaders {
+			key := strings.TrimSpace(k)
+			if key == "" {
+				continue
+			}
+			r.Header.Set(key, v)
+		}
+	}
+
+	classifyNetErr := func(err error) string {
+		errMsg := err.Error()
+		switch {
+		case strings.Contains(errMsg, "timeout") || strings.Contains(errMsg, "context deadline exceeded"):
+			return fmt.Sprintf("连接超时，请检查网络连接：%s", errMsg)
+		case strings.Contains(errMsg, "connection refused") || strings.Contains(errMsg, "no such host") || strings.Contains(errMsg, "dial tcp"):
+			return fmt.Sprintf("无法连接到服务器，请检查Base URL：%s", errMsg)
+		default:
+			return fmt.Sprintf("连接出图端点失败：%s", errMsg)
+		}
+	}
+
+	available := false
+	message := ""
+	needFallback := false
+
+	// 探针 1：轻量的 GET /models 验证 BaseURL 与凭证（不产生出图费用）。
+	reqModels, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/models", nil)
+	if err != nil {
+		c.Error(errors.NewBadRequestError("无效的 Base URL"))
+		return
+	}
+	applyHeaders(reqModels)
+	if resp, err := client.Do(reqModels); err != nil {
+		message = classifyNetErr(err)
+	} else {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+		switch {
+		case resp.StatusCode >= 200 && resp.StatusCode < 300:
+			available = true
+			message = "出图模型端点连接成功"
+		case resp.StatusCode == http.StatusUnauthorized:
+			message = "认证失败，请检查API Key（HTTP 401）"
+		case resp.StatusCode == http.StatusForbidden:
+			message = "访问被拒绝，请检查API Key权限或网络代理/安全软件拦截（HTTP 403）"
+		case resp.StatusCode >= 500:
+			message = fmt.Sprintf("上游服务暂时异常（HTTP %d）", resp.StatusCode)
+		default:
+			// 部分独立出图网关不实现 GET /models（返回 404/405），回退探测 /images/generations。
+			needFallback = true
+		}
+	}
+
+	// 探针 2：POST /images/generations 发送空 JSON {}（缺 prompt 返回 400/422 即证明鉴权与路由可达，不产生出图费用）。
+	if needFallback {
+		reqImg, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/images/generations", strings.NewReader("{}"))
+		if err != nil {
+			c.Error(errors.NewBadRequestError("无效的 Base URL"))
+			return
+		}
+		reqImg.Header.Set("Content-Type", "application/json")
+		applyHeaders(reqImg)
+		if resp2, err := client.Do(reqImg); err != nil {
+			message = classifyNetErr(err)
+		} else {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp2.Body, 4096))
+			resp2.Body.Close()
+			switch {
+			case (resp2.StatusCode >= 200 && resp2.StatusCode < 300) ||
+				resp2.StatusCode == http.StatusBadRequest ||
+				resp2.StatusCode == http.StatusUnprocessableEntity:
+				available = true
+				message = "出图模型端点可达（/images/generations 响应正常）"
+			case resp2.StatusCode == http.StatusUnauthorized:
+				message = "认证失败，请检查API Key（HTTP 401）"
+			case resp2.StatusCode == http.StatusForbidden:
+				message = "访问被拒绝，请检查API Key权限或网络代理/安全软件拦截（HTTP 403）"
+			case resp2.StatusCode == http.StatusNotFound:
+				message = "API端点 /images/generations 不存在，请检查Base URL（HTTP 404）"
+			default:
+				message = fmt.Sprintf("出图端点返回异常状态（HTTP %d）", resp2.StatusCode)
+			}
+		}
+	}
+
+	logger.Infof(ctx, "ImageGen model check completed, available: %v, message: %s", available, message)
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"available": available,
+			"message":   message,
+		},
+	})
+}
+
 // 使用结构体解析表单数据
 type testMultimodalForm struct {
 	VLMModel         string `form:"vlm_model"`

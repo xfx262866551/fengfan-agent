@@ -90,7 +90,7 @@ async function fixture(options: {
         MessagePlugin: Object.fromEntries(['success', 'error', 'warning', 'info'].map(key => [key, (text: string) => toasts.push(text)])),
       }
       if (name === '@/api/initialization') return {
-        checkRemoteModel: check, testEmbeddingModel: check, checkRerankModel: check, checkASRModel: check,
+        checkRemoteModel: check, testEmbeddingModel: check, checkRerankModel: check, checkASRModel: check, checkImageGenModel: check,
         listModelProviders: async () => [], checkOllamaStatus: async () => ({ available: false }),
         resolveModelCatalog: async (params: any) => { resolves.push(params); return options.resolve ? options.resolve(params) : {
           provider: params.provider, api: 'openai-completions', base_url: params.base_url, remote_model: params.model,
@@ -548,6 +548,7 @@ for (const edit of [false, true]) {
       getModelType: () => 'KnowledgeQA', t: (key: string) => key,
       createModel: api, updateModelAPI: api,
       rootModelRequestConfig: () => undefined,
+      modelPoolSettingsRef: { value: null },
       MessagePlugin: { success() {}, error() {}, warning() {} }, loadModels: async () => {},
     })
     const valid = { modelName: 'model', source: 'remote', baseUrl: 'https://example.com/v1' }
@@ -872,6 +873,7 @@ test('parent save serializes extra_config, spec.compat and max_output_tokens fro
     getModelType: () => 'KnowledgeQA', t: (key: string) => key,
     createModel: async (data: any) => { payloads.push(data) }, updateModelAPI: async () => {},
     rootModelRequestConfig: () => undefined,
+      modelPoolSettingsRef: { value: null },
     MessagePlugin: { success() {}, error() {}, warning() {} }, loadModels: async () => {},
   })
   await save({
@@ -903,6 +905,7 @@ test('parent save sends an empty extra_config so cleared vendor fields really cl
     createModel: async (data: any) => { creates.push(data) },
     updateModelAPI: async (_id: string, data: any) => { updates.push(data) },
     rootModelRequestConfig: () => undefined,
+      modelPoolSettingsRef: { value: null },
     MessagePlugin: { success() {}, error() {}, warning() {} }, loadModels: async () => {},
   })
   await save({
@@ -1278,5 +1281,25 @@ test('opening the model editor refreshes its catalog candidates', async () => {
     f.props.visible = true
     await nextTick()
     assert.equal(f.catalogEvents[0], 'refresh')
+  } finally { f.close() }
+})
+
+test('imageGen model editor forces remote source, exposes per-image pricing, and routes connectivity checks', async () => {
+  const f = await fixture({ type: 'imageGen', initiallyVisible: true })
+  try {
+    await nextTick()
+    assert.equal(f.vm.activeModelType, 'imageGen')
+    assert.equal(f.vm.formData.source, 'remote')
+    assert.equal(f.vm.showPerImagePricing, true)
+    assert.equal(f.vm.showResolvedPanel, false)
+    assert.ok(f.vm.modelTypeChoices.some((c: any) => c.value === 'imageGen'))
+    f.vm.formData.provider = 'openai'
+    f.vm.formData.modelName = 'gpt-image-1'
+    f.vm.formData.baseUrl = 'https://api.openai.com/v1'
+    await f.vm.checkRemoteAPI()
+    assert.equal(f.requests.length, 1)
+    assert.equal(f.requests[0].modelName, 'gpt-image-1')
+    assert.equal(f.vm.remoteChecked, true)
+    assert.equal(f.vm.remoteAvailable, true)
   } finally { f.close() }
 })

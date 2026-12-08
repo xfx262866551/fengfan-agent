@@ -33,6 +33,16 @@
           </div>
         </div>
         <div class="console__hero-right">
+          <t-tooltip content="重开新号入驻引导对话或 3D 办公室轻导览" placement="bottom">
+            <button
+              type="button"
+              class="console__guide-btn"
+              @click="openOnboardingGuide"
+            >
+              <t-icon name="help-circle" size="14px" />
+              <span>入驻引导</span>
+            </button>
+          </t-tooltip>
           <t-tooltip content="关联本机目录或在会话内创建代码/文档项目，支持 AI 协同增删查改" placement="bottom">
             <span><LocalProjectTriggerButton /></span>
           </t-tooltip>
@@ -191,6 +201,7 @@ import { getSessionsList, type SessionSummary } from '@/api/chat'
 import { getMyBudgetStatus } from '@/api/budget-quota'
 import { toHistoryItems, topSessionHistory } from '@/utils/sessionHistory'
 import { CONSOLE_GROUP_META, consoleFeatureCards } from '@/config/officeConsoleCatalog'
+import { openOnboardingDialogue } from '@/config/contextualGuides'
 import LocalProjectTriggerButton from '@/components/LocalProjectTriggerButton.vue'
 
 const props = defineProps<{ visible: boolean }>()
@@ -217,6 +228,11 @@ const todosLoading = ref(false)
 const sessions = ref<SessionSummary[]>([])
 const sessionsLoading = ref(false)
 const loggingOut = ref(false)
+
+function openOnboardingGuide() {
+  emit('update:visible', false)
+  openOnboardingDialogue()
+}
 
 async function handleLogout() {
   if (loggingOut.value) return
@@ -533,6 +549,28 @@ onBeforeUnmount(() => {
   background: linear-gradient(180deg, #fff8e6 0%, #f7e6c4 100%);
   box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.85), 0 2px 0 #dfcaa3;
   font-size: var(--app-text-xs);
+}
+
+.console__guide-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid color-mix(in srgb, #2f5d62 32%, transparent);
+  background: color-mix(in srgb, #2f5d62 10%, var(--td-bg-color-container));
+  color: #2f5d62;
+  font-family: inherit;
+  font-size: var(--app-text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.console__guide-btn:hover {
+  background: #2f5d62;
+  border-color: #2f5d62;
+  color: #ffffff;
 }
 
 .console__logout-btn {

@@ -56,6 +56,15 @@ test('阶段9D：Blender 精雕 AI 数字员工、自动化数字员工与统一
     'ai-digital-employee.glb',
     'ai-automation-bot.glb',
     'avatar-colleague-uniform.glb',
+    'shiba-inu.glb',
+    'orange-cat.glb',
+    'corgi.glb',
+    'red-panda.glb',
+    'panda.glb',
+    'capybara.glb',
+    'husky.glb',
+    'lop-rabbit.glb',
+    'raccoon.glb',
   ]) {
     const full = path.join(modelsDir, file)
     assert.equal(fs.existsSync(full), true, `缺少模型文件 ${file}`)

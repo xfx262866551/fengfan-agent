@@ -409,6 +409,29 @@ export function checkASRModel(modelConfig: {
     });
 }
 
+// 检查出图模型连接（依次探测 /models 与 /images/generations，不产生出图计费）
+export function checkImageGenModel(modelConfig: {
+    modelName: string;
+    baseUrl: string;
+    apiKey?: string;
+    provider?: string;
+    modelId?: string;
+} & BaseModelTestPayload): Promise<{
+    available: boolean;
+    message?: string;
+}> {
+    return new Promise((resolve, reject) => {
+        post('/api/v1/initialization/imagegen/check', modelConfig)
+            .then((response: any) => {
+                resolve(response.data || {});
+            })
+            .catch((error: any) => {
+                console.error('Failed to check ImageGen model:', error);
+                reject(error);
+            });
+    });
+}
+
 export function testMultimodalFunction(testData: {
     image: File;
     vlm_model: string;

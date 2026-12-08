@@ -304,6 +304,21 @@ func (s *marketingService) ImageConfigured() bool {
 
 // ImageCapabilities returns the declared capability list (任务81/A70)。
 func (s *marketingService) ImageCapabilities() []string {
+	if len(s.capabilities) > 1 {
+		return append([]string(nil), s.capabilities...)
+	}
+	// 当部署方未通过 MARKETING_IMAGE_CAPABILITIES 显式覆盖、且改由 Web UI
+	// 默认 ImageGen 模型池驱动出图时，默认开放 text2image + image2image，
+	// 以便画布「继续改」与文生图技能可直接工作；无池/单测零值场景仍保守返回 text2image（A70③）。
+	if strings.TrimSpace(os.Getenv("MARKETING_IMAGE_CAPABILITIES")) == "" &&
+		s.baseURL == "" &&
+		s.poolRepo != nil && s.modelRepo != nil && s.tenantService != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if chans, _, _, _, _, ok := s.livePoolConfig(ctx); ok && len(chans) > 0 {
+			return []string{MarketingCapabilityText2Image, MarketingCapabilityImage2Image}
+		}
+	}
 	if len(s.capabilities) == 0 {
 		return []string{MarketingCapabilityText2Image}
 	}

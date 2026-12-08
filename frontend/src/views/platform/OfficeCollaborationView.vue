@@ -5,7 +5,10 @@
     :style="officeViewClearanceStyle"
   >
     <!-- ==================== 1. 顶部毛玻璃统计与控制栏（三列对称网格，搜索框严格居中） ==================== -->
-    <header class="office-topbar glass-panel">
+    <header
+      class="office-topbar glass-panel"
+      :class="{ 'is-assistant-open': assistantStore.visible }"
+    >
       <div class="office-topbar__left">
         <div class="office-topbar__brand">
           <span class="office-topbar__logo" aria-hidden="true">
@@ -391,7 +394,7 @@
       </aside>
 
       <!-- 中栏 1fr：等距 3D 陶土主舞台（含 2D / 列表切换与空数据引导） -->
-      <main class="office-center glass-panel">
+      <main class="office-center glass-panel" data-guide="office-campus-stage">
         <div
           ref="sceneHost"
           class="office-view__stage"
@@ -1272,12 +1275,14 @@
           icon="user"
           label="更换我的 3D 角色形象"
           size="sm"
+          data-guide="office-avatar-trigger"
           @click="modalMode = 'avatar-self'"
         />
         <OfficeIconButton
           icon="console"
           label="展开个人控制台"
           size="sm"
+          data-guide="office-console-trigger"
           @click="consoleVisible = true"
         />
       </div>
@@ -1523,6 +1528,10 @@ import { listKnowledgeBases, listKnowledgeFiles } from '@/api/knowledge-base'
 import { listAutomations } from '@/api/automation'
 import { listDocumentWorkflowsForScope } from '@/api/document-workflow'
 import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
+import {
+  OFFICE_NAVIGATE_EVENT,
+  OFFICE_OPEN_SELF_AVATAR_EVENT,
+} from '@/utils/assistantSmartGuidance'
 
 const store = useOfficeCollaborationStore()
 const authStore = useAuthStore()
@@ -3438,6 +3447,19 @@ watch(
 
 let realWeatherTimer: number | null = null
 
+function onOpenSelfAvatarEvent() {
+  if (!isUnassigned.value) {
+    modalMode.value = 'avatar-self'
+  }
+}
+
+function onOfficeNavigateEvent(ev: Event) {
+  const path = (ev as CustomEvent<{ path?: string }>).detail?.path
+  if (typeof path === 'string' && path.startsWith('/')) {
+    void router.push(path)
+  }
+}
+
 onMounted(async () => {
   if (route.query.console === '1') {
     consoleVisible.value = true
@@ -3451,6 +3473,8 @@ onMounted(async () => {
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', onGlobalKeydown)
+    window.addEventListener(OFFICE_OPEN_SELF_AVATAR_EVENT, onOpenSelfAvatarEvent)
+    window.addEventListener(OFFICE_NAVIGATE_EVENT, onOfficeNavigateEvent)
   }
   if (typeof document !== 'undefined') {
     onDocumentVisibilityChange()
@@ -3487,6 +3511,8 @@ onBeforeUnmount(() => {
   }
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', onGlobalKeydown)
+    window.removeEventListener(OFFICE_OPEN_SELF_AVATAR_EVENT, onOpenSelfAvatarEvent)
+    window.removeEventListener(OFFICE_NAVIGATE_EVENT, onOfficeNavigateEvent)
   }
   if (typeof document !== 'undefined') {
     document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
@@ -3629,7 +3655,9 @@ export default { name: 'OfficeCollaborationView' }
   background: color-mix(in srgb, var(--app-surface-stroke) 32%, transparent);
 }
 
-.office-wing-pill.is-active {
+.office-wing-pill.is-active,
+.office-wing-pill.is-active:hover,
+.office-wing-pill.is-active:focus-visible {
   background: #2f5d62;
   border-color: #2f5d62;
   color: #f8faf9;
@@ -3865,6 +3893,7 @@ export default { name: 'OfficeCollaborationView' }
   height: 34px;
   margin: 0;
   padding: 0;
+  text-overflow: ellipsis;
   border: 0;
   outline: none;
   background: transparent;
@@ -5604,6 +5633,15 @@ export default { name: 'OfficeCollaborationView' }
   border-radius: var(--app-radius-xl);
   background: rgba(255, 255, 255, 0.9);
   font-size: var(--app-text-sm);
+}
+
+.office-topbar.is-assistant-open .office-topbar__metrics,
+.office-topbar.is-assistant-open .office-topbar__titles {
+  display: none;
+}
+
+.office-topbar.is-assistant-open .office-topbar__search {
+  max-width: 180px;
 }
 
 @media (max-width: 1680px) {

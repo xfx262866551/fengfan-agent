@@ -42,6 +42,7 @@
       <button
         type="button"
         class="platform-topnav__pill"
+        data-guide="office-console-trigger"
         @click="consoleVisible = true"
       >
         <t-icon name="app" size="14px" />

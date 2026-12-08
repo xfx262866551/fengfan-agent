@@ -925,16 +925,24 @@ export default {
     skip: 'Skip',
     prev: 'Back',
     next: 'Next',
-    done: 'Done',
-    reopen: 'Product tour',
+    done: 'Start Guided Chat',
+    reopen: 'Onboarding Guide',
     steps: {
       assistant: {
-        title: 'Meet the Fengfan Assistant',
-        desc: 'Ask about Fengfan versions, features and setup. Using the current page as context, the assistant can create agents, schedule tasks and organize knowledge on your behalf, within your permissions.'
+        title: 'Unified AI Command Bar',
+        desc: 'Ask anything below, {\'@\'}mention colleagues, AI seats or knowledge bases, or type / for quick actions. Click Chat Panel to open full conversations.'
+      },
+      office: {
+        title: '3D Department Campus & Collaboration',
+        desc: 'Click any colleague to view status, knock for a quick chat, or handle directives; click shared AI digital employees to delegate controlled tasks.'
+      },
+      console: {
+        title: 'Personal Console & 3D Avatar',
+        desc: 'Open your Personal Console for knowledge bases, agents, document workflows and tasks, or pick your own 3D figurine / cute pet avatar.'
       },
       welcome: {
-        title: 'Welcome to Fengfan',
-        desc: 'A few quick steps to get you familiar with knowledge bases, chat and agents. Click "Next" to begin.'
+        title: 'Welcome to Fengfan Digital Office',
+        desc: 'Take 30 seconds to explore your 3D department workspace, AI command bar, and personalized onboarding dialogue.'
       },
       knowledge: {
         title: 'Create your knowledge base',
@@ -950,15 +958,15 @@ export default {
       },
       settings: {
         title: 'Account & settings',
-        desc: 'Open this to manage your account, members and system settings. You can reopen this tour from the help button next to your name at the top of this menu.'
+        desc: 'Open this to manage your account, members and system settings. You can reopen this guide anytime from your Personal Console.'
       },
       models: {
         title: 'Configure your models',
         desc: 'A key step: add chat, embedding and other models in Model Management so knowledge bases and chat can work. Click "Add model" to get started.'
       },
       done: {
-        title: 'You are all set',
-        desc: 'You now know the essentials — start building your knowledge assistant! Revisit this tour anytime from the help button next to your name in this menu.'
+        title: 'Start Your Onboarding Dialogue',
+        desc: 'Click below to launch a role-tailored guided conversation with your AI Assistant—reopen it anytime from your Personal Console.'
       }
     }
   },
@@ -6400,6 +6408,7 @@ export default {
           rerank: 'Configure models for result re-ranking',
           vllm: 'Configure vision-language models for multimodal understanding',
           asr: 'Configure speech-to-text models for audio transcription',
+          imageGen: 'Configure image generation models (auto-enrolled into the default image pool on first creation)',
           default: 'Configure model information'
         },
         modelNamePlaceholder: {
@@ -6407,7 +6416,8 @@ export default {
           remote: 'e.g. gpt-4, claude-3-opus',
           localVllm: 'e.g. llava:latest',
           remoteVllm: 'e.g. gpt-4-vision-preview',
-          remoteAsr: 'e.g. whisper-1'
+          remoteAsr: 'e.g. whisper-1',
+          remoteImageGen: 'e.g. gpt-image-1, black-forest-labs/FLUX.1-schnell'
         },
         baseUrlLabel: 'Base URL',
         displayNameLabel: 'Display name (optional)',
@@ -6416,6 +6426,7 @@ export default {
         baseUrlPlaceholder: 'e.g. https://api.openai.com/v1',
         baseUrlPlaceholderVllm: 'e.g. http://localhost:11434/v1',
         baseUrlPlaceholderAsr: 'e.g. https://api.openai.com/v1',
+        baseUrlPlaceholderImageGen: 'e.g. https://api.openai.com/v1',
         apiKeyOptional: 'API Key (optional)',
         apiKeyPlaceholder: 'Enter API Key',
         customHeadersLabel: 'Custom Request Headers (optional)',
@@ -6771,7 +6782,8 @@ export default {
         embedding: 'Embedding',
         rerank: 'ReRank',
         vllm: 'Vision',
-        asr: 'Speech'
+        asr: 'Speech',
+        imageGen: 'Image Gen'
       },
       actions: {
         addModel: 'Add Model',
@@ -6807,6 +6819,11 @@ export default {
         title: 'ASR Speech Models',
         desc: 'Configure speech-to-text models for audio transcription (e.g. OpenAI Whisper)',
         empty: 'No ASR models'
+      },
+      imageGen: {
+        title: 'Image Generation Models',
+        desc: 'Configure OpenAI-compatible text-to-image and image-to-image models',
+        empty: 'No image generation models'
       },
       toasts: {
         nameRequired: 'Model name cannot be empty',

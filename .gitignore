@@ -75,3 +75,20 @@ fix-docker.sh
 
 # Office 3D dev-only AI concept PNGs (~35 MB reference art; excluded from production bundle & git)
 frontend/public/office-assets/concepts/
+
+# Local AI editor/assistant scratch & caches (never commit)
+.mimosa/
+**/.mimosa/
+.zcode/
+.tmpchk/
+.claude/
+.cursor/
+
+# Local Python virtualenvs, test binaries, coverage & editor backups
+**/.venv/
+*.bak
+*.tmp
+*.orig
+*.test
+coverage.out
+coverage.html

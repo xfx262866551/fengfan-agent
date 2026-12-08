@@ -187,7 +187,6 @@ v0.9.0 发布日期统一为 2026-10-29。正式 tag、镜像和官网部署的�
 - 文档与发布说明：`07-releases/v0.9.0.md`，新增助手、自动化和执行权限三篇指南。
 - 发布截图：助手「产品问答 / 任务协助」使用 `assistant-release-guide.png` 与 `assistant-overview.png`；自动化「一句话设置 / 手动设置」使用 `automation-conversation.png` 与 `automation-setup.png`；另有 `agent-collaboration.png` 和 `assistant-permissions.png`。实际浏览器采集，1920 × 1056，与上一版 3840 × 2112 保持相同宽高比，未放大像素或重绘界面。知识库使用卡片视图。
 - 截图来源为 `public/screenshots/`，首页同名副本由 prebuild 同步。
-- 视频源工程：主仓库 `misc/release-v0.9.0-video/`；165 秒（2 分 45 秒）、横屏 1920 × 1080、60 fps，全英文界面、配音与内嵌字幕，含同步打字音效，无背景音乐。成片、封面和独立 SRT 位于 `public/videos/`。
-- 群通知与 GitHub Release 文案：主仓库 `docs/release-v0.9.0-announcement.md`。
+- 历史版本发布记录汇总在主仓库 [`CHANGELOG.md`](../CHANGELOG.md)。
 
 历史版本页与旧截图继续保留，确保旧链接可用。

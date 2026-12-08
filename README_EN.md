@@ -25,7 +25,7 @@
 ## Key Capabilities
 
 1. **Isometric 3D Digital Office & Human-AI Teaming**
-   - Orthographic clay-style 3D campus (`Three.js` + `CSS2DRenderer`) with graceful 2D floor-plan and mobile roster fallbacks, live presence streaming, and real-time weather/day-night atmosphere.
+   - Orthographic clay-style 3D campus (`Three.js` + `CSS2DRenderer`) featuring **8 distinct architectural department room templates**, **9 sculpted cute pet avatars**, live presence streaming, real-time weather/day-night atmosphere, interactive new-account guided onboarding, and graceful 2D/mobile fallbacks.
    - Shared department agents and scheduled automations can be seated as **AI Digital Workers** alongside human teammates.
    - Append-only supervisor directives (`sent → read → replied → completed`) and AI-seat directives gated by **in-person online sender confirmation**.
 
@@ -43,7 +43,7 @@
    - Cross-table Trace Timeline (`request_id`-scoped across agent steps, workflow nodes, model failovers, and guardrails with **zero raw user query/answer retention**), real closed-loop business outcome accounting, and blind-spot FAQ promotion.
 
 5. **FinOps Model Pools, Read-Only Data Center & OpenAI-Compatible Gateway**
-   - Priority/weighted failover model pools with automatic circuit-breaking, paired with Company / Department / User monthly token budgets (warn, auto-downgrade pool, or atomic Redis pre-deduct block).
+   - Unified Web UI management across all **6 model types** (Chat, Embedding, Rerank, Vision, ASR, and **ImageGen**) with priority/weighted failover pools (auto-enrolling ImageGen models into the default image pool for decoupled Skill/Canvas invocation), paired with Company / Department / User monthly token budgets (warn, auto-downgrade pool, or atomic Redis pre-deduct block).
    - Official document drafting with mandatory four-eyes review (`409` export block before approval), read-only NL2SQL Data Center (PostgreSQL / MySQL / SQL Server), `@x-agent` workspace assistant, 6-locale UI (`zh-CN`, `zh-TW`, `en-US`, `ja-JP`, `ko-KR`, `ru-RU`), and scoped `sk-` keys serving `/v1/chat/completions` with prompt-injection and PII output guardrails.
 
 ---

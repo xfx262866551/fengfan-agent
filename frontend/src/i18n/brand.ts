@@ -173,10 +173,10 @@ const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, str
     'knowledgeEditor.activity.viaAssistant': '经{brand}助手',
     'embedPublish.webhookUrlDesc':
       '可选。访客发消息与助手回复完成时，{brand}会向该 HTTPS 地址 POST 事件（message_sent / message_received）。',
-    'newUserGuide.steps.assistant.title': '认识{brand}助手',
+    'newUserGuide.steps.assistant.title': '统一 {brand} AI 助手与指令舱',
     'newUserGuide.steps.assistant.desc':
-      '可以问{brand}的版本、功能和配置，也可以结合当前页面，以你的身份创建智能体、设置定时任务或整理知识。',
-    'newUserGuide.steps.welcome.title': '欢迎使用 {brand}',
+      '底部输入框可随时向{brand}助手提问、{\'@\'}点名同事 / AI 员工 / 知识库或输入 / 触发业务指令；点右侧「对话窗」可展开完整多轮会话。',
+    'newUserGuide.steps.welcome.title': '欢迎入驻 {brand} 数字办公室',
     'newUserGuide.steps.knowledge.desc':
       '知识库是一切的起点：上传文档、网页或 FAQ，{brand} 会自动解析并建立索引。点击这里进入知识库。',
     'agentStream.hostApproval.titleDenied': '{brand} 想要访问以下目录',
@@ -227,10 +227,10 @@ const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, str
     'knowledgeEditor.activity.viaAssistant': '經{brand}助手',
     'embedPublish.webhookUrlDesc':
       '可選。訪客發訊息與助手回覆完成時，{brand}會向該 HTTPS 地址 POST 事件（message_sent / message_received）。',
-    'newUserGuide.steps.assistant.title': '認識{brand}助手',
+    'newUserGuide.steps.assistant.title': '統一 {brand} AI 助手與指令艙',
     'newUserGuide.steps.assistant.desc':
-      '可以詢問{brand}的版本、功能與設定，也可以結合目前頁面，以你的身分建立智慧代理、設定定時任務或整理知識。',
-    'newUserGuide.steps.welcome.title': '歡迎使用 {brand}',
+      '底部輸入框可隨時向{brand}助手提問、{\'@\'}點名同事 / AI 員工 / 知識庫或輸入 / 觸發業務指令；點右側「對話窗」可展開完整多輪會話。',
+    'newUserGuide.steps.welcome.title': '歡迎入駐 {brand} 數位辦公室',
     'newUserGuide.steps.knowledge.desc':
       '知識庫是一切的起點：上傳文件、網頁或 FAQ，{brand} 會自動解析並建立索引。點擊這裡進入知識庫。',
     'agentStream.hostApproval.titleDenied': '{brand} 想要存取以下目錄',
@@ -282,10 +282,10 @@ const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, str
     'knowledgeEditor.activity.viaAssistant': 'Via {brand} Assistant',
     'embedPublish.webhookUrlDesc':
       'Optional. {brand} POSTs message_sent / message_received events to this HTTPS endpoint.',
-    'newUserGuide.steps.assistant.title': 'Meet the {brand} Assistant',
+    'newUserGuide.steps.assistant.title': 'Unified {brand} AI Command Bar',
     'newUserGuide.steps.assistant.desc':
-      'Ask about {brand} versions, features and setup. Using the current page as context, the assistant can create agents, schedule tasks and organize knowledge on your behalf, within your permissions.',
-    'newUserGuide.steps.welcome.title': 'Welcome to {brand}',
+      'Ask {brand} Assistant anything below, {\'@\'}mention colleagues, AI seats or knowledge bases, or type / for quick actions.',
+    'newUserGuide.steps.welcome.title': 'Welcome to {brand} Digital Office',
     'newUserGuide.steps.knowledge.desc':
       'Everything starts here: upload documents, web pages or FAQs and {brand} parses and indexes them automatically. Click here to open knowledge bases.',
     'agentStream.hostApproval.titleDenied': '{brand} wants to access the following directory',
@@ -339,10 +339,10 @@ const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, str
     'knowledgeEditor.activity.viaAssistant': '{brand}アシスタント経由',
     'embedPublish.webhookUrlDesc':
       '任意。{brand}がmessage_sent / message_receivedイベントをこのHTTPSエンドポイントにPOSTします。',
-    'newUserGuide.steps.assistant.title': '{brand}アシスタントのご紹介',
+    'newUserGuide.steps.assistant.title': '統合 {brand} AI コマンドバー',
     'newUserGuide.steps.assistant.desc':
-      '{brand}のバージョン、機能、設定について質問できます。現在のページをもとに、あなたの権限でエージェントの作成、定期タスクの設定、ナレッジの整理も行えます。',
-    'newUserGuide.steps.welcome.title': '{brand}へようこそ',
+      '下部の入力欄からいつでも{brand}アシスタントに質問でき、{\'@\'}で同僚・AI社員・ナレッジベースを指定したり / で業務コマンドを実行できます。',
+    'newUserGuide.steps.welcome.title': '{brand} デジタルオフィスへようこそ',
     'newUserGuide.steps.knowledge.desc':
       'すべてはここから始まります。ドキュメント、Webページ、FAQをアップロードすると、{brand}が自動で解析してインデックスを作成します。ここをクリックしてナレッジベースを開いてください。',
     'agentStream.hostApproval.titleDenied': '{brand} が次のディレクトリへのアクセスを求めています',
@@ -394,10 +394,10 @@ const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, str
     'knowledgeEditor.activity.viaAssistant': '{brand} 어시스턴트 경유',
     'embedPublish.webhookUrlDesc':
       'Optional. {brand} POSTs message_sent / message_received events to this HTTPS endpoint.',
-    'newUserGuide.steps.assistant.title': '{brand} 어시스턴트를 만나보세요',
+    'newUserGuide.steps.assistant.title': '통합 {brand} AI 명령 바',
     'newUserGuide.steps.assistant.desc':
-      '{brand}의 버전, 기능, 설정에 대해 질문할 수 있습니다. 현재 페이지를 바탕으로 사용자의 권한 내에서 에이전트를 만들고, 작업을 예약하고, 지식을 정리할 수도 있습니다.',
-    'newUserGuide.steps.welcome.title': '{brand}에 오신 것을 환영합니다',
+      '하단 입력창에서 언제든 {brand} 어시스턴트에게 질문하고 {\'@\'}로 동료·AI 직원·지식 베이스를 호출하거나 /로 업무 명령을 실행할 수 있습니다.',
+    'newUserGuide.steps.welcome.title': '{brand} 디지털 오피스에 오신 것을 환영합니다',
     'newUserGuide.steps.knowledge.desc':
       '모든 것의 시작점입니다. 문서, 웹페이지, FAQ를 업로드하면 {brand}에서 자동으로 분석하고 색인합니다. 여기를 클릭해 지식 베이스로 이동하세요.',
     'agentStream.hostApproval.titleDenied': '{brand}가 다음 디렉터리에 접근하려고 합니다',
@@ -450,10 +450,10 @@ const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, str
     'knowledgeEditor.activity.viaAssistant': 'Через ассистента {brand}',
     'embedPublish.webhookUrlDesc':
       'Optional. {brand} POSTs message_sent / message_received events to this HTTPS endpoint.',
-    'newUserGuide.steps.assistant.title': 'Знакомьтесь: помощник {brand}',
+    'newUserGuide.steps.assistant.title': 'Единая панель ИИ-помощника {brand}',
     'newUserGuide.steps.assistant.desc':
-      'Задавайте вопросы о версиях, функциях и настройке {brand}. Учитывая текущую страницу, помощник может создавать агентов, планировать задачи и упорядочивать знания от вашего имени, в пределах ваших прав.',
-    'newUserGuide.steps.welcome.title': 'Добро пожаловать в {brand}',
+      'Задавайте вопросы помощнику {brand} внизу, упоминайте коллег, ИИ-сотрудников или базы знаний через {\'@\'} и запускайте команды через /.',
+    'newUserGuide.steps.welcome.title': 'Добро пожаловать в цифровой офис {brand}',
     'newUserGuide.steps.knowledge.desc':
       'С этого всё начинается: загружайте документы, веб-страницы или FAQ, и {brand} автоматически разберёт и проиндексирует их. Нажмите здесь, чтобы открыть базы знаний.',
     'agentStream.hostApproval.titleDenied': '{brand} хочет получить доступ к следующему каталогу',

@@ -93,7 +93,7 @@
               <span class="source-option__label">{{ $t('model.editor.sourceRemote') }}</span>
             </button>
             <button
-              v-if="activeModelType !== 'rerank'"
+              v-if="activeModelType !== 'rerank' && activeModelType !== 'imageGen'"
               type="button"
               class="source-option"
               :class="{ 'is-active': formData.source === 'local', 'is-disabled': ollamaServiceStatus === false }"
@@ -698,7 +698,7 @@
 import { ref, watch, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { MessagePlugin, DialogPlugin } from 'tdesign-vue-next'
 import {
-  checkOllamaModels, checkRemoteModel, testEmbeddingModel, checkRerankModel, checkASRModel, listOllamaModels,
+  checkOllamaModels, checkRemoteModel, testEmbeddingModel, checkRerankModel, checkASRModel, checkImageGenModel, listOllamaModels,
   downloadOllamaModel, getDownloadProgress, checkOllamaStatus, resolveModelCatalog,
   type OllamaModelInfo, type ModelProviderOption, type ModelProviderExtraField,
   type ModelProviderExtraFieldOption, type ModelCatalogEntry,
@@ -835,7 +835,7 @@ const THINKING_FORMAT_OPTIONS = [
 
 const GRADED_THINKING_LEVELS = new Set<string>(['minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
 
-type EditorModelType = 'chat' | 'embedding' | 'rerank' | 'vllm' | 'asr'
+type EditorModelType = 'chat' | 'embedding' | 'rerank' | 'vllm' | 'asr' | 'imageGen'
 
 interface Props {
   visible: boolean
@@ -883,6 +883,7 @@ const modelTypeChoices = computed(() => ([
   { value: 'rerank' as const, label: t('modelSettings.typeShort.rerank'), icon: 'filter-sort' },
   { value: 'vllm' as const, label: t('modelSettings.typeShort.vllm'), icon: 'image' },
   { value: 'asr' as const, label: t('modelSettings.typeShort.asr'), icon: 'sound' },
+  { value: 'imageGen' as const, label: t('modelSettings.typeShort.imageGen'), icon: 'palette' },
 ]))
 
 // 厂商列表完全来自后端目录（store 按模型类型缓存）；前端不再维护任何厂商表。
@@ -1476,6 +1477,7 @@ const modelTypeIcon = computed(() => {
     rerank: 'filter-sort',
     vllm: 'image',
     asr: 'sound',
+    imageGen: 'palette',
   }
   return map[activeModelType.value] || 'setting'
 })
@@ -1720,6 +1722,9 @@ const getModelNamePlaceholder = () => {
   if (activeModelType.value === 'asr') {
     return t('model.editor.modelNamePlaceholder.remoteAsr')
   }
+  if (activeModelType.value === 'imageGen') {
+    return t('model.editor.modelNamePlaceholder.remoteImageGen')
+  }
   return formData.value.source === 'local'
     ? t('model.editor.modelNamePlaceholder.local')
     : t('model.editor.modelNamePlaceholder.remote')
@@ -1731,6 +1736,9 @@ const getBaseUrlPlaceholder = () => {
   }
   if (activeModelType.value === 'asr') {
     return t('model.editor.baseUrlPlaceholderAsr')
+  }
+  if (activeModelType.value === 'imageGen') {
+    return t('model.editor.baseUrlPlaceholderImageGen')
   }
   return t('model.editor.baseUrlPlaceholder')
 }
@@ -1784,6 +1792,9 @@ const selectModelType = async (type: EditorModelType) => {
   // A different model type starts a new connection, including credentials
   // and advanced overrides. Clear the old draft before waiting for its catalog.
   resetForm()
+  if (type === 'rerank' || type === 'imageGen') {
+    formData.value.source = 'remote'
+  }
   const draft = formData.value
   await loadProviders()
   if (props.visible && !isEdit.value && formData.value === draft && activeModelType.value === type) {
@@ -1866,8 +1877,8 @@ const initializeVisibleForm = (val: boolean) => {
 
       lastOpenedModelId.value = currentId
 
-      // ReRank 模型强制使用 remote 来源（Ollama 不支持 ReRank）
-      if (activeModelType.value === 'rerank') {
+      // ReRank / ImageGen 模型强制使用 remote 来源（Ollama 不支持 ReRank 与文生图）
+      if (activeModelType.value === 'rerank' || activeModelType.value === 'imageGen') {
         formData.value.source = 'remote'
       }
 
@@ -2310,6 +2321,19 @@ const checkRemoteAPI = async () => {
       case 'asr':
         // ASR 模型（语音识别）— 使用专用的 ASR 测试接口（/v1/audio/transcriptions）
         result = await checkASRModel({
+          modelName: formData.value.modelName,
+          baseUrl: formData.value.baseUrl || '',
+          apiKey: formData.value.apiKey || '',
+          provider: formData.value.provider,
+          ...idPayload,
+          ...headerPayload,
+          ...extraPayload,
+        })
+        break
+
+      case 'imageGen':
+        // 出图模型（文生图 / 图生图）— 依次探测 /models 与 /images/generations（不产生出图计费）
+        result = await checkImageGenModel({
           modelName: formData.value.modelName,
           baseUrl: formData.value.baseUrl || '',
           apiKey: formData.value.apiKey || '',
