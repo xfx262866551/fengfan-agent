@@ -1,6 +1,6 @@
 services:
   frontend:
-    image: fengfan-ui:${FENGFAN_VERSION:-latest}
+    image: ${FENGFAN_IMAGE_REGISTRY-ghcr.io/xfx262866551/}fengfan-ui:${FENGFAN_VERSION:-latest}
     # Multi-stage Dockerfile builds dist inside the image (no host npm required).
     # Optional: NPM_REGISTRY=https://registry.npmmirror.com docker compose build frontend
     # VITE_FRONTEND_COMMIT: start_all.sh / make docker-build-frontend inject git;
@@ -42,7 +42,7 @@ services:
     restart: unless-stopped
 
   app:
-    image: fengfan-app:${FENGFAN_VERSION:-latest}
+    image: ${FENGFAN_IMAGE_REGISTRY-ghcr.io/xfx262866551/}fengfan-app:${FENGFAN_VERSION:-latest}
     build:
       context: .
       dockerfile: docker/Dockerfile.app
@@ -549,7 +549,7 @@ services:
   # 任务211/A117：阶段 11c 起 docreader 已承载红章比色抑制、跨页续表、本地 RapidOCR 子进程与中文五级制度切分，
   # 必须使用自有镜像 fengfan-docreader，避免拉取上游旧镜像抹除定制解析能力。
   docreader:
-    image: fengfan-docreader:${FENGFAN_VERSION:-latest}
+    image: ${FENGFAN_IMAGE_REGISTRY-ghcr.io/xfx262866551/}fengfan-docreader:${FENGFAN_VERSION:-latest}
     depends_on:
       docreader-init:
         condition: service_completed_successfully

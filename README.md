@@ -8,9 +8,14 @@
 [![Vue](https://img.shields.io/badge/Vue-3.5_%2B_TypeScript-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](./frontend/package.json)
 [![Three.js](https://img.shields.io/badge/3D_Office-Three.js_Isometric-1f2937?style=flat-square&logo=threedotjs&logoColor=white)](./frontend/src/components/office3d)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector_%2B_BM25-336791?style=flat-square&logo=postgresql&logoColor=white)](./docker-compose.yml)
+[![Release](https://img.shields.io/github/v/release/xfx262866551/fengfan-agent?style=flat-square&color=1f6feb)](https://github.com/xfx262866551/fengfan-agent/releases)
 [![License](https://img.shields.io/badge/License-MIT-b8863b?style=flat-square)](./LICENSE)
 
-**简体中文** · [English](./README_EN.md) · [企业架构与运维文档](./docs/enterprise/README.md)
+**简体中文** · [English](./README_EN.md) · [企业架构与运维文档](./docs/enterprise/README.md) · [参与贡献](./CONTRIBUTING.md) · [安全策略](./SECURITY.md)
+
+<br />
+
+![风帆等距 3D 数字办公室与 AI 数字员工协同](./docs/images/fengfan-3d-office.png)
 
 </div>
 
@@ -104,7 +109,7 @@ fengfan-agent/
 ├── deploy/ & helm/         # 生产级反向代理配置与 Kubernetes Helm Chart
 ├── docker/                 # 多阶段生产容器镜像构建定义
 ├── website-docs/           # 服务端编译期内嵌帮助文档页（embed.go）
-├── scripts/                # 企业级发布门禁 (verify-enterprise.py)、浏览器冒烟与 DSPy 提示词优化工具
+├── scripts/                # 企业级发布门禁 (verify-enterprise.py)、私有化镜像构建与 DSPy 提示词优化工具
 └── docs/enterprise/        # 企业架构说明、API/数据模型、生产部署 Runbook 与黄金评测集
 ```
 
@@ -112,7 +117,7 @@ fengfan-agent/
 
 ## 快速开始
 
-### 方式一：Docker Compose 一键启动
+### 方式一：Docker Compose 一键启动（推荐 · 自动拉取 GHCR 预构建镜像）
 
 环境要求：Docker Engine 24+、Docker Compose v2+。
 
@@ -120,13 +125,24 @@ fengfan-agent/
 git clone https://github.com/xfx262866551/fengfan-agent.git
 cd fengfan-agent
 cp .env.example .env
-# 按需编辑 .env 中的 JWT_SECRET、SYSTEM_AES_KEY、DB_PASSWORD 与 REDIS_PASSWORD
+
+# ⚠️ 必填：生产模式（GIN_MODE=release）启动期会强制校验以下两项安全密钥，留空将拒绝启动
+# 一键生成并写入随机强密钥（JWT_SECRET ≥16 字节，SYSTEM_AES_KEY 严格 32 字节）：
+JWT=$(openssl rand -hex 32)
+AES=$(openssl rand -hex 16)
+sed -i.bak "s/^JWT_SECRET=.*/JWT_SECRET=${JWT}/; s/^SYSTEM_AES_KEY=.*/SYSTEM_AES_KEY=${AES}/" .env && rm -f .env.bak
+
+# 默认直接从 GHCR 拉取公开多架构镜像（ghcr.io/xfx262866551/fengfan-{ui,app,docreader}:latest）
 docker compose up -d
 ```
 
 服务启动后访问：
-- **Web 工作台与 3D 数字办公室**：`http://localhost:18080`（或通过 Nginx 反向代理入口 `http://localhost`）
-- **健康检查**：`http://localhost:18080/health`
+- **Web 工作台与 3D 数字办公室**：`http://localhost`（默认 `FRONTEND_PORT=80`；如需更换端口可在 `.env` 修改 `FRONTEND_PORT`）
+- **后端 API 健康检查**：`http://localhost:8080/health` 与 `http://localhost:8080/health/ready`（默认 `APP_PORT=8080`）
+
+> **本地源码构建 / 私有化内网说明**：
+> - 如需直接从本地源码构建镜像，可在 `.env` 中设置 `FENGFAN_IMAGE_REGISTRY=` 后运行 `docker compose up -d --build`；首次本地构建如希望跳过 Rust 工具链加快速度，可附加 `WITH_ANYDOC=0 WITH_BROWSERSKILL=0`。
+> - 私有化生产公网部署请叠加生产加固编排（默认仅绑定 `127.0.0.1`，交由宿主机 Caddy / Nginx 终结 HTTPS）：`docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`。
 
 首次进入注册首个管理员账号后，可在「系统设置 → 模型管理」一站式配置企业对话、Embedding、Rerank、视觉、语音与出图（ImageGen）模型，并创建部门与容灾模型池。客户试点或私有化生产进场所需的外部凭据准备与两段式冷启动建管流程详见 [私有化交付外部凭据与环境准入清单](docs/enterprise/私有化交付外部凭据与环境准入清单.md) 与 [生产联调验收 Runbook](docs/enterprise/阶段5-生产联调验收Runbook.md)。
 
@@ -141,12 +157,19 @@ npm ci
 npm run build
 cd ..
 
-# 2. 编译并启动后端服务（自动执行版本化迁移）
+# 2. 编译并启动后端服务（自动执行版本化迁移，默认监听 http://localhost:18080）
 AUTO_MIGRATE=true SERVER_PORT=18080 go run -tags "sqlite_fts5" ./cmd/server
 
-# 3. 运行全量 12 项企业级质量与安全门禁（双模式编译 + Go 竞态测试 + 前端类型/i18n/单测 + 部署契约）
+# 3. 运行全量企业级质量与安全门禁（双模式编译 + Go 竞态测试 + 前端类型/i18n/单测 + 部署契约）
 python scripts/verify-enterprise.py
 ```
+
+---
+
+## 参与贡献与安全披露
+
+- 欢迎提交 Issue 与 Pull Request，开发流程与代码门禁规范详见 [CONTRIBUTING.md](./CONTRIBUTING.md)。
+- 发现安全漏洞请勿在公开 Issue 披露，请按 [SECURITY.md](./SECURITY.md) 指引私密报告。
 
 ---
 

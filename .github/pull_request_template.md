@@ -1,42 +1,17 @@
-<!-- Title should follow Conventional Commits, e.g. `feat: ...`, `fix: ...`, `docs: ...` -->
+## 变更说明 / Summary
 
-## Description
-<!-- Briefly describe the purpose and changes of this PR -->
+<!-- 请简述本次 PR 解决的问题、核心设计及关联的 Issue（如 Fixes #123） -->
 
-## Type of Change
-<!-- Check applicable items -->
-- [ ] 🐛 Bug fix
-- [ ] ✨ New feature
-- [ ] 💥 Breaking change
-- [ ] 📚 Documentation update
-- [ ] 🎨 Refactor
-- [ ] ⚡ Performance improvement
-- [ ] 🧪 Test
-- [ ] 🔧 Configuration / Build / CI
+## 变更类型 / Type of Change
 
-## Related Issue
-<!-- If this PR resolves an issue, use "Fixes #123" or "Closes #123" -->
-Fixes #
+- [ ] Bug fix（修复缺陷）
+- [ ] New feature（新增功能）
+- [ ] Refactor / Performance（重构或性能优化）
+- [ ] Docs / CI / Chore（文档、构建或运维改进）
 
-## Testing
-<!-- Describe how these changes were tested. Include reproduction or verification steps. -->
-<!--
-For a focused change, run checks scoped to the files/packages you changed.
-See the Contributing section in README.md for examples. If a full-repository
-check is blocked by unrelated baseline or environment failures, record the
-exact command and failure here.
--->
+## 验证清单 / Verification Checklist
 
-## Checklist
-- [ ] `git diff --check origin/main...HEAD` passes
-- [ ] Changed source files are formatted
-- [ ] Targeted tests for the changed packages/components pass
-- [ ] Diff-scoped lint passes where applicable (for Go: `golangci-lint run --new-from-rev=origin/main ./...`)
-- [ ] Full-repository checks were run, or any unrelated/environment-dependent failures are documented above
-- [ ] Self-reviewed the code
-- [ ] Added/updated tests covering the change
-- [ ] Updated related documentation (README, `website-docs/`, Swagger annotations, etc.)
-- [ ] Breaking changes are clearly called out in the description above
-
-## Screenshots / Recordings
-<!-- Required for user-visible UI changes -->
+- [ ] 已本地运行 `python scripts/verify-enterprise.py --fast --skip-go`（或完整门禁）并通过
+- [ ] 涉及数据库表结构变更时，已成对更新 `migrations/versioned/` 与 `migrations/sqlite/`
+- [ ] 已补充或更新对应的单元测试 / 安全负向测试
+- [ ] 已确认无真实密钥、内网 IP、本机路径等敏感信息混入提交

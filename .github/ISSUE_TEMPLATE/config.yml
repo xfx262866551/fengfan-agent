@@ -1,8 +1,8 @@
-blank_issues_enabled: false
+blank_issues_enabled: true
 contact_links:
-  - name: WeKnora Documentation
-    url: https://weknora.weixin.qq.com/docs/01-getting-started/05-troubleshooting
-    about: Check WeKnora FAQ
-  - name: Discussions
-    url: https://github.com/Tencent/WeKnora/discussions
-    about: Ask questions or share ideas in Discussions
+  - name: Security Vulnerability Disclosure / 安全漏洞私密披露
+    url: https://github.com/xfx262866551/fengfan-agent/blob/main/SECURITY.md
+    about: 如发现高危安全漏洞，请遵循 SECURITY.md 指引私密报告，勿在公开 Issue 中披露细节。
+  - name: Enterprise Architecture & Ops Docs / 企业架构与运维文档
+    url: https://github.com/xfx262866551/fengfan-agent/blob/main/docs/enterprise/README.md
+    about: 查看产品全景图、API 契约、数据模型、私有化部署清单与 Runbook。

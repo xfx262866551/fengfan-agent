@@ -207,6 +207,7 @@ COPY --from=builder /app/yanyiwu/ /go/pkg/mod/github.com/yanyiwu/
 COPY --from=builder --chown=appuser:appuser /app/config ./config
 COPY --from=builder --chown=appuser:appuser /app/scripts ./scripts
 COPY --from=builder --chown=appuser:appuser /app/migrations ./migrations
+COPY --from=builder --chown=appuser:appuser /app/docs/enterprise/eval ./docs/enterprise/eval
 RUN mkdir -p ./dataset/samples && chown -R appuser:appuser ./dataset
 COPY --from=builder --chown=appuser:appuser /root/.duckdb /home/appuser/.duckdb
 COPY --from=builder --chown=appuser:appuser /app/fengfan .

@@ -18,8 +18,8 @@ x-logging: &default-logging
 
 services:
   frontend:
-    image: fengfan-ui:${FENGFAN_VERSION:-latest}
-    pull_policy: build
+    image: ${FENGFAN_IMAGE_REGISTRY-}fengfan-ui:${FENGFAN_VERSION:-latest}
+    pull_policy: ${FENGFAN_PULL_POLICY:-build}
     ports: !override
       - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_PORT:-8081}:80"
     logging: *default-logging
@@ -27,8 +27,8 @@ services:
     pids_limit: ${FRONTEND_PIDS_LIMIT:-256}
 
   app:
-    image: fengfan-app:${FENGFAN_VERSION:-latest}
-    pull_policy: build
+    image: ${FENGFAN_IMAGE_REGISTRY-}fengfan-app:${FENGFAN_VERSION:-latest}
+    pull_policy: ${FENGFAN_PULL_POLICY:-build}
     ports: !override
       - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:8080"
     logging: *default-logging
@@ -74,8 +74,8 @@ services:
     logging: *default-logging
 
   docreader:
-    image: fengfan-docreader:${FENGFAN_VERSION:-latest}
-    pull_policy: build
+    image: ${FENGFAN_IMAGE_REGISTRY-}fengfan-docreader:${FENGFAN_VERSION:-latest}
+    pull_policy: ${FENGFAN_PULL_POLICY:-build}
     logging: *default-logging
     mem_limit: ${DOCREADER_MEM_LIMIT:-4g}
     pids_limit: ${DOCREADER_PIDS_LIMIT:-512}

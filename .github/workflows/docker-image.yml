@@ -1,71 +1,158 @@
-name: Build and Push Docker Image
-# Requires DOCKERHUB_USERNAME / DOCKERHUB_PASSWORD secrets; kept manual
-# (workflow_dispatch) so pushes to main and release tags in enterprise forks
-# do not fail when Docker Hub publishing credentials are not configured.
+name: Build and Publish GHCR Images
+
+# Publishes multi-arch Fengfan core images to GitHub Container Registry (GHCR)
+# using the built-in GITHUB_TOKEN — zero external registry secrets required:
+#   - ghcr.io/<owner>/fengfan-ui
+#   - ghcr.io/<owner>/fengfan-app
+#   - ghcr.io/<owner>/fengfan-docreader
 on:
+  push:
+    tags:
+      - "v*.*.*"
   workflow_dispatch:
+    inputs:
+      tag_latest:
+        description: "Also publish the :latest tag"
+        type: boolean
+        default: true
+      platforms:
+        description: "Target platforms"
+        type: choice
+        default: "linux/amd64,linux/arm64"
+        options:
+          - "linux/amd64,linux/arm64"
+          - "linux/amd64"
+
+permissions:
+  contents: read
+  packages: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 env:
+  REGISTRY: ghcr.io
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
-  build-ui:
+  meta:
     runs-on: ubuntu-latest
+    outputs:
+      owner: ${{ steps.init.outputs.owner }}
+      version: ${{ steps.init.outputs.version }}
+      commit_id: ${{ steps.init.outputs.commit_id }}
+      build_time: ${{ steps.init.outputs.build_time }}
+      push_latest: ${{ steps.init.outputs.push_latest }}
+      include_arm64: ${{ steps.init.outputs.include_arm64 }}
+      platforms: ${{ steps.init.outputs.platforms }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Prepare version info
-        id: version
+      - name: Resolve version, owner, and platforms
+        id: init
         run: |
           eval "$(./scripts/get_version.sh env)"
-          echo "commit_id=$COMMIT_ID" >> $GITHUB_OUTPUT
+          owner="$(printf '%s' '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          echo "owner=${owner}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "commit_id=${COMMIT_ID}" >> "$GITHUB_OUTPUT"
+          echo "build_time=${BUILD_TIME}" >> "$GITHUB_OUTPUT"
+
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            platforms="${{ inputs.platforms }}"
+            push_latest="${{ inputs.tag_latest }}"
+          else
+            platforms="linux/amd64,linux/arm64"
+            if [[ "${GITHUB_REF}" == refs/tags/v* && "${GITHUB_REF}" != *-* ]]; then
+              push_latest="true"
+            else
+              push_latest="false"
+            fi
+          fi
+          if [[ "${platforms}" == *"linux/arm64"* ]]; then
+            include_arm64="true"
+          else
+            include_arm64="false"
+          fi
+          echo "platforms=${platforms}" >> "$GITHUB_OUTPUT"
+          echo "push_latest=${push_latest}" >> "$GITHUB_OUTPUT"
+          echo "include_arm64=${include_arm64}" >> "$GITHUB_OUTPUT"
+
+  build-ui:
+    needs: meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Login to Docker Hub
+      - name: Log in to GHCR
         uses: docker/login-action@v4
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_PASSWORD }}
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Docker meta
-        id: meta
+      - name: Docker metadata (fengfan-ui)
+        id: docker_meta
         uses: docker/metadata-action@v6
         with:
-          images: ${{ secrets.DOCKERHUB_USERNAME }}/weknora-ui
+          images: ${{ env.REGISTRY }}/${{ needs.meta.outputs.owner }}/fengfan-ui
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.licenses=MIT
+          tags: |
+            type=semver,pattern=v{{version}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=v${{ needs.meta.outputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=${{ needs.meta.outputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest,enable=${{ needs.meta.outputs.push_latest == 'true' }}
+            type=sha,prefix=sha-
 
-      - name: Build ui Image
+      - name: Build and push fengfan-ui
         uses: docker/build-push-action@v7
         with:
           push: true
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ needs.meta.outputs.platforms }}
           file: frontend/Dockerfile
           context: ./frontend
           build-args: |
-            VITE_FRONTEND_COMMIT=${{ steps.version.outputs.commit_id }}
-          labels: ${{ steps.meta.outputs.labels }}
-          tags: ${{ steps.meta.outputs.tags }}
-          cache-from: type=gha,scope=build-ui
-          cache-to: type=gha,scope=build-ui,mode=max
+            VITE_FRONTEND_COMMIT=${{ needs.meta.outputs.commit_id }}
+          labels: ${{ steps.docker_meta.outputs.labels }}
+          tags: ${{ steps.docker_meta.outputs.tags }}
+          cache-from: type=gha,scope=ghcr-fengfan-ui
+          cache-to: type=gha,scope=ghcr-fengfan-ui,mode=max
 
-  build-docreader:
-    runs-on: ubuntu-latest
+  build-app:
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runs: ubuntu-latest
+          - arch: arm64
+            platform: linux/arm64
+            runs: ubuntu-24.04-arm
+    if: matrix.arch == 'amd64' || needs.meta.outputs.include_arm64 == 'true'
+    runs-on: ${{ matrix.runs }}
+    timeout-minutes: 60
     steps:
-      - name: Free Disk Space
+      - name: Free disk space (amd64)
+        if: matrix.arch == 'amd64'
         uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
         with:
-          # this might remove tools that are actually needed,
-          # if set to "true" but frees about 6 GB
           tool-cache: false
-          
-          # all of these default to true, but feel free to set to
-          # "false" if necessary for your workflow
           android: true
           dotnet: true
           haskell: true
@@ -76,188 +163,26 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Prepare version info
-        id: version
-        run: |
-          eval "$(./scripts/get_version.sh env)"
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "commit_id=$COMMIT_ID" >> $GITHUB_OUTPUT
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Login to Docker Hub
+      - name: Log in to GHCR
         uses: docker/login-action@v4
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_PASSWORD }}
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Docker meta
-        id: meta
+      - name: Docker metadata (fengfan-app)
+        id: docker_meta
         uses: docker/metadata-action@v6
         with:
-          images: ${{ secrets.DOCKERHUB_USERNAME }}/weknora-docreader
+          images: ${{ env.REGISTRY }}/${{ needs.meta.outputs.owner }}/fengfan-app
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.licenses=MIT
 
-      - name: Build docreader Image
-        uses: docker/build-push-action@v7
-        with:
-          push: true
-          platforms: linux/amd64,linux/arm64
-          file: docker/Dockerfile.docreader
-          context: .
-          build-args: |
-            VERSION_ARG=${{ steps.version.outputs.version }}
-            COMMIT_ID_ARG=${{ steps.version.outputs.commit_id }}
-          labels: ${{ steps.meta.outputs.labels }}
-          tags: ${{ steps.meta.outputs.tags }}
-          cache-from: type=gha,scope=build-docreader
-          cache-to: type=gha,scope=build-docreader,mode=max
-
-  build-sandbox:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Login to Docker Hub
-        uses: docker/login-action@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_PASSWORD }}
-
-      - name: Docker meta
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ secrets.DOCKERHUB_USERNAME }}/weknora-sandbox
-
-      - name: Build sandbox Image
-        uses: docker/build-push-action@v7
-        with:
-          push: true
-          platforms: linux/amd64,linux/arm64
-          file: docker/Dockerfile.sandbox
-          target: sandbox
-          context: .
-          labels: ${{ steps.meta.outputs.labels }}
-          tags: ${{ steps.meta.outputs.tags }}
-          cache-from: type=gha,scope=build-sandbox
-          cache-to: type=gha,scope=build-sandbox,mode=max
-
-      # Cube builds templates straight from the image and gates the build on
-      # GET :49983/health, so it needs the variant with envd baked in.
-      - name: Docker meta (Cube variant)
-        id: meta-cube
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ secrets.DOCKERHUB_USERNAME }}/weknora-sandbox
-          flavor: |
-            suffix=-cube,onlatest=true
-
-      - name: Build sandbox Cube Image
-        uses: docker/build-push-action@v7
-        with:
-          push: true
-          platforms: linux/amd64,linux/arm64
-          file: docker/Dockerfile.sandbox
-          target: cube
-          context: .
-          labels: ${{ steps.meta-cube.outputs.labels }}
-          tags: ${{ steps.meta-cube.outputs.tags }}
-          cache-from: type=gha,scope=build-sandbox-cube
-          cache-to: type=gha,scope=build-sandbox-cube,mode=max
-
-      - name: Docker meta (desktop variant)
-        id: meta-desktop
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ secrets.DOCKERHUB_USERNAME }}/weknora-sandbox
-          flavor: |
-            suffix=-desktop,onlatest=true
-
-      - name: Build sandbox desktop Image
-        uses: docker/build-push-action@v7
-        with:
-          push: true
-          platforms: linux/amd64,linux/arm64
-          file: docker/Dockerfile.sandbox
-          target: desktop
-          context: .
-          labels: ${{ steps.meta-desktop.outputs.labels }}
-          tags: ${{ steps.meta-desktop.outputs.tags }}
-          cache-from: type=gha,scope=build-sandbox-desktop
-          cache-to: type=gha,scope=build-sandbox-desktop,mode=max
-
-      - name: Docker meta (desktop Cube variant)
-        id: meta-desktop-cube
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ secrets.DOCKERHUB_USERNAME }}/weknora-sandbox
-          flavor: |
-            suffix=-desktop-cube,onlatest=true
-
-      - name: Build sandbox desktop Cube Image
-        uses: docker/build-push-action@v7
-        with:
-          push: true
-          platforms: linux/amd64,linux/arm64
-          file: docker/Dockerfile.sandbox
-          target: desktop-cube
-          context: .
-          labels: ${{ steps.meta-desktop-cube.outputs.labels }}
-          tags: ${{ steps.meta-desktop-cube.outputs.tags }}
-          cache-from: type=gha,scope=build-sandbox-desktop-cube
-          cache-to: type=gha,scope=build-sandbox-desktop-cube,mode=max
-
-  build-app:
-    strategy:
-      matrix:
-        include:
-          - arch: amd64
-            platform: linux/amd64
-            runs: ubuntu-latest
-          - arch: arm64
-            platform: linux/arm64
-            runs: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runs }}
-    timeout-minutes: 60
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Login to Docker Hub
-        uses: docker/login-action@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_PASSWORD }}
-
-      - name: Docker meta
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ secrets.DOCKERHUB_USERNAME }}/weknora-app
-
-      - name: Prepare version info
-        id: version
-        run: |
-          # 使用统一的版本管理脚本
-          eval "$(./scripts/get_version.sh env)"
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "commit_id=$COMMIT_ID" >> $GITHUB_OUTPUT
-          echo "build_time=$BUILD_TIME" >> $GITHUB_OUTPUT
-          
-          platform=${{ matrix.platform }}
-          echo "PLATFORM_PAIR=${platform//\//-}" >> $GITHUB_ENV
-          # 显示版本信息
-          ./scripts/get_version.sh info
-      
-      - name: Build app Image
+      - name: Build and push fengfan-app digest (${{ matrix.arch }})
         id: build
         uses: docker/build-push-action@v7
         with:
@@ -266,63 +191,220 @@ jobs:
           file: docker/Dockerfile.app
           context: .
           build-args: |
-            ${{ format('VERSION_ARG={0}', steps.version.outputs.version) }}
-            ${{ format('COMMIT_ID_ARG={0}', steps.version.outputs.commit_id) }}
-            ${{ format('BUILD_TIME_ARG={0}', steps.version.outputs.build_time) }}
+            VERSION_ARG=${{ needs.meta.outputs.version }}
+            COMMIT_ID_ARG=${{ needs.meta.outputs.commit_id }}
+            BUILD_TIME_ARG=${{ needs.meta.outputs.build_time }}
             WITH_ANYDOC=1
-          labels: ${{ steps.meta.outputs.labels }}
-          tags: ${{ secrets.DOCKERHUB_USERNAME }}/weknora-app
-          cache-from: type=gha,scope=build-app-${{ env.PLATFORM_PAIR }}
-          cache-to: type=gha,scope=build-app-${{ env.PLATFORM_PAIR }},mode=max
+            WITH_BROWSERSKILL=1
+          labels: ${{ steps.docker_meta.outputs.labels }}
+          tags: ${{ env.REGISTRY }}/${{ needs.meta.outputs.owner }}/fengfan-app
+          cache-from: type=gha,scope=ghcr-fengfan-app-${{ matrix.arch }}
+          cache-to: type=gha,scope=ghcr-fengfan-app-${{ matrix.arch }},mode=max
           outputs: type=image,push-by-digest=true,name-canonical=true,push=true
 
       - name: Export digest
         run: |
-          mkdir -p ${{ runner.temp }}/digests
+          mkdir -p "${{ runner.temp }}/digests"
           digest="${{ steps.build.outputs.digest }}"
           touch "${{ runner.temp }}/digests/${digest#sha256:}"
 
       - name: Upload digest
         uses: actions/upload-artifact@v7
         with:
-          name: digests-${{ env.PLATFORM_PAIR }}
+          name: app-digest-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
 
-  merge:
-    runs-on: ubuntu-latest
+  merge-app:
     needs:
+      - meta
       - build-app
+    runs-on: ubuntu-latest
     steps:
       - name: Download digests
         uses: actions/download-artifact@v8
         with:
           path: ${{ runner.temp }}/digests
-          pattern: digests-*
+          pattern: app-digest-*
           merge-multiple: true
 
-      - name: Login to Docker Hub
+      - name: Log in to GHCR
         uses: docker/login-action@v4
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_PASSWORD }}
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Docker meta
-        id: meta
+      - name: Docker metadata (fengfan-app)
+        id: docker_meta
         uses: docker/metadata-action@v6
         with:
-          images: ${{ secrets.DOCKERHUB_USERNAME }}/weknora-app
+          images: ${{ env.REGISTRY }}/${{ needs.meta.outputs.owner }}/fengfan-app
+          tags: |
+            type=semver,pattern=v{{version}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=v${{ needs.meta.outputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=${{ needs.meta.outputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest,enable=${{ needs.meta.outputs.push_latest == 'true' }}
+            type=sha,prefix=sha-
 
-      - name: Create manifest list and push
+      - name: Create and push fengfan-app manifest list
         working-directory: ${{ runner.temp }}/digests
         run: |
-          docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf '${{ secrets.DOCKERHUB_USERNAME }}/weknora-app@sha256:%s ' *)
+          IMAGE="${{ env.REGISTRY }}/${{ needs.meta.outputs.owner }}/fengfan-app"
+          mapfile -t TAGS < <(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          TAG_ARGS=()
+          for t in "${TAGS[@]}"; do
+            TAG_ARGS+=(-t "$t")
+          done
+          SOURCES=()
+          for f in *; do
+            SOURCES+=("${IMAGE}@sha256:${f}")
+          done
+          docker buildx imagetools create \
+            --annotation "index:org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --annotation "index:org.opencontainers.image.licenses=MIT" \
+            "${TAG_ARGS[@]}" "${SOURCES[@]}"
+          docker buildx imagetools inspect "${TAGS[0]}"
 
-      - name: Inspect image
+  build-docreader:
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runs: ubuntu-latest
+          - arch: arm64
+            platform: linux/arm64
+            runs: ubuntu-24.04-arm
+    if: matrix.arch == 'amd64' || needs.meta.outputs.include_arm64 == 'true'
+    runs-on: ${{ matrix.runs }}
+    timeout-minutes: 60
+    steps:
+      - name: Free disk space (amd64)
+        if: matrix.arch == 'amd64'
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata (fengfan-docreader)
+        id: docker_meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ needs.meta.outputs.owner }}/fengfan-docreader
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.licenses=MIT
+
+      - name: Build and push fengfan-docreader digest (${{ matrix.arch }})
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          push: true
+          platforms: ${{ matrix.platform }}
+          file: docker/Dockerfile.docreader
+          context: .
+          build-args: |
+            VERSION_ARG=${{ needs.meta.outputs.version }}
+            COMMIT_ID_ARG=${{ needs.meta.outputs.commit_id }}
+          labels: ${{ steps.docker_meta.outputs.labels }}
+          tags: ${{ env.REGISTRY }}/${{ needs.meta.outputs.owner }}/fengfan-docreader
+          cache-from: type=gha,scope=ghcr-fengfan-docreader-${{ matrix.arch }}
+          cache-to: type=gha,scope=ghcr-fengfan-docreader-${{ matrix.arch }},mode=max
+          outputs: type=image,push-by-digest=true,name-canonical=true,push=true
+
+      - name: Export digest
         run: |
-          docker buildx imagetools inspect ${{ secrets.DOCKERHUB_USERNAME }}/weknora-app:${{ steps.meta.outputs.version }}
+          mkdir -p "${{ runner.temp }}/digests"
+          digest="${{ steps.build.outputs.digest }}"
+          touch "${{ runner.temp }}/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: docreader-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge-docreader:
+    needs:
+      - meta
+      - build-docreader
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: docreader-digest-*
+          merge-multiple: true
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Docker metadata (fengfan-docreader)
+        id: docker_meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ needs.meta.outputs.owner }}/fengfan-docreader
+          tags: |
+            type=semver,pattern=v{{version}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=v${{ needs.meta.outputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=${{ needs.meta.outputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest,enable=${{ needs.meta.outputs.push_latest == 'true' }}
+            type=sha,prefix=sha-
+
+      - name: Create and push fengfan-docreader manifest list
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          IMAGE="${{ env.REGISTRY }}/${{ needs.meta.outputs.owner }}/fengfan-docreader"
+          mapfile -t TAGS < <(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          TAG_ARGS=()
+          for t in "${TAGS[@]}"; do
+            TAG_ARGS+=(-t "$t")
+          done
+          SOURCES=()
+          for f in *; do
+            SOURCES+=("${IMAGE}@sha256:${f}")
+          done
+          docker buildx imagetools create \
+            --annotation "index:org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --annotation "index:org.opencontainers.image.licenses=MIT" \
+            "${TAG_ARGS[@]}" "${SOURCES[@]}"
+          docker buildx imagetools inspect "${TAGS[0]}"

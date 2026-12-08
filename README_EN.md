@@ -8,9 +8,14 @@
 [![Vue](https://img.shields.io/badge/Vue-3.5_%2B_TypeScript-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](./frontend/package.json)
 [![Three.js](https://img.shields.io/badge/3D_Office-Three.js_Isometric-1f2937?style=flat-square&logo=threedotjs&logoColor=white)](./frontend/src/components/office3d)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector_%2B_BM25-336791?style=flat-square&logo=postgresql&logoColor=white)](./docker-compose.yml)
+[![Release](https://img.shields.io/github/v/release/xfx262866551/fengfan-agent?style=flat-square&color=1f6feb)](https://github.com/xfx262866551/fengfan-agent/releases)
 [![License](https://img.shields.io/badge/License-MIT-b8863b?style=flat-square)](./LICENSE)
 
-[简体中文](./README.md) · **English** · [Enterprise Architecture & Ops Docs](./docs/enterprise/README.md)
+[简体中文](./README.md) · **English** · [Enterprise Architecture & Ops Docs](./docs/enterprise/README.md) · [Contributing](./CONTRIBUTING.md) · [Security](./SECURITY.md)
+
+<br />
+
+![Fengfan Isometric 3D Digital Office & AI Digital Workers](./docs/images/fengfan-3d-office.png)
 
 </div>
 
@@ -50,17 +55,31 @@
 
 ## Quick Start
 
-### Docker Compose
+### Docker Compose (Recommended — Prebuilt GHCR Multi-Arch Images)
+
+Requirements: Docker Engine 24+, Docker Compose v2+.
 
 ```bash
 git clone https://github.com/xfx262866551/fengfan-agent.git
 cd fengfan-agent
 cp .env.example .env
-# Configure JWT_SECRET, SYSTEM_AES_KEY, DB_PASSWORD, and REDIS_PASSWORD in .env
+
+# Required in release mode (startup fails closed if blank or weak):
+# JWT_SECRET (>=16 bytes) and SYSTEM_AES_KEY (strictly 32 ASCII bytes)
+JWT=$(openssl rand -hex 32)
+AES=$(openssl rand -hex 16)
+sed -i.bak "s/^JWT_SECRET=.*/JWT_SECRET=${JWT}/; s/^SYSTEM_AES_KEY=.*/SYSTEM_AES_KEY=${AES}/" .env && rm -f .env.bak
+
+# Pulls ghcr.io/xfx262866551/fengfan-{ui,app,docreader}:latest automatically
 docker compose up -d
 ```
 
-Open **`http://localhost:18080`** (health check: `http://localhost:18080/health`).
+- **Web Workspace & 3D Digital Office**: **`http://localhost`** (configurable via `FRONTEND_PORT`, default `80`)
+- **Backend API Health Check**: **`http://localhost:8080/health`** and **`http://localhost:8080/health/ready`** (configurable via `APP_PORT`, default `8080`)
+
+> **Local Source Build / Air-Gapped Deployments**:
+> - Set `FENGFAN_IMAGE_REGISTRY=` (empty) in `.env` and run `docker compose up -d --build`. To skip the embedded Rust toolchains for faster local builds, pass `WITH_ANYDOC=0 WITH_BROWSERSKILL=0`.
+> - For hardened production deployments behind a reverse proxy (Caddy / Nginx), layer the production overlay: `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`.
 
 ### Local Development & Enterprise Gate Verification
 
@@ -68,12 +87,19 @@ Open **`http://localhost:18080`** (health check: `http://localhost:18080/health`
 # Build frontend SPA and sync to ./web
 cd frontend && npm ci && npm run build && cd ..
 
-# Start server with automatic schema migrations
+# Start server with automatic schema migrations (serves on http://localhost:18080)
 AUTO_MIGRATE=true SERVER_PORT=18080 go run -tags "sqlite_fts5" ./cmd/server
 
-# Run all 12 enterprise quality, security, race, i18n, and parity gates
+# Run all enterprise quality, security, race, i18n, and deployment contract gates
 python scripts/verify-enterprise.py
 ```
+
+---
+
+## Contributing & Security
+
+- Contributions are welcome — see [CONTRIBUTING.md](./CONTRIBUTING.md) for local setup and quality gates.
+- Please report security vulnerabilities privately following [SECURITY.md](./SECURITY.md).
 
 ---
 

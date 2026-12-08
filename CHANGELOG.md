@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.1] - 2026-12-08
+
+### Open-Source Out-of-the-Box Launch & GHCR Publishing
+
+- **Prebuilt Multi-Arch GHCR Images**: Upgraded `.github/workflows/docker-image.yml` to build and publish `linux/amd64` + `linux/arm64` images (`ghcr.io/xfx262866551/fengfan-ui`, `fengfan-app`, `fengfan-docreader`) via `GITHUB_TOKEN` on version tags (`v*.*.*`) and manual dispatch, with `org.opencontainers.image.source` manifest index annotations.
+- **Zero-Friction Docker Compose Quickstart**: Parameterized `docker-compose.yml` (`FENGFAN_IMAGE_REGISTRY`, defaulting to `ghcr.io/xfx262866551/`) so fresh clones pull prebuilt images in ~1 minute while preserving empty/private registry overrides and `docker-compose.prod.yml` local-build hardening; commented out China-specific `APK_MIRROR_ARG` by default in `.env.example` and clarified release-mode mandatory `JWT_SECRET` / 32-byte `SYSTEM_AES_KEY` rules.
+- **Container Golden Eval Dataset Parity**: Copied `docs/enterprise/eval/` into the runtime stage of `docker/Dockerfile.app` so built-in golden RAG evaluation works inside Docker/Kubernetes deployments.
+- **Bilingual README & Community Governance**: Added the isometric 3D Digital Office showcase screenshot (`docs/images/fengfan-3d-office.png`), fixed Docker Compose ports (`http://localhost` / `http://localhost:8080/health`), added one-liner `openssl rand` secret generation commands and fast local build flags (`WITH_ANYDOC=0 WITH_BROWSERSKILL=0`), and added `CONTRIBUTING.md`, GitHub Issue forms, and `PULL_REQUEST_TEMPLATE.md`.
+
 ## [1.3.0] - 2026-12-08
 
 ### Production Readiness & High-Availability Hardening
