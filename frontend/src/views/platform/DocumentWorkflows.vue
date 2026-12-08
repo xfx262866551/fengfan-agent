@@ -493,7 +493,7 @@ function currentDocTenantId(): number {
 
 async function saveDraft() {
   const id = detail.value?.workflow.id
-  if (!id) return
+  if (!id || busy.value) return
   busy.value = 'save'
   try {
     await saveDocumentDraft(currentDocTenantId(), id, { content: draftText.value, note: 'manual edit' })
@@ -509,7 +509,7 @@ async function saveDraft() {
 
 async function generate() {
   const id = detail.value?.workflow.id
-  if (!id) return
+  if (!id || busy.value) return
   busy.value = 'generate'
   try {
     await generateDocumentDraft(currentDocTenantId(), id, {})
@@ -524,7 +524,7 @@ async function generate() {
 
 async function submit() {
   const id = detail.value?.workflow.id
-  if (!id) return
+  if (!id || busy.value) return
   busy.value = 'submit'
   try {
     await submitDocumentWorkflow(currentDocTenantId(), id)
@@ -539,7 +539,7 @@ async function submit() {
 
 async function review(approve: boolean) {
   const id = detail.value?.workflow.id
-  if (!id) return
+  if (!id || busy.value) return
   busy.value = approve ? 'approve' : 'reject'
   try {
     await reviewDocumentWorkflow(currentDocTenantId(), id, approve, reviewComment.value.trim())
@@ -557,7 +557,7 @@ async function review(approve: boolean) {
 
 async function publish() {
   const id = detail.value?.workflow.id
-  if (!id) return
+  if (!id || busy.value) return
   busy.value = 'publish'
   try {
     await publishDocumentWorkflow(currentDocTenantId(), id)
@@ -572,7 +572,7 @@ async function publish() {
 
 async function exportDoc() {
   const id = detail.value?.workflow.id
-  if (!id) return
+  if (!id || busy.value) return
   busy.value = 'export'
   try {
     const resp = await exportDocumentWorkflow(currentDocTenantId(), id)

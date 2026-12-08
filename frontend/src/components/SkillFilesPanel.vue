@@ -407,7 +407,19 @@ const imageSrc = computed(() => {
   return `data:${current.media_type};base64,${current.content}`
 })
 
+const MAX_HLJS_TEXT_CHARS = 64 * 1024
+
+function escapeCodeHtml(raw: string): string {
+  return raw.replace(
+    /[&<>"']/g,
+    (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] || ch),
+  )
+}
+
 function highlightText(text: string, path: string): string {
+  if (text.length > MAX_HLJS_TEXT_CHARS) {
+    return escapeCodeHtml(text)
+  }
   const ext = extOf(path)
   const lang = langMap[ext] || ext
   if (lang && hljs.getLanguage(lang)) {
@@ -420,7 +432,7 @@ function highlightText(text: string, path: string): string {
   try {
     return hljs.highlightAuto(text).value
   } catch {
-    return text.replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch] || ch))
+    return escapeCodeHtml(text)
   }
 }
 
@@ -488,8 +500,19 @@ async function enhancePreview() {
   await enhanceMarkdownContainer(markdownEl.value)
 }
 
+let fileReqSeq = 0
+let listReqSeq = 0
+let panelUnmounted = false
+
+onUnmounted(() => {
+  panelUnmounted = true
+  fileReqSeq++
+  listReqSeq++
+})
+
 async function selectFile(path: string) {
   if (!props.catalogId && (!props.configId || !props.skillId)) return
+  const seq = ++fileReqSeq
   selectedPath.value = path
   fileLoading.value = true
   fileError.value = ''
@@ -502,6 +525,7 @@ async function selectFile(path: string) {
     const res = props.catalogId
       ? await getCatalogSkillFile(props.catalogId, path)
       : await getConfigSkillFile(props.configId || '', props.skillId || '', path)
+    if (panelUnmounted || seq !== fileReqSeq) return
     const data = res?.data
     file.value = data || null
     if (!data) {
@@ -513,9 +537,12 @@ async function selectFile(path: string) {
       if (isMarkdown(path)) renderMarkdown(data.content)
     }
   } catch (e: any) {
+    if (panelUnmounted || seq !== fileReqSeq) return
     fileError.value = e?.message || t('settings.sandbox.skillFilesFileLoadFailed')
   } finally {
-    fileLoading.value = false
+    if (!panelUnmounted && seq === fileReqSeq) {
+      fileLoading.value = false
+    }
   }
 }
 
@@ -526,7 +553,20 @@ async function copyContent() {
 }
 
 async function loadFiles() {
-  if (!props.catalogId && (!props.configId || !props.skillId)) return
+  const seq = ++listReqSeq
+  fileReqSeq++
+  fileLoading.value = false
+  highlightedHtml.value = ''
+  markdownHtml.value = ''
+  frontmatterFields.value = []
+  if (!props.catalogId && (!props.configId || !props.skillId)) {
+    listLoading.value = false
+    nodes.value = []
+    selectedPath.value = ''
+    file.value = null
+    fileError.value = ''
+    return
+  }
   listLoading.value = true
   listError.value = ''
   nodes.value = []
@@ -537,6 +577,7 @@ async function loadFiles() {
     const res = props.catalogId
       ? await listCatalogSkillFiles(props.catalogId)
       : await listConfigSkillFiles(props.configId || '', props.skillId || '')
+    if (panelUnmounted || seq !== listReqSeq) return
     const list = res?.data || []
     const tree = buildTree(list)
     nodes.value = tree
@@ -546,9 +587,12 @@ async function loadFiles() {
     const initial = list.some((item) => item.path === 'SKILL.md') ? 'SKILL.md' : list[0]?.path
     if (initial) await selectFile(initial)
   } catch (e: any) {
+    if (panelUnmounted || seq !== listReqSeq) return
     listError.value = e?.message || t('settings.sandbox.skillFilesLoadFailed')
   } finally {
-    listLoading.value = false
+    if (!panelUnmounted && seq === listReqSeq) {
+      listLoading.value = false
+    }
   }
 }
 

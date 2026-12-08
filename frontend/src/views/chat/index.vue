@@ -1050,10 +1050,15 @@ const dismissSuggestions = (message, set) => {
 };
 
 // 防抖包装，切换知识库/文件时300ms内不重复请求
+let isViewUnmounted = false;
 const debouncedFetchSuggestions = () => {
-    if (historyLoading.value || messagesList.length > 0) return;
+    if (isViewUnmounted || historyLoading.value || messagesList.length > 0) return;
     if (suggestedDebounceTimer) clearTimeout(suggestedDebounceTimer);
-    suggestedDebounceTimer = setTimeout(() => { fetchSuggestedQuestionsIfNeeded(); }, 300);
+    suggestedDebounceTimer = setTimeout(() => {
+        suggestedDebounceTimer = null;
+        if (isViewUnmounted) return;
+        fetchSuggestedQuestionsIfNeeded();
+    }, 300);
 };
 
 // 监听 Agent / 知识库 / 文件 / 标签 / MCP / Skill @mention，重新获取推荐问题
@@ -1927,10 +1932,11 @@ const recoverIncompleteMessage = () => {
     let attempts = 0;
     const poll = async () => {
         recoverPollTimer = null;
-        if (session_id.value !== targetSession) { isReplying.value = false; isImRecovering.value = false; return; } // navigated away
+        if (isViewUnmounted || session_id.value !== targetSession) { isReplying.value = false; isImRecovering.value = false; return; } // unmounted or navigated away
         attempts++;
         try {
             const res = await getMessageList({ session_id: targetSession, limit: limit.value, created_at: '' });
+            if (isViewUnmounted || session_id.value !== targetSession) { isReplying.value = false; isImRecovering.value = false; return; }
             const target = (res?.data || []).find((m) => m.id === targetMessageId);
             if (target && target.is_completed) {
                 created_at.value = '';
@@ -1942,8 +1948,10 @@ const recoverIncompleteMessage = () => {
                 return;
             }
         } catch (e) {
+            if (isViewUnmounted || session_id.value !== targetSession) { isReplying.value = false; isImRecovering.value = false; return; }
             console.warn('[Continue Stream] recovery poll failed:', e);
         }
+        if (isViewUnmounted || session_id.value !== targetSession) { isReplying.value = false; isImRecovering.value = false; return; }
         if (attempts >= RECOVER_POLL_MAX_ATTEMPTS) {
             // The IM reply never completed — don't hide it; surface the standard
             // stream-failure message (reuses the existing i18n key, no raw HTTP code).
@@ -1977,7 +1985,7 @@ const resumeSuspendedRun = async (pendingId) => {
     try {
         for (let attempt = 0; attempt < 60; attempt++) {
             await new Promise((resolve) => setTimeout(resolve, 500));
-            if (session_id.value !== sessionId) return;
+            if (isViewUnmounted || session_id.value !== sessionId) return;
             await startStream({
                 session_id: sessionId,
                 query: resumeId,
@@ -1990,7 +1998,7 @@ const resumeSuspendedRun = async (pendingId) => {
     } finally {
         attachingResumedRun = false;
     }
-    if (error.value && session_id.value === sessionId) {
+    if (!isViewUnmounted && error.value && session_id.value === sessionId) {
         MessagePlugin.error(error.value);
         isReplying.value = false;
         loading.value = false;
@@ -2147,16 +2155,19 @@ const clearData = () => {
     referencesDrawer.close();
     isReplying.value = false;
     fullContent.value = '';
-    // Stop any IM-reply recovery poll for the session we're leaving/switching.
+    // Stop any IM-reply recovery poll & pending suggestion debounce for the session we're leaving/switching.
     if (recoverPollTimer) { clearTimeout(recoverPollTimer); recoverPollTimer = null; }
+    if (suggestedDebounceTimer) { clearTimeout(suggestedDebounceTimer); suggestedDebounceTimer = null; }
     isImRecovering.value = false;
 }
 onUnmounted(() => {
+    isViewUnmounted = true;
     chatLoadVersion++;
     if (!props.embeddedMode) sessionActivity.detach(activitySessionId.value);
     activitySessionId.value = '';
     window.removeEventListener(SESSION_MUTATION_EVENT, handleSessionMutation);
     if (recoverPollTimer) { clearTimeout(recoverPollTimer); recoverPollTimer = null; }
+    if (suggestedDebounceTimer) { clearTimeout(suggestedDebounceTimer); suggestedDebounceTimer = null; }
     backgroundPoller.dispose();
     clearComposerApproval();
 });

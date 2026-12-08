@@ -84,3 +84,24 @@ test('FE-4: ChatReferencesDrawer, WebFetchResults, and WebSearchResults enforce 
   assert.ok(webSearch.includes('normalizeSafeExternalHttpUrl'))
   assert.equal(/:href="result\.url"/.test(webSearch), false)
 })
+
+test('FE-8: SkillFilesPanel caps hljs size + guards switch race, DocumentWorkflows blocks double-click, chat clears timers on unmount', () => {
+  const skillPanel = readFileSync(new URL('../components/SkillFilesPanel.vue', import.meta.url), 'utf8')
+  assert.ok(skillPanel.includes('MAX_HLJS_TEXT_CHARS'))
+  assert.ok(skillPanel.includes('fileReqSeq'))
+  assert.ok(skillPanel.includes('listReqSeq'))
+
+  const docWf = readFileSync(new URL('../views/platform/DocumentWorkflows.vue', import.meta.url), 'utf8')
+  for (const fn of ['saveDraft', 'generate', 'submit', 'review', 'publish', 'exportDoc']) {
+    const start = docWf.indexOf(`async function ${fn}(`)
+    assert.ok(start > 0, `missing ${fn}`)
+    const snippet = docWf.slice(start, start + 140)
+    assert.ok(snippet.includes('busy.value'), `${fn} must guard against concurrent busy re-entrancy`)
+  }
+
+  const chatView = readFileSync(new URL('../views/chat/index.vue', import.meta.url), 'utf8')
+  assert.ok(chatView.includes('isViewUnmounted'))
+  const unmountBlock = chatView.slice(chatView.indexOf('onUnmounted(() => {'))
+  assert.ok(unmountBlock.includes('suggestedDebounceTimer'), 'onUnmounted must clear suggestedDebounceTimer')
+  assert.ok(unmountBlock.includes('isViewUnmounted = true'), 'onUnmounted must flag isViewUnmounted')
+})
