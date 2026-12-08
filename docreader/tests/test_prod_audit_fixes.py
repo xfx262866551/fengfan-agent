@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from docreader.utils import ssrf
+from docreader.utils.ooxml_guard import OOXMLArchiveSafetyError, validate_ooxml_zip_safety
 from docreader.utils.sandbox_executor import DEFAULT_BLOCKING_PROXY, SandboxExecutor
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -63,6 +64,22 @@ class TestProdAuditPythonHardening(unittest.TestCase):
         src = (REPO_ROOT / "mcp-server" / "weknora_mcp_server.py").read_text(encoding="utf-8")
         self.assertIn("def _validate_endpoint_path", src)
         self.assertIn('any(seg in ("..", ".") for seg in segments)', src)
+
+    def test_ooxml_guard_blocks_xlsx_merge_bomb_before_openpyxl(self):
+        import io
+        import zipfile
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(
+                "xl/worksheets/sheet1.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                '<mergeCells count="1"><mergeCell ref="A1:XFD1048576"/></mergeCells>'
+                "</worksheet>",
+            )
+        with self.assertRaises(OOXMLArchiveSafetyError):
+            validate_ooxml_zip_safety(buf.getvalue())
 
 
 if __name__ == "__main__":
