@@ -262,16 +262,21 @@ def _prepare_xlsx_bytes(data: bytes, percent_as_text: bool | None = None) -> byt
         return fill_merged_cells_xlsx(sanitized, percent_as_text=percent_as_text)
 
 
+_MAX_EXCEL_OPEN_ATTEMPTS = 4
+
+
 def _open_excel_file(
     content: bytes,
     file_type: str | None = None,
     percent_as_text: bool | None = None,
 ) -> pd.ExcelFile:
-    """Open an Excel workbook with explicit engine selection and fallbacks."""
+    """Open an Excel workbook with explicit engine selection and bounded fallbacks (PY-6)."""
     data = content
     converted_via_soffice = False
+    converted_ods = False
+    repaired_shared_strings = False
 
-    while True:
+    for _attempt in range(_MAX_EXCEL_OPEN_ATTEMPTS):
         ext = detect_excel_format(data)
         if ext is None:
             if converted_via_soffice:
@@ -288,7 +293,8 @@ def _open_excel_file(
             converted_via_soffice = True
             continue
 
-        if ext == "ods":
+        if ext == "ods" and not converted_ods:
+            converted_ods = True
             converted = convert_excel_to_xlsx_bytes(data, suffix=".ods")
             if converted:
                 validate_ooxml_zip_safety(converted)
@@ -306,8 +312,9 @@ def _open_excel_file(
                 f"Excel engine {engine!r} is not available for .{ext} files"
             ) from exc
         except KeyError as exc:
-            if "sharedStrings.xml" not in str(exc) or engine != "openpyxl":
+            if repaired_shared_strings or "sharedStrings.xml" not in str(exc) or engine != "openpyxl":
                 raise
+            repaired_shared_strings = True
             repaired = repair_xlsx_bytes(data)
             if repaired is None:
                 raise
@@ -324,6 +331,8 @@ def _open_excel_file(
             validate_ooxml_zip_safety(data)
             converted_via_soffice = True
             continue
+
+    raise ValueError("Excel workbook normalization exceeded maximum attempts")
 
 
 if __name__ == "__main__":

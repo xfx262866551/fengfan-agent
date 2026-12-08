@@ -243,7 +243,17 @@ class DocxParser(BaseParser):
             max_pages: Maximum number of pages to process
         """
         super().__init__(**kwargs)
-        self.max_pages = CONFIG.docx_max_pages if max_pages is None else max_pages
+        if max_pages is None:
+            resolved_max_pages = CONFIG.docx_max_pages
+        elif isinstance(max_pages, bool):
+            resolved_max_pages = CONFIG.docx_max_pages
+        else:
+            try:
+                resolved_max_pages = int(max_pages)
+            except (TypeError, ValueError):
+                logger.warning("Ignoring invalid docx max_pages override %r; using default %d", max_pages, CONFIG.docx_max_pages)
+                resolved_max_pages = CONFIG.docx_max_pages
+        self.max_pages = resolved_max_pages
         if self.max_pages <= 0:
             self.max_pages = 100000  # no limit (matches Docx.__call__ default)
         logger.info(f"DocxParser initialized with max_pages={self.max_pages}")

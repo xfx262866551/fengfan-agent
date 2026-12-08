@@ -2565,13 +2565,24 @@ def _strip_repeating_lines(texts: list, classes: list) -> list:
     return cleaned
 
 
+def _safe_pdf_image_base_name(file_name: str | None) -> str:
+    """Strip directory components and unsafe characters from PDF file_name before building images/<name>_page_N.jpg (PY-6)."""
+    raw = (file_name or "").replace("\\", "/").strip()
+    leaf = os.path.basename(raw)
+    stem = os.path.splitext(leaf)[0]
+    cleaned = re.sub(r"[^A-Za-z0-9._\-\u4e00-\u9fff]+", "_", stem).strip("._-")
+    if not cleaned or ".." in cleaned:
+        return "document"
+    return cleaned[:120]
+
+
 def _last_resort_scanned_document(file_name: str, content: bytes) -> Document:
     """Crash-recovery fallback that renders every page to JPEG without stage routing."""
     import pypdfium2 as pdfium
 
     images = {}
     markdown_lines = []
-    base_name = os.path.splitext(file_name or "document")[0]
+    base_name = _safe_pdf_image_base_name(file_name)
     logger.info(
         "PDF last-resort fallback: rendering PDF pages to JPEG images for %s",
         file_name,
@@ -2637,7 +2648,7 @@ def _last_resort_scanned_stream(file_name: str, content: bytes) -> ParsedDocumen
     """Crash-recovery streaming fallback that lazily renders every page to JPEG."""
     import pypdfium2 as pdfium
 
-    base_name = os.path.splitext(file_name or "document")[0]
+    base_name = _safe_pdf_image_base_name(file_name)
     with _PDFIUM_LOCK:
         pdf = pdfium.PdfDocument(content)
         try:
@@ -2809,7 +2820,7 @@ class PDFParser(BaseParser):
 
         scale = max(1, CONFIG.pdf_render_dpi) / 72
         quality = _normalize_image_quality(CONFIG.pdf_jpeg_quality)
-        base_name = os.path.splitext(self.file_name or "document")[0]
+        base_name = _safe_pdf_image_base_name(self.file_name)
 
         if pdf_path is None:
             pdf_path = _write_pdf_temp_file(content)
@@ -2988,7 +2999,7 @@ class PDFParser(BaseParser):
         import pypdfium2 as pdfium
         import pypdfium2.raw as pdfium_r
 
-        base_name = os.path.splitext(self.file_name or "document")[0]
+        base_name = _safe_pdf_image_base_name(self.file_name)
         scale = max(1, CONFIG.pdf_render_dpi) / 72
         quality = _normalize_image_quality(CONFIG.pdf_jpeg_quality)
 

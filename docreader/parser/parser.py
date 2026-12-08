@@ -1,4 +1,6 @@
+import inspect
 import logging
+import re
 from typing import Any, Optional
 
 from docreader.models.document import Document
@@ -7,6 +9,53 @@ from docreader.parser.stream import ParsedDocumentStream
 from docreader.parser.web_parser import WebParser
 
 logger = logging.getLogger(__name__)
+
+_SAFE_OVERRIDE_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+_RESERVED_OVERRIDE_KEYS = frozenset({"self", "file_name", "file_type"})
+
+
+def filter_engine_overrides(cls: type, engine_overrides: Optional[dict[str, Any]]) -> dict[str, Any]:
+    """Filter untrusted engine_overrides before passing as kwargs to a parser class (PY-6).
+
+    Prevents TypeError crashes from unknown/non-dict overrides, blocks colliding
+    with reserved positional/keyword parameters (file_name, file_type, self), and
+    rejects private/dunder keys.
+    """
+    if engine_overrides is None:
+        return {}
+    if not isinstance(engine_overrides, dict):
+        logger.warning(
+            "Ignoring non-dict engine_overrides of type %s for %s",
+            type(engine_overrides).__name__,
+            cls.__name__,
+        )
+        return {}
+    if cls.__init__ is object.__init__:
+        return {}
+    try:
+        sig = inspect.signature(cls.__init__)
+        params = sig.parameters
+        accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        allowed_explicit = {
+            name
+            for name, p in params.items()
+            if p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+            and name not in _RESERVED_OVERRIDE_KEYS
+        }
+    except (TypeError, ValueError):
+        accepts_var_kw = False
+        allowed_explicit = set()
+
+    filtered: dict[str, Any] = {}
+    for key, value in engine_overrides.items():
+        if not isinstance(key, str) or key in _RESERVED_OVERRIDE_KEYS or not _SAFE_OVERRIDE_KEY_RE.match(key):
+            logger.warning("Dropping unsafe engine_override key %r for %s", key, cls.__name__)
+            continue
+        if not accepts_var_kw and key not in allowed_explicit:
+            logger.warning("Dropping unsupported engine_override key %r for %s", key, cls.__name__)
+            continue
+        filtered[key] = value
+    return filtered
 
 
 # OLE Compound File magic used by legacy binary Microsoft Office files.
@@ -70,10 +119,11 @@ class Parser:
             cls.__name__,
             effective_file_type,
         )
+        safe_overrides = filter_engine_overrides(cls, overrides)
         parser = cls(
             file_name=file_name,
             file_type=effective_file_type,
-            **overrides,
+            **safe_overrides,
         )
 
         logger.info("Starting to parse file content, size: %d bytes", len(content))
@@ -97,10 +147,11 @@ class Parser:
         overrides = engine_overrides or {}
         effective_file_type = detect_effective_file_type(file_type, content)
         cls = self.registry.get_parser_class(engine, effective_file_type)
+        safe_overrides = filter_engine_overrides(cls, overrides)
         parser = cls(
             file_name=file_name,
             file_type=effective_file_type,
-            **overrides,
+            **safe_overrides,
         )
 
         parse_stream = getattr(parser, "parse_stream", None)

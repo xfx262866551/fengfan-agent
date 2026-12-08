@@ -87,6 +87,84 @@ class TestProdAuditPythonHardening(unittest.TestCase):
         with self.assertRaises(OOXMLArchiveSafetyError):
             validate_ooxml_zip_safety(buf.getvalue())
 
+    def test_py6_filter_engine_overrides_blocks_reserved_and_unknown_kwargs(self):
+        from docreader.parser.parser import filter_engine_overrides
+
+        class StrictParser:
+            def __init__(self, file_name: str = "", file_type: str = "", max_pages: int = 10):
+                self.file_name = file_name
+                self.file_type = file_type
+                self.max_pages = max_pages
+
+        class FlexibleParser:
+            def __init__(self, file_name: str = "", file_type: str = "", **kwargs):
+                self.kwargs = kwargs
+
+        self.assertEqual(filter_engine_overrides(StrictParser, "not-a-dict"), {})
+        filtered_strict = filter_engine_overrides(
+            StrictParser,
+            {
+                "file_name": "evil.pdf",
+                "file_type": "sh",
+                "self": "x",
+                "_private": 1,
+                "__class__": "boom",
+                "unknown_param": True,
+                "max_pages": 5,
+            },
+        )
+        self.assertEqual(filtered_strict, {"max_pages": 5})
+
+        filtered_flex = filter_engine_overrides(
+            FlexibleParser,
+            {"file_name": "evil", "_secret": "x", "pdf_force_scanned": True},
+        )
+        self.assertEqual(filtered_flex, {"pdf_force_scanned": True})
+
+        class DefaultInitParser:
+            pass
+
+        self.assertEqual(filter_engine_overrides(DefaultInitParser, {"foo": 1}), {})
+
+        from docreader.parser.docx_parser import DocxParser
+
+        p_valid = DocxParser(max_pages="5")
+        self.assertEqual(p_valid.max_pages, 5)
+        p_invalid = DocxParser(max_pages="not-a-number")
+        self.assertGreater(p_invalid.max_pages, 0)
+
+    def test_py6_pdf_image_base_name_blocks_path_traversal(self):
+        from docreader.parser.pdf_parser import _safe_pdf_image_base_name
+
+        for bad in ("../../etc/passwd.pdf", "..\\..\\secret.pdf", "/tmp/../evil.pdf", "..", ""):
+            safe = _safe_pdf_image_base_name(bad)
+            self.assertNotIn("/", safe)
+            self.assertNotIn("\\", safe)
+            self.assertNotIn("..", safe)
+            self.assertTrue(len(safe) > 0)
+        self.assertEqual(_safe_pdf_image_base_name("报告_2026.pdf"), "报告_2026")
+
+    def test_py6_excel_open_ods_conversion_loop_terminates(self):
+        from docreader.parser import excel_parser
+
+        # Even if convert_excel_to_xlsx_bytes keeps returning ODS bytes, _open_excel_file
+        # must NOT enter an infinite loop.
+        calls = {"ods": 0}
+
+        def fake_convert(data, suffix=".ods"):
+            calls["ods"] += 1
+            return b"still-ods"
+
+        with (
+            patch.object(excel_parser, "detect_excel_format", return_value="ods"),
+            patch.object(excel_parser, "convert_excel_to_xlsx_bytes", side_effect=fake_convert),
+            patch.object(excel_parser, "validate_ooxml_zip_safety"),
+            patch.object(excel_parser.pd, "ExcelFile", side_effect=ValueError("bad ods")),
+        ):
+            with self.assertRaises(ValueError):
+                excel_parser._open_excel_file(b"ods-bytes")
+        self.assertEqual(calls["ods"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
