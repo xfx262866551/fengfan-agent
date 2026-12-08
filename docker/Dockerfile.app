@@ -47,10 +47,10 @@ FROM ${GOLANG_IMAGE} AS builder
 
 WORKDIR /app
 
-# 通过构建参数接收敏感信息
+# 通过构建参数接收敏感信息（默认开启 GOSUMDB 校验；纯离线内网构建可显式传 --build-arg GOSUMDB_ARG=off）
 ARG GOPRIVATE_ARG
 ARG GOPROXY_ARG
-ARG GOSUMDB_ARG=off
+ARG GOSUMDB_ARG=sum.golang.org
 ARG APK_MIRROR_ARG=""
 ARG APT_MIRROR=""
 ARG DEBIAN_MIRROR=""

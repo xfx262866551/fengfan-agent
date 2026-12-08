@@ -8,11 +8,8 @@ Routes /api to backend, / to frontend.
 {{- if .Values.ingress.enabled }}
 {{- $fileMB := int (.Values.global.maxFileSizeMB | default 50) -}}
 {{- $skillMB := int (.Values.global.maxSkillBundleSizeMB | default 256) -}}
-{{- $maxBodyMB := $fileMB -}}
-{{- if gt $skillMB $maxBodyMB -}}
-{{- $maxBodyMB = $skillMB -}}
-{{- end -}}
-{{- $derivedBodySize := printf "%dm" (add $maxBodyMB 1) -}}
+{{- $derivedBodySize := printf "%dm" (add $fileMB 1) -}}
+{{- $derivedSkillBodySize := printf "%dm" (add $skillMB 1) -}}
 {{- $defaultAnnotations := dict
   "nginx.ingress.kubernetes.io/proxy-buffering" "off"
   "nginx.ingress.kubernetes.io/proxy-request-buffering" "off"
@@ -115,4 +112,50 @@ spec:
                 name: {{ include "weknora.serviceName" (dict "component" "frontend" "context" .) | quote }}
                 port:
                   name: http
+{{- if gt $skillMB $fileMB }}
+---
+{{- $skillDefaultAnnotations := dict
+  "nginx.ingress.kubernetes.io/use-regex" "true"
+  "nginx.ingress.kubernetes.io/proxy-buffering" "off"
+  "nginx.ingress.kubernetes.io/proxy-request-buffering" "off"
+  "nginx.ingress.kubernetes.io/proxy-body-size" $derivedSkillBodySize
+  "nginx.ingress.kubernetes.io/proxy-connect-timeout" "60"
+  "nginx.ingress.kubernetes.io/proxy-read-timeout" "3600"
+  "nginx.ingress.kubernetes.io/proxy-send-timeout" "3600"
+-}}
+{{- $skillMergedAnnotations := merge (deepCopy (.Values.ingress.annotations | default dict)) $skillDefaultAnnotations -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "weknora.fullname" . }}-skill-upload
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "weknora.componentLabels" (dict "component" "ingress" "context" .) | nindent 4 }}
+  annotations:
+    {{- toYaml $skillMergedAnnotations | nindent 4 }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host | quote }}
+      {{- if .Values.ingress.tls.secretName }}
+      secretName: {{ .Values.ingress.tls.secretName }}
+      {{- end }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          # Scope larger skill-bundle upload limit strictly to skill upload collection routes
+          - path: /api/v1/(skills/catalog|sandbox-configs/[^/]+/skills)/?$
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: {{ include "weknora.serviceName" (dict "component" "app" "context" .) | quote }}
+                port:
+                  name: http
+{{- end }}
 {{- end }}

@@ -125,7 +125,7 @@ class HttpStatelessSmokeTest(unittest.TestCase):
                         "-D",
                         "-",
                         "-o",
-                        "/dev/null",
+                        os.devnull,
                         "-X",
                         "POST",
                         f"http://127.0.0.1:{port}/mcp",

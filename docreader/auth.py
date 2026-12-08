@@ -31,6 +31,10 @@ class TLSConfigError(RuntimeError):
     """TLS 配置错误，用于 fail-fast。"""
 
 
+class AuthConfigError(RuntimeError):
+    """gRPC 认证配置错误，用于生产环境 fail-fast（DOCREADER_REQUIRE_AUTH=true）。"""
+
+
 def _env_bool(name: str, default: bool = False) -> bool:
     raw = os.getenv(name)
     if raw is None:
@@ -165,7 +169,18 @@ class AuthInterceptor(grpc.ServerInterceptor):
     """
 
     def __init__(self) -> None:
-        token = os.getenv("GRPC_AUTH_TOKEN") or ""
+        require_auth = _env_bool("DOCREADER_REQUIRE_AUTH", False)
+        token = (os.getenv("GRPC_AUTH_TOKEN") or "").strip()
+        if require_auth:
+            if not token:
+                raise AuthConfigError(
+                    "DOCREADER_REQUIRE_AUTH=true but GRPC_AUTH_TOKEN is not set; "
+                    "refusing to start unauthenticated DocReader gRPC server"
+                )
+            if len(token.encode("utf-8")) < 16:
+                raise AuthConfigError(
+                    "DOCREADER_REQUIRE_AUTH=true requires GRPC_AUTH_TOKEN to be at least 16 bytes"
+                )
         self.auth_token: Optional[bytes] = token.encode("utf-8") if token else None
         if self.auth_token:
             if len(self.auth_token) < 16:

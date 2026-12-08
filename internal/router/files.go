@@ -78,6 +78,18 @@ func parseStorageTarget(filePath string) (backendID, provider string) {
 	return backendID, types.ParseProviderScheme(providerPath)
 }
 
+// isApprovalGatedStoragePath reports whether a physical storage path belongs to
+// an approval-gated document workflow draft that must never be served through
+// generic /files, /r/, or message-file proxies without passing Export().
+func isApprovalGatedStoragePath(path string) bool {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return false
+	}
+	base := filepath.Base(strings.ReplaceAll(trimmed, "\\", "/"))
+	return strings.HasPrefix(base, "docwf_gated_artifact_")
+}
+
 // requireFilePathQuery validates the file_path query parameter every proxy
 // route accepts. On failure the 400 response has been written and ok=false.
 func requireFilePathQuery(c *gin.Context) (string, bool) {
@@ -188,6 +200,10 @@ func newFileServeHandler(
 		}
 		filePath, resourceResolved, ok := resolveCatalogResource(c, resourceCatalog, filePath, tenant.ID)
 		if !ok {
+			return
+		}
+		if isApprovalGatedStoragePath(filePath) {
+			c.JSON(http.StatusConflict, gin.H{"error": "conflict: document workflow artifacts require approval-gated export"})
 			return
 		}
 
@@ -429,6 +445,10 @@ func newMessageScopedFileServeHandler(
 func serveAuthorizedFile(c *gin.Context, file access.FileAccess, tenants interfaces.TenantService,
 	global interfaces.FileService, resolver interfaces.StorageBackendResolver, tag string,
 ) {
+	if isApprovalGatedStoragePath(file.Path) {
+		c.JSON(http.StatusConflict, gin.H{"error": "conflict: document workflow artifacts require approval-gated export"})
+		return
+	}
 	ctx := types.WithExecutionTenant(c.Request.Context(), file.OwnerTenantID)
 	tenant, err := tenants.GetTenantByID(ctx, file.OwnerTenantID)
 	if err != nil || tenant == nil {
@@ -679,8 +699,12 @@ func servePresignedPreview(
 
 			// Sign the original reference so a resource keeps its /r/ grant
 			// form; the resolved physical path is only used for the check.
-			_, resourceResolved, ok := resolveCatalogResource(c, resourceCatalog, filePath, tenant.ID)
+			resolvedPath, resourceResolved, ok := resolveCatalogResource(c, resourceCatalog, filePath, tenant.ID)
 			if !ok {
+				return
+			}
+			if isApprovalGatedStoragePath(filePath) || isApprovalGatedStoragePath(resolvedPath) {
+				c.JSON(http.StatusConflict, gin.H{"error": "conflict: document workflow artifacts require approval-gated export"})
 				return
 			}
 			if !resourceResolved {

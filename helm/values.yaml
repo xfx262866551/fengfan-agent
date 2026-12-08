@@ -112,7 +112,8 @@ app:
     TZ: Asia/Shanghai
     AUTO_MIGRATE: "true"
     AUTO_MIGRATE_STRICT: "true"
-    AUTO_RECOVER_DIRTY: "true"
+    AUTO_RECOVER_DIRTY: "false"
+    # Production external RDS should override DB_SSLMODE to "require" or "verify-full".
     DB_SSLMODE: disable
     # -- Retrieval driver: postgres, elasticsearch_v7, elasticsearch_v8, qdrant
     RETRIEVE_DRIVER: postgres
@@ -159,7 +160,11 @@ app:
     # Leave WEKNORA_TRUSTED_PROXIES commented to use Go's built-in loopback + RFC1918 private CIDRs;
     # set explicitly (e.g. "10.0.0.0/8,172.16.0.0/12") or "" to disable proxy header trust.
     # WEKNORA_TRUSTED_PROXIES: ""
-    SSRF_WHITELIST_EXTRA: "*.svc.cluster.local,*.svc"
+    # Leave empty by default: never wildcard-whitelist `*.svc.cluster.local` or `*.svc`
+    # globally (user-controlled URLs like web_fetch, URL import, and OpenAI image_url
+    # would otherwise bypass SSRF checks across all cluster namespaces).
+    # List only exact internal service hostnames explicitly required (e.g. "my-ollama.ns.svc.cluster.local").
+    SSRF_WHITELIST_EXTRA: ""
     REDIS_USE_TLS: "false"
     WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL: ""
 
@@ -316,7 +321,11 @@ docreader:
     DOCREADER_SCANNED_OCR_MAX_WORKERS: "2"
     DOCREADER_MAX_OOXML_UNCOMPRESSED_MB: "256"
     DOCREADER_ONNX_PROVIDER: auto
-    SSRF_WHITELIST_EXTRA: "*.svc.cluster.local,*.svc"
+    # Leave empty by default: never wildcard-whitelist `*.svc.cluster.local` or `*.svc`
+    # globally (user-controlled URLs like web_fetch, URL import, and OpenAI image_url
+    # would otherwise bypass SSRF checks across all cluster namespaces).
+    # List only exact internal service hostnames explicitly required (e.g. "my-ollama.ns.svc.cluster.local").
+    SSRF_WHITELIST_EXTRA: ""
     GRPC_TLS_ENABLED: "false"
 
   # -- Additional environment variables for docreader
@@ -527,6 +536,9 @@ secrets:
   systemAesKey: ""
   # -- Optional password for bootstrapping initial system admin user when WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL is set
   bootstrapAdminPassword: ""
+  # -- Optional shared gRPC bearer token (>=16 bytes) for App <-> DocReader authentication.
+  # Recommended in production together with docreader.env.DOCREADER_REQUIRE_AUTH="true" and networkPolicy.enabled=true.
+  grpcAuthToken: ""
 
   # -- Use existing secret instead of creating one
   # The secret must contain keys: DB_USER, DB_PASSWORD, DB_NAME, REDIS_USERNAME, REDIS_PASSWORD, JWT_SECRET, SYSTEM_AES_KEY

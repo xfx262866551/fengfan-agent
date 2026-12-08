@@ -81,9 +81,13 @@ func (h *Handler) ListSessionArtifacts(c *gin.Context) {
 		if a.Deleted() {
 			continue
 		}
+		handle := artifactHandle(a)
+		if _, isDocWF := documentWorkflowIDFromArtifactSourcePath(a.SourcePath); isDocWF {
+			handle = ""
+		}
 		items = append(items, artifactListItem{
 			Index:      i,
-			Handle:     artifactHandle(a),
+			Handle:     handle,
 			FileName:   a.FileName,
 			FileType:   a.FileType,
 			FileSize:   a.FileSize,
@@ -136,9 +140,13 @@ func (h *Handler) ListMessageArtifacts(c *gin.Context) {
 		if a.Deleted() {
 			continue
 		}
+		handle := artifactHandle(a)
+		if _, isDocWF := documentWorkflowIDFromArtifactSourcePath(a.SourcePath); isDocWF {
+			handle = ""
+		}
 		items = append(items, artifactListItem{
 			Index:      i,
-			Handle:     artifactHandle(a),
+			Handle:     handle,
 			FileName:   a.FileName,
 			FileType:   a.FileType,
 			FileSize:   a.FileSize,
@@ -209,7 +217,12 @@ func (h *Handler) DownloadMessageArtifact(c *gin.Context) {
 	// P0 人审门禁收口：文档工作流产物（tool://submit_document_workflow/<id>.md）
 	// 必须经由 DocumentWorkflowService.Export 校验审批通过并记导出审计，严禁通过
 	// 产物下载接口绕过 409 门禁导出未审批草稿；审批通过后返回最新审批版正文。
-	if wfID, ok := documentWorkflowIDFromArtifactSourcePath(artifact.SourcePath); ok && h.docWorkflowGate != nil {
+	// 若审批门禁未装配或审批版正文为空，必须 fail-closed 拒绝，绝不回落直读草稿。
+	if wfID, ok := documentWorkflowIDFromArtifactSourcePath(artifact.SourcePath); ok {
+		if h.docWorkflowGate == nil {
+			_ = c.Error(errors.NewConflictError("文档工作流审批服务不可用，禁止下载未校验文稿"))
+			return
+		}
 		ver, wfErr := h.docWorkflowGate.Export(ctx, wfID)
 		if wfErr != nil {
 			switch {
@@ -225,20 +238,22 @@ func (h *Handler) DownloadMessageArtifact(c *gin.Context) {
 			}
 			return
 		}
-		if ver != nil && strings.TrimSpace(ver.Content) != "" {
-			body := []byte(ver.Content)
-			if err := filetransport.Serve(c.Writer, c.Request, io.NopCloser(strings.NewReader(ver.Content)), filetransport.Options{
-				Filename:     artifact.FileName,
-				Download:     true,
-				ContentType:  "text/markdown; charset=utf-8",
-				Disposition:  buildAttachmentHeader(artifact.FileName),
-				Size:         int64(len(body)),
-				CacheControl: "private, no-store",
-			}); err != nil {
-				logger.Warnf(ctx, "approved workflow artifact stream failed: workflow=%s err=%v", wfID, err)
-			}
+		if ver == nil || strings.TrimSpace(ver.Content) == "" {
+			_ = c.Error(errors.NewConflictError("该审批通过版本正文为空，无法导出"))
 			return
 		}
+		body := []byte(ver.Content)
+		if err := filetransport.Serve(c.Writer, c.Request, io.NopCloser(strings.NewReader(ver.Content)), filetransport.Options{
+			Filename:     artifact.FileName,
+			Download:     true,
+			ContentType:  "text/markdown; charset=utf-8",
+			Disposition:  buildAttachmentHeader(artifact.FileName),
+			Size:         int64(len(body)),
+			CacheControl: "private, no-store",
+		}); err != nil {
+			logger.Warnf(ctx, "approved workflow artifact stream failed: workflow=%s err=%v", wfID, err)
+		}
+		return
 	}
 
 	if h.fileService == nil {

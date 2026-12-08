@@ -166,6 +166,17 @@ func (c *LastImageCache) get(sessionID string) (lastImageEntry, bool) {
 	return entry, ok
 }
 
+// Put stores the most recent generated image for sessionID.
+func (c *LastImageCache) Put(sessionID, dataURI, size string) {
+	c.put(sessionID, dataURI, size)
+}
+
+// Has reports whether a cached last image currently exists for sessionID.
+func (c *LastImageCache) Has(sessionID string) bool {
+	_, ok := c.get(sessionID)
+	return ok
+}
+
 // Delete removes the cached last image for sessionID so deleting an image
 // artifact from the library or message drawer cannot leave a stale in-memory
 // copy reachable via reference_image="last".

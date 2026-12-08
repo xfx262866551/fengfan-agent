@@ -1562,12 +1562,14 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			})
 		}
 	}))
-	// 产物链路安全与一致性装配：公文产物下载人审 409 门禁 + 删图清 LastImageCache。
+	// 产物链路安全与一致性装配：公文产物下载人审 409 门禁 + 删图清 LastImageCache（含多副本 Redis 广播）。
 	must(container.Invoke(func(
 		sessions *session.Handler,
 		dw service.DocumentWorkflowService,
 		agentSvc interfaces.AgentService,
+		redisClient *redis.Client,
 	) {
+		service.AttachAgentImageCacheRedis(agentSvc, redisClient)
 		sessions.SetDocumentWorkflowGate(dw)
 		sessions.SetImageCacheInvalidator(service.NewAgentImageCacheInvalidator(agentSvc))
 	}))
@@ -2308,7 +2310,28 @@ func resolvePostgresSSLMode() string {
 	return "disable"
 }
 
-// buildPostgresGormDSN 构建 GORM PostgreSQL 连接串（key-value 格式）。
+// quoteLibpqDSNValue quotes a libpq keyword-value token whenever it is empty or
+// contains characters significant to libpq key-value parsing (whitespace, `'`, `\`, `=`).
+// Simple alphanumeric values remain unquoted for readability and test stability.
+func quoteLibpqDSNValue(val string) string {
+	needsQuote := val == ""
+	if !needsQuote {
+		for _, r := range val {
+			if r <= ' ' || r == '\'' || r == '\\' || r == '=' {
+				needsQuote = true
+				break
+			}
+		}
+	}
+	if !needsQuote {
+		return val
+	}
+	escaped := strings.ReplaceAll(val, `\`, `\\`)
+	escaped = strings.ReplaceAll(escaped, `'`, `\'`)
+	return "'" + escaped + "'"
+}
+
+// buildPostgresGormDSN 构建 GORM PostgreSQL 连接串（key-value 格式，支持含空格/引号/反斜杠的强口令）。
 func buildPostgresGormDSN(host, port, user, password, dbName, sslMode string) string {
 	sslMode = strings.TrimSpace(sslMode)
 	if sslMode == "" {
@@ -2316,16 +2339,16 @@ func buildPostgresGormDSN(host, port, user, password, dbName, sslMode string) st
 	}
 	return fmt.Sprintf(
 		"host=%s port=%s user=%s password=%s dbname=%s sslmode=%s TimeZone=UTC",
-		host,
-		port,
-		user,
-		password,
-		dbName,
-		sslMode,
+		quoteLibpqDSNValue(host),
+		quoteLibpqDSNValue(port),
+		quoteLibpqDSNValue(user),
+		quoteLibpqDSNValue(password),
+		quoteLibpqDSNValue(dbName),
+		quoteLibpqDSNValue(sslMode),
 	)
 }
 
-// buildPostgresMigrateDSN 构建 golang-migrate PostgreSQL URL 连接串（对密码与 sslmode 做 URL 安全转义）。
+// buildPostgresMigrateDSN 构建 golang-migrate PostgreSQL URL 连接串（对用户名、密码、库名与 sslmode 做 URL 安全转义）。
 func buildPostgresMigrateDSN(
 	host, port, user, password, dbName, sslMode, retrieveDriverRaw string,
 ) (migrateDSN string, skipEmbedding string) {
@@ -2333,7 +2356,9 @@ func buildPostgresMigrateDSN(
 	if sslMode == "" {
 		sslMode = "disable"
 	}
+	encodedUser := url.QueryEscape(user)
 	encodedPassword := url.QueryEscape(password)
+	encodedDBName := url.PathEscape(dbName)
 	encodedSSLMode := url.QueryEscape(sslMode)
 
 	retrieveDriver := strings.Split(retrieveDriverRaw, ",")
@@ -2344,15 +2369,27 @@ func buildPostgresMigrateDSN(
 
 	migrateDSN = fmt.Sprintf(
 		"postgres://%s:%s@%s:%s/%s?sslmode=%s&options=-c%%20app.skip_embedding=%s",
-		user,
+		encodedUser,
 		encodedPassword,
 		host,
 		port,
-		dbName,
+		encodedDBName,
 		encodedSSLMode,
 		skipEmbedding,
 	)
 	return migrateDSN, skipEmbedding
+}
+
+// resolveAutoRecoverDirty decides whether dirty migration state triggers automatic
+// Force(N-1)+retry recovery. In production (GIN_MODE=release), auto-recovery defaults
+// to false so operators inspect partial DDL failures instead of blindly re-running;
+// non-release dev/lite environments default to true unless explicitly set to "false".
+func resolveAutoRecoverDirty(ginMode, rawEnv string) bool {
+	trimmed := strings.TrimSpace(rawEnv)
+	if trimmed != "" {
+		return strings.EqualFold(trimmed, "true")
+	}
+	return !strings.EqualFold(strings.TrimSpace(ginMode), "release")
 }
 
 // isStrictAutoMigrate 判断自动迁移失败时是否应当 fail-fast 终止启动（任务137/#3）：
@@ -2478,13 +2515,18 @@ func initDatabase(cfg *config.Config, cleaner interfaces.ResourceCleaner) (*gorm
 		}
 	}
 
+	// Wire model parameter validation unconditionally (even when SQL schema
+	// migrations run in an external Helm pre-install/pre-upgrade migrationJob
+	// with AUTO_MIGRATE=false on App pods).
+	types.ValidateModelParameters = modelruntime.ValidateRow
+
 	// Run database migrations automatically (optional, can be disabled via env var)
 	// To disable auto-migration, set AUTO_MIGRATE=false
-	// To enable auto-recovery from dirty state, set AUTO_RECOVER_DIRTY=true
+	// To enable auto-recovery from dirty state in release mode, set AUTO_RECOVER_DIRTY=true
 	if os.Getenv("AUTO_MIGRATE") != "false" {
 		logger.Infof(context.Background(), "Running database migrations...")
 
-		autoRecover := os.Getenv("AUTO_RECOVER_DIRTY") != "false"
+		autoRecover := resolveAutoRecoverDirty(os.Getenv("GIN_MODE"), os.Getenv("AUTO_RECOVER_DIRTY"))
 		migrationOpts := database.MigrationOptions{
 			AutoRecoverDirty: autoRecover,
 			SQLiteDBPath:     sqliteDBPath,
@@ -2497,23 +2539,13 @@ func initDatabase(cfg *config.Config, cleaner interfaces.ResourceCleaner) (*gorm
 				return nil, fatalErr
 			}
 		}
-
-		// Post-migration: resolve __pending_env__ storage provider markers for historical KBs.
-		// The SQL migration marks KBs that have documents but no provider with "__pending_env__";
-		// we replace that with the actual STORAGE_TYPE from the environment.
-		resolveStorageProviderPending(db)
-		migrateLegacyStorageBackends(db)
-
-		// Post-migration: declarative built-in models from config/builtin_models.yaml (optional).
-		// The loader validates each row's catalog parameters through this hook;
-		// the wiring lives here because internal/types cannot import the catalog.
-		types.ValidateModelParameters = modelruntime.ValidateRow
-		if err := types.LoadBuiltinModelsConfig(context.Background(), db, config.ConfigDir()); err != nil {
-			logger.Warnf(context.Background(), "Load builtin models config failed: %v", err)
-		}
 	} else {
 		logger.Infof(context.Background(), "Auto-migration is disabled (AUTO_MIGRATE=false)")
 	}
+
+	// Run idempotent post-migration bootstrap hooks even when AUTO_MIGRATE=false
+	// (e.g. Kubernetes Helm deployments using migrationJob + external PostgreSQL).
+	runPostMigrationBootstrap(context.Background(), db, config.ConfigDir())
 
 	// Get underlying SQL DB object
 	sqlDB, err := db.DB()
@@ -2538,6 +2570,22 @@ func initDatabase(cfg *config.Config, cleaner interfaces.ResourceCleaner) (*gorm
 	registerFinalStageCleanup(cleaner, "Database", sqlDB.Close)
 
 	return db, nil
+}
+
+// runPostMigrationBootstrap executes idempotent post-migration hooks (pending storage
+// backfill, sequence alignment, legacy storage backend registration, and declarative
+// builtin_models.yaml loading). Extracted so external migration jobs (AUTO_MIGRATE=false)
+// still execute these startup invariants.
+func runPostMigrationBootstrap(ctx context.Context, db *gorm.DB, configDir string) {
+	types.ValidateModelParameters = modelruntime.ValidateRow
+	if db == nil {
+		return
+	}
+	resolveStorageProviderPending(db)
+	migrateLegacyStorageBackends(db)
+	if err := types.LoadBuiltinModelsConfig(ctx, db, configDir); err != nil {
+		logger.Warnf(ctx, "Load builtin models config failed: %v", err)
+	}
 }
 
 // resolveStorageProviderPending replaces the "__pending_env__" sentinel in
@@ -3728,8 +3776,11 @@ func startTemporaryDocumentCleanup(svc interfaces.TemporaryDocumentService, clea
 // the runner short-circuits Start() on that path so we don't need
 // to gate the wiring here.
 func startAuditLogRetention(
-	runner *service.AuditLogRetentionRunner, cleaner interfaces.ResourceCleaner,
+	runner *service.AuditLogRetentionRunner,
+	redisClient *redis.Client,
+	cleaner interfaces.ResourceCleaner,
 ) {
+	runner.WithRedisClient(redisClient)
 	runner.Start(context.Background())
 	cleaner.RegisterWithName("AuditLogRetentionRunner", func() error {
 		runner.StopWithin(cleanupStepTimeout)

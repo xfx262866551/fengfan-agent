@@ -123,6 +123,53 @@ class TestStageBDocReaderPerfAndSafety(unittest.TestCase):
         finally:
             runner.close()
 
+    def test_ooxml_helper_entrypoints_reject_zip_bombs(self):
+        from docreader.parser.docx_merge import (
+            escape_table_cell_pipes_docx,
+            fill_vertical_merged_cells_docx,
+        )
+        from docreader.parser.pptx_media import list_pptx_media
+        from docreader.parser.xlsx_merge import fill_merged_cells_xlsx
+        from docreader.parser.xlsx_repair import (
+            repair_xlsx_bytes,
+            strip_unreadable_ranges_xlsx,
+        )
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("word/document.xml", b"0" * (20 * 1024 * 1024))
+        bomb = buf.getvalue()
+
+        for fn in (
+            escape_table_cell_pipes_docx,
+            fill_vertical_merged_cells_docx,
+            list_pptx_media,
+            repair_xlsx_bytes,
+            strip_unreadable_ranges_xlsx,
+            fill_merged_cells_xlsx,
+        ):
+            with self.assertRaises(OOXMLArchiveSafetyError, msg=f"{fn.__name__} must block ZIP bomb"):
+                fn(bomb)
+
+    def test_docreader_require_auth_fail_closed(self):
+        from docreader.auth import AuthConfigError, AuthInterceptor
+
+        with patch.dict("os.environ", {"DOCREADER_REQUIRE_AUTH": "true", "GRPC_AUTH_TOKEN": ""}, clear=False):
+            with self.assertRaises(AuthConfigError):
+                AuthInterceptor()
+
+        with patch.dict("os.environ", {"DOCREADER_REQUIRE_AUTH": "true", "GRPC_AUTH_TOKEN": "short"}, clear=False):
+            with self.assertRaises(AuthConfigError):
+                AuthInterceptor()
+
+        with patch.dict(
+            "os.environ",
+            {"DOCREADER_REQUIRE_AUTH": "true", "GRPC_AUTH_TOKEN": "strong-prod-token-0123456789"},
+            clear=False,
+        ):
+            interceptor = AuthInterceptor()
+            self.assertIsNotNone(interceptor.auth_token)
+
 
 if __name__ == "__main__":
     unittest.main()

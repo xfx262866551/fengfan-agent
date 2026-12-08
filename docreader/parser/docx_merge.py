@@ -9,6 +9,8 @@ import zipfile
 
 from lxml import etree
 
+from docreader.utils.ooxml_guard import validate_ooxml_zip_safety
+
 logger = logging.getLogger(__name__)
 
 _WORD_NAMESPACE = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -24,6 +26,7 @@ DOCX_CELL_PIPE_SENTINEL = "\ue07c"
 
 def escape_table_cell_pipes_docx(content: bytes) -> bytes:
     """Replace literal '|' inside DOCX table cells with a PUA sentinel so MarkItDown keeps cell columns intact."""
+    validate_ooxml_zip_safety(content)
     source = io.BytesIO(content)
     if not zipfile.is_zipfile(source):
         return content
@@ -81,6 +84,7 @@ def fill_vertical_merged_cells_docx(content: bytes) -> bytes:
     all other package parts and documents without vertical merges pass through
     unchanged.
     """
+    validate_ooxml_zip_safety(content)
     source = io.BytesIO(content)
     if not zipfile.is_zipfile(source):
         return content

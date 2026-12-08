@@ -71,9 +71,19 @@ spec:
             - name: DOCREADER_ONNX_PROVIDER
               value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "DOCREADER_ONNX_PROVIDER" "default" "auto") }}
             - name: SSRF_WHITELIST_EXTRA
-              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "SSRF_WHITELIST_EXTRA" "default" "*.svc.cluster.local,*.svc") }}
+              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "SSRF_WHITELIST_EXTRA" "default" "") }}
             - name: GRPC_TLS_ENABLED
               value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "GRPC_TLS_ENABLED" "default" "false") }}
+            - name: DOCREADER_REQUIRE_AUTH
+              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "DOCREADER_REQUIRE_AUTH" "default" "false") }}
+            {{- if or .Values.secrets.grpcAuthToken .Values.secrets.existingSecret }}
+            - name: GRPC_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "weknora.secretName" . }}
+                  key: GRPC_AUTH_TOKEN
+                  optional: true
+            {{- end }}
             {{- $docEnv := .Values.docreader.env | default dict }}
             {{- $renderedDocKeys := list
               "STORAGE_TYPE" "MAX_FILE_SIZE_MB" "DOCREADER_GRPC_MAX_FILE_SIZE_MB"
@@ -82,6 +92,7 @@ spec:
               "DOCREADER_PREPROCESS_THREADS" "DOCREADER_PREPROCESS_MEMORY_MB"
               "DOCREADER_SCANNED_OCR_MAX_WORKERS" "DOCREADER_MAX_OOXML_UNCOMPRESSED_MB"
               "DOCREADER_ONNX_PROVIDER" "SSRF_WHITELIST_EXTRA" "GRPC_TLS_ENABLED"
+              "DOCREADER_REQUIRE_AUTH" "GRPC_AUTH_TOKEN"
             }}
             {{- range .Values.docreader.extraEnv }}
             {{- if .name }}

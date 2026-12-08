@@ -14,6 +14,7 @@ import zipfile
 from collections import deque
 from typing import Dict, List, Tuple
 
+from docreader.utils.ooxml_guard import validate_ooxml_zip_safety
 from docreader.utils.sandbox_executor import SandboxExecutor
 
 logger = logging.getLogger(__name__)
@@ -91,6 +92,7 @@ def rasterize_media_bytes(name: str, data: bytes) -> bytes | None:
 
 def list_pptx_media(pptx_bytes: bytes) -> List[Tuple[str, bytes]]:
     """Return (zip path, raw bytes) for each file under ppt/media/, in archive order."""
+    validate_ooxml_zip_safety(pptx_bytes)
     items: List[Tuple[str, bytes]] = []
     with zipfile.ZipFile(io.BytesIO(pptx_bytes)) as archive:
         for name in archive.namelist():

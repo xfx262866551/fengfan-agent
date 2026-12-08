@@ -39,7 +39,11 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - AUTO_MIGRATE=${AUTO_MIGRATE:-true}
       - AUTO_MIGRATE_STRICT=true
+      - AUTO_RECOVER_DIRTY=${AUTO_RECOVER_DIRTY:-false}
+      # 云托管 RDS 生产部署务必设为 require 或 verify-full；本地同宿主机容器内网可保持 disable
       - DB_SSLMODE=${DB_SSLMODE:-disable}
+      # 生产环境建议配置 >=16 字节 GRPC_AUTH_TOKEN，并配合下方 docreader DOCREADER_REQUIRE_AUTH=true 启用 gRPC 双向鉴权
+      - GRPC_AUTH_TOKEN=${GRPC_AUTH_TOKEN:-}
       - DISABLE_REGISTRATION=${DISABLE_REGISTRATION:-true}
       - WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED=${WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED:-true}
       - ENTERPRISE_ORG_STRUCTURE=${ENTERPRISE_ORG_STRUCTURE:-true}
@@ -76,6 +80,10 @@ services:
   docreader:
     image: ${FENGFAN_IMAGE_REGISTRY-}fengfan-docreader:${FENGFAN_VERSION:-latest}
     pull_policy: ${FENGFAN_PULL_POLICY:-build}
+    environment:
+      - GRPC_AUTH_TOKEN=${GRPC_AUTH_TOKEN:-}
+      # 生产强制 gRPC Token 鉴权（缺省开启；若仅在隔离私网单机试跑且暂未配置 GRPC_AUTH_TOKEN 可显式置 false）
+      - DOCREADER_REQUIRE_AUTH=${DOCREADER_REQUIRE_AUTH:-true}
     logging: *default-logging
     mem_limit: ${DOCREADER_MEM_LIMIT:-4g}
     pids_limit: ${DOCREADER_PIDS_LIMIT:-512}

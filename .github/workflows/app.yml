@@ -164,11 +164,13 @@ jobs:
           go test -tags sqlite_fts5 -race ./internal/application/repository/... -count=1
           go test -tags sqlite_fts5 -race ./internal/application/service -run "TestStageA|TestStageB|TestStageC|TestTask224|TestTask228|TestStreamingOutputSanitizer|TestGuardrailDefaultModes|TestSimpleChatService_ToolCalling|TestCloudConnector_PersonalKB|TestDocumentACL_CloneFilter|TestFinOpsBudgetInflight|TestOrgLifecycle_Cascades|TestAgentShare_DisabledSource|TestDocumentWorkflow_CompanyAdmin|TestEvalS2CrossDeptCandidate|TestHybridSearchWithRerank|TestBlockPolicyPrededuct|TestBudgetQuota|TestEvalS2|TestEvalReleaseGate|TestOps|TestResolveScope|TestAgentWorkflow|TestPromptVersion|TestDocumentWorkflow|TestS1Audit|TestS2AndS4Audit|TestS3Audit|TestDirective|TestOrgLifecycle|TestSQLChecker|TestSQLServerReadOnly|TestDingTalk|TestOffice" -count=1
           go test -tags sqlite_fts5 -race ./internal/handler -run "TestStageA|TestStageC|TestTask224|TestTask228|TestCreateMCPService_Validates|TestOpenAICompat_StreamingSSEKeepalive|TestEvalHandler_S2|TestEvalHandler_DefaultEnabledAndTriggerRunConcurrentNoRace|TestAgentWorkflow|TestAgentPromptVersion|TestOpenAICompat|TestBudgetQuota|TestOfficeConfig|TestDingTalkCallback|TestWebhookCallback" -count=1
-          go test -tags sqlite_fts5 -race ./internal/handler/session -run "TestParseQARequestClearsClientSummaryModelID|TestUploadTemporaryDocument|TestAttachmentProcessor|TestAgentStreamHandler_RealTime|TestExecuteQA_ReleasesFinOps" -count=1
+          go test -tags sqlite_fts5 -race ./internal/handler/session -run "TestParseQARequestClearsClientSummaryModelID|TestUploadTemporaryDocument|TestAttachmentProcessor|TestAgentStreamHandler_RealTime|TestExecuteQA_ReleasesFinOps|TestDownloadMessageArtifactEnforcesDocumentWorkflowApprovalGate|TestDeleteArtifactInvalidatesImageCacheForImagesOnly" -count=1
           go test -tags sqlite_fts5 ./internal/router -run "TestStageB|TestCORSAllowHeaders|TestFilesAndResourceGrants|TestOperations|TestEnterprise|TestBuiltinOperation" -count=1
-          go test -tags sqlite_fts5 ./internal/container -run "TestRouterWiring|TestContainerHasZeroAnonymousInterfaceTypeAssertions" -count=1
+          go test -tags sqlite_fts5 ./internal/container -run "TestPostgresDSNBuilderSupportsSSLMode|TestValidateStartupSecurity|TestAutoMigrateStrictFailFast|TestRouterWiring|TestContainerHasZeroAnonymousInterfaceTypeAssertions" -count=1
           go build -tags sqlite_fts5 ./cmd/server ./cmd/eval-runner
           go build -tags "desktop sqlite_fts5" -o /tmp/fengfan-desktop ./cmd/server
           go test -tags "desktop sqlite_fts5" ./internal/container -run "TestRouterWiring|TestContainerHasZeroAnonymousInterfaceTypeAssertions" -count=1
+          python3 -m unittest discover -s services/eval-ragas -p "test_*.py" -v
           python3 -m unittest helm/tests/test_enterprise_baseline.py -v
           python3 scripts/lint-skills.py
+          go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 -tags sqlite_fts5 ./cmd/server ./internal/... || echo "::warning::govulncheck reported advisories (review before release)"

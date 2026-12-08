@@ -145,7 +145,19 @@ func (p *DBToolArtifactPersister) PersistArtifact(
 		fileName += ext
 	}
 
-	storageName := "artifact_" + uuid.NewString() + "_" + fileName
+	sourcePath := strings.TrimSpace(in.SourcePath)
+	if sourcePath == "" {
+		sourcePath = ToolArtifactSourcePrefix + fileName
+	}
+	isDocWorkflowArtifact := isDocumentWorkflowArtifactSourcePath(sourcePath)
+
+	storagePrefix := "artifact_"
+	if isDocWorkflowArtifact {
+		// Document workflow drafts must only be exported through approval-gated
+		// DownloadMessageArtifact, never via generic /files or message /files proxy.
+		storagePrefix = DocumentWorkflowGatedStoragePrefix
+	}
+	storageName := storagePrefix + uuid.NewString() + "_" + fileName
 	fs, backendID := p.resolveFileService(ctx, tenantID, "")
 	if fs == nil {
 		return nil, fmt.Errorf("artifact persister file service is not configured")
@@ -157,12 +169,10 @@ func (p *DBToolArtifactPersister) PersistArtifact(
 
 	sum := sha256.Sum256(in.Data)
 	hash := hex.EncodeToString(sum[:])
-	storageURL = p.ensureResourceBinding(ctx, storageURL, tenantID, backendID, messageID, fileName, ext, hash, int64(len(in.Data)))
-	now := time.Now().UTC()
-	sourcePath := strings.TrimSpace(in.SourcePath)
-	if sourcePath == "" {
-		sourcePath = ToolArtifactSourcePrefix + fileName
+	if !isDocWorkflowArtifact {
+		storageURL = p.ensureResourceBinding(ctx, storageURL, tenantID, backendID, messageID, fileName, ext, hash, int64(len(in.Data)))
 	}
+	now := time.Now().UTC()
 
 	art := &types.MessageArtifact{
 		URL:         storageURL,
@@ -183,6 +193,14 @@ func (p *DBToolArtifactPersister) PersistArtifact(
 	}
 
 	return art, nil
+}
+
+// DocumentWorkflowGatedStoragePrefix marks persisted draft blobs belonging to
+// submit_document_workflow so generic /files proxies refuse direct unapproved reads.
+const DocumentWorkflowGatedStoragePrefix = "docwf_gated_artifact_"
+
+func isDocumentWorkflowArtifactSourcePath(sourcePath string) bool {
+	return strings.HasPrefix(strings.TrimSpace(sourcePath), ToolArtifactSourcePrefix+"submit_document_workflow/")
 }
 
 func (p *DBToolArtifactPersister) ensureResourceBinding(

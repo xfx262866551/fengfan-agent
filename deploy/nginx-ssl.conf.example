@@ -15,6 +15,11 @@
 #        CORS_ALLOWED_ORIGINS=https://ai.your-company.com
 # =============================================================================
 
+# 无查询串访问日志格式：避免 WebSocket 短时票据与预签名 URL 签名落盘到 Nginx 日志
+log_format fengfan_no_query '$remote_addr - $remote_user [$time_local] '
+                            '"$request_method $uri $server_protocol" $status '
+                            '$body_bytes_sent "$http_referer" "$http_user_agent"';
+
 # HTTP (80) 强制跳转 HTTPS (443)
 server {
     listen 80;
@@ -87,6 +92,7 @@ server {
         proxy_cache           off;
         proxy_request_buffering off;
         proxy_next_upstream   off;
+        access_log /var/log/nginx/access.log fengfan_no_query;
     }
 
     location = /api/v1/local-browser/internal {
@@ -108,6 +114,7 @@ server {
         proxy_buffering       off;
         proxy_cache           off;
         proxy_request_buffering off;
+        access_log /var/log/nginx/access.log fengfan_no_query;
     }
 
     # ── S3 对外 OpenAI 兼容网关（/v1/chat/completions、/v1/models）─────────
@@ -147,6 +154,21 @@ server {
         proxy_read_timeout    3600s;
     }
 
+    # ── 预签名文件访问（剥离查询串日志，避免 HMAC 签名落盘）──────────────
+    location = /api/v1/files/presigned {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host  $host;
+        proxy_set_header Connection        "";
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+        access_log /var/log/nginx/access.log fengfan_no_query;
+    }
+
     # ── API 与 SSE 流式对话反向代理（直连后端或经 frontend 容器转发）──────
     location /api/ {
         proxy_pass http://127.0.0.1:8080;
@@ -184,6 +206,7 @@ server {
         proxy_buffering off;
         proxy_read_timeout 300s;
         add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ws: wss: https:; media-src 'self' blob: data:; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header X-Frame-Options "SAMEORIGIN" always;
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;
@@ -201,6 +224,7 @@ server {
         proxy_buffering off;
         proxy_read_timeout 300s;
         add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ws: wss: https:; media-src 'self' blob: data:; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header X-Frame-Options "SAMEORIGIN" always;
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;
@@ -243,6 +267,7 @@ server {
         expires 365d;
         add_header Cache-Control "public, max-age=31536000, immutable" always;
         add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ws: wss: https:; media-src 'self' blob: data:; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header X-Frame-Options "SAMEORIGIN" always;
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;
@@ -280,6 +305,7 @@ server {
         proxy_set_header X-Forwarded-Proto https;
         proxy_buffering off;
         add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ws: wss: https:; media-src 'self' blob: data:; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header X-Frame-Options "SAMEORIGIN" always;
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;

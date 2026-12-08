@@ -15,6 +15,8 @@
 # =============================================================================
 
 set -euo pipefail
+# Restrictive umask so PostgreSQL dumps and file archives are never world-readable (0600/0700)
+umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -154,6 +156,7 @@ discover_default_docker_volumes() {
 }
 
 mkdir -p "${BACKUP_DIR}"
+chmod 700 "${BACKUP_DIR}" 2>/dev/null || true
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] Starting PostgreSQL backup for database '${DB_NAME}' -> ${BACKUP_FILE}"
 
 run_backup() {
@@ -185,8 +188,10 @@ if [[ ! -s "${BACKUP_FILE}" ]]; then
   exit 1
 fi
 
+chmod 600 "${BACKUP_FILE}" 2>/dev/null || true
 FILE_SIZE="$(du -h "${BACKUP_FILE}" | awk '{print $1}')"
-echo "[$(date '+%Y-%m-%d %H:%M:%S')] Backup succeeded: ${BACKUP_FILE} (${FILE_SIZE})"
+echo "[$(date '+%Y-%m-%d %H:%M:%S')] Backup succeeded: ${BACKUP_FILE} (${FILE_SIZE}, mode=0600)"
+echo "[$(date '+%Y-%m-%d %H:%M:%S')] REMINDER: Keep SYSTEM_AES_KEY backed up separately in an isolated secret vault; DB dumps alone cannot decrypt stored API keys without it."
 
 # 备份本地上传文件目录或命名 Docker 卷（默认自动发现 data-files / minio_data 卷，防止仅恢复数据库后知识库原文件丢失）
 FILES_ARCHIVE_NOTE=""
@@ -198,8 +203,10 @@ if [[ "${SKIP_FILES_BACKUP}" != "true" ]]; then
       exit 1
     fi
     mkdir -p "${FILES_BACKUP_DIR}"
+    chmod 700 "${FILES_BACKUP_DIR}" 2>/dev/null || true
     FILES_TAR="${FILES_BACKUP_DIR}/fengfan_files_${TIMESTAMP}.tar.gz"
     if tar -czf "${FILES_TAR}" -C "${FILES_SOURCE_DIR}" .; then
+      chmod 600 "${FILES_TAR}" 2>/dev/null || true
       FILES_ARCHIVE_NOTE=" + files($(du -h "${FILES_TAR}" | awk '{print $1}'))"
       find "${FILES_BACKUP_DIR}" -maxdepth 1 -type f -name "fengfan_files_*.tar.gz" -mtime +"${RETENTION_DAYS}" -delete || true
     else
@@ -222,6 +229,7 @@ if [[ "${SKIP_FILES_BACKUP}" != "true" ]]; then
 
     if (( ${#TARGET_VOLUMES[@]} > 0 )); then
       mkdir -p "${FILES_BACKUP_DIR}"
+      chmod 700 "${FILES_BACKUP_DIR}" 2>/dev/null || true
       for vol_name in "${TARGET_VOLUMES[@]}"; do
         if ! command -v docker >/dev/null 2>&1 || ! docker volume inspect "${vol_name}" >/dev/null 2>&1; then
           echo "[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: Docker volume '${vol_name}' not found!" >&2
@@ -231,6 +239,7 @@ if [[ "${SKIP_FILES_BACKUP}" != "true" ]]; then
         FILES_TAR="${FILES_BACKUP_DIR}/fengfan_vol_${vol_name}_${TIMESTAMP}.tar.gz"
         if docker run --rm -v "${vol_name}:/src:ro" -v "${FILES_BACKUP_DIR}:/dst" "${BUSYBOX_IMAGE}" \
           tar -czf "/dst/$(basename "${FILES_TAR}")" -C /src .; then
+          chmod 600 "${FILES_TAR}" 2>/dev/null || true
           FILES_ARCHIVE_NOTE="${FILES_ARCHIVE_NOTE} + volume:${vol_name}($(du -h "${FILES_TAR}" | awk '{print $1}'))"
         else
           rm -f "${FILES_TAR}"

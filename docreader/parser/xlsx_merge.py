@@ -9,6 +9,8 @@ import zipfile
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 from io import BytesIO
 
+from docreader.utils.ooxml_guard import validate_ooxml_zip_safety
+
 logger = logging.getLogger(__name__)
 
 # --- Percentage number formats (opt-in) --------------------------------------
@@ -195,6 +197,7 @@ def fill_merged_cells_xlsx(
 
     if not zipfile.is_zipfile(BytesIO(content)):
         return content
+    validate_ooxml_zip_safety(content)
 
     from openpyxl import load_workbook
 

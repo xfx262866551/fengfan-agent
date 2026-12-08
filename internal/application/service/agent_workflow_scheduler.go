@@ -177,10 +177,16 @@ func (s *AgentWorkflowScheduler) Tick(ctx context.Context, now time.Time) int {
 		}
 
 		// Multi-replica Redis distributed slot lock (slot = workflow_id + nextDue).
+		// Fail closed on Redis errors so transient blips do not cause every replica to double-fire.
 		if s.redisClient != nil {
 			lockKey := fmt.Sprintf("weknora:workflow:cron:%s:%d", def.ID, nextDue.Unix())
 			ok, lockErr := s.redisClient.SetNX(ctx, lockKey, "1", workflowCronLockTTL).Result()
-			if lockErr == nil && !ok {
+			if lockErr != nil {
+				logger.Warnf(ctx, "[AgentWorkflowScheduler] acquire redis cron lock failed (fail-closed): workflow=%s err=%v",
+					def.ID, lockErr)
+				continue
+			}
+			if !ok {
 				continue
 			}
 		}

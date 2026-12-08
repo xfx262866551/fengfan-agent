@@ -60,6 +60,8 @@ class EnterpriseBaselineStaticTests(unittest.TestCase):
             "ENTERPRISE_AGENT_CONFIRM_RISKY": "true",
             "ENTERPRISE_EVAL_CONSOLE": "true",
         }
+        self.assertNotIn("*.svc.cluster.local", str(env.get("SSRF_WHITELIST_EXTRA", "")))
+        self.assertNotIn("*.svc", str(env.get("SSRF_WHITELIST_EXTRA", "")))
         for k, v in expected.items():
             self.assertEqual(str(env.get(k)), v, f"values.yaml app.env.{k} mismatch")
 
@@ -135,13 +137,24 @@ class EnterpriseBaselineRenderTests(unittest.TestCase):
         self.assertEqual(env_map["ENTERPRISE_IM_ZERO_TRUST"], "true")
         self.assertEqual(env_map["ENTERPRISE_GRAPH_HYBRID_RETRIEVAL"], "true")
         self.assertEqual(env_map["ENTERPRISE_EVAL_CONSOLE"], "true")
-        self.assertEqual(env_map["SSRF_WHITELIST_EXTRA"], "*.svc.cluster.local,*.svc")
+        self.assertEqual(env_map["SSRF_WHITELIST_EXTRA"], "")
+        self.assertNotIn("*.svc.cluster.local", env_map["SSRF_WHITELIST_EXTRA"])
+        self.assertNotIn("*.svc", env_map["SSRF_WHITELIST_EXTRA"])
+        self.assertEqual(env_map["AUTO_RECOVER_DIRTY"], "false")
         self.assertEqual(env_map["REDIS_USE_TLS"], "false")
 
-        ing = next(d for d in docs if d["kind"] == "Ingress")
+        doc_dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "audit-weknora-docreader")
+        doc_env_map = {e["name"]: e.get("value") for e in doc_dep["spec"]["template"]["spec"]["containers"][0]["env"] if "value" in e}
+        self.assertEqual(doc_env_map["SSRF_WHITELIST_EXTRA"], "")
+        self.assertNotIn("*.svc.cluster.local", doc_env_map["SSRF_WHITELIST_EXTRA"])
+
+        ing = next(d for d in docs if d["kind"] == "Ingress" and d["metadata"]["name"] == "audit-weknora")
         self.assertEqual(ing["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-buffering"], "off")
         self.assertEqual(ing["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-read-timeout"], "3600")
-        self.assertEqual(ing["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-body-size"], "257m")
+        self.assertEqual(ing["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-body-size"], "51m")
+        skill_ing = next(d for d in docs if d["kind"] == "Ingress" and d["metadata"]["name"] == "audit-weknora-skill-upload")
+        self.assertEqual(skill_ing["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-body-size"], "257m")
+        self.assertEqual(skill_ing["metadata"]["annotations"]["nginx.ingress.kubernetes.io/use-regex"], "true")
         paths = ing["spec"]["rules"][0]["http"]["paths"]
         internal_rule = next(p for p in paths if p["path"] == "/api/v1/local-browser/internal")
         self.assertEqual(internal_rule["pathType"], "Exact")
@@ -175,8 +188,10 @@ class EnterpriseBaselineRenderTests(unittest.TestCase):
         self.assertEqual(doc_vals["CUSTOM_DOC_FLAG"], "enabled")
         self.assertIn("-tls", doc_container["livenessProbe"]["exec"]["command"])
 
-        ing = next(d for d in docs if d["kind"] == "Ingress")
-        self.assertEqual(ing["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-body-size"], "321m")
+        ing = next(d for d in docs if d["kind"] == "Ingress" and d["metadata"]["name"] == "audit-weknora")
+        self.assertEqual(ing["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-body-size"], "51m")
+        skill_ing = next(d for d in docs if d["kind"] == "Ingress" and d["metadata"]["name"] == "audit-weknora-skill-upload")
+        self.assertEqual(skill_ing["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-body-size"], "321m")
 
         self.assertTrue(any(d["kind"] == "NetworkPolicy" for d in docs))
         self.assertTrue(any(d["kind"] == "PodDisruptionBudget" for d in docs))

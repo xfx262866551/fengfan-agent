@@ -85,6 +85,7 @@ func main() {
 		modelCatalogSvc *service.ModelCatalogService,
 		presence *service.TeamPresenceAggregator,
 		wfSvc *service.AgentWorkflowService,
+		agentSvc interfaces.AgentService,
 	) error {
 		// Create HTTP server (with ReadHeaderTimeout / IdleTimeout to mitigate Slowloris while keeping SSE write unbounded)
 		server := &http.Server{
@@ -113,6 +114,7 @@ func main() {
 		}
 		presence.StartRedisBridge(ctx)
 		wfSvc.StartRedisBridge(ctx)
+		service.StartAgentImageCacheBridge(ctx, agentSvc)
 
 		signals := make(chan os.Signal, 1)
 		signal.Notify(signals, shutdownSignals...)

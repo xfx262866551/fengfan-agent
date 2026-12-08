@@ -313,3 +313,31 @@ func parseIPForTest(t *testing.T, s string) net.IP {
 	}
 	return ip
 }
+
+// TestSSRFWildcardNeverOverridesRestrictedHostsOrPorts locks the P0-1 fix:
+// wildcard whitelist entries (*.svc.cluster.local, *.internal) must never exempt
+// hardcoded restricted infrastructure/metadata hosts or restricted service ports.
+func TestSSRFWildcardNeverOverridesRestrictedHostsOrPorts(t *testing.T) {
+	t.Setenv("SSRF_WHITELIST", "")
+	t.Setenv("SSRF_WHITELIST_EXTRA", "*.svc.cluster.local,*.internal,es-exact.internal")
+	ResetSSRFWhitelistForTest()
+	t.Cleanup(ResetSSRFWhitelistForTest)
+
+	for _, blocked := range []string{
+		"https://kubernetes.default.svc.cluster.local/api",
+		"http://metadata.google.internal/computeMetadata/v1/",
+		"http://metadata.aws.internal/latest/meta-data/",
+		"http://redis.default.svc.cluster.local:6379/",
+		"http://postgres.default.svc.cluster.local:5432/",
+		"http://etcd.kube-system.svc.cluster.local:2379/v3/kv/range",
+	} {
+		if err := ValidateURLForSSRF(blocked); err == nil {
+			t.Fatalf("ValidateURLForSSRF(%q) unexpectedly succeeded under wildcard whitelist", blocked)
+		}
+	}
+
+	// Explicit exact-host opt-in remains allowed (e.g. operator-pinned Elasticsearch).
+	if err := ValidateURLForSSRF("http://es-exact.internal:9200/_cluster/health"); err != nil {
+		t.Fatalf("exact whitelisted host unexpectedly rejected: %v", err)
+	}
+}

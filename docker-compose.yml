@@ -50,7 +50,7 @@ services:
         - APK_MIRROR_ARG=${APK_MIRROR_ARG:-${DEBIAN_MIRROR:-${APT_MIRROR:-}}}
         - GOPRIVATE_ARG=${GOPRIVATE_ARG:-}
         - GOPROXY_ARG=${GOPROXY_ARG:-}
-        - GOSUMDB_ARG=${GOSUMDB_ARG:-off}
+        - GOSUMDB_ARG=${GOSUMDB_ARG:-sum.golang.org}
         - PIP_INDEX_URL=${PIP_INDEX_URL:-${PYPI_MIRROR:-}}
         - NPM_REGISTRY=${NPM_REGISTRY:-}
         - GOLANG_IMAGE=${GOLANG_IMAGE:-golang:1.26-bookworm}

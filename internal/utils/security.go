@@ -758,7 +758,11 @@ func newSSRFCheckRedirect(maxRedirects int) func(*http.Request, []*http.Request)
 			return fmt.Errorf("%w: invalid scheme %s", ErrSSRFRedirectBlocked, redirectScheme)
 		}
 		redirectHost := req.URL.Hostname()
+		redirectPort := req.URL.Port()
 		if redirectHost != "" && IsSSRFWhitelisted(redirectHost) {
+			if restrictedPorts[redirectPort] && !isSSRFExactHostWhitelisted(redirectHost) {
+				return fmt.Errorf("%w: port %s is blocked for security reasons", ErrSSRFRedirectBlocked, redirectPort)
+			}
 			return nil
 		}
 		if err := validateURLForSSRFForOutbound(req.URL.String()); err != nil {
@@ -871,6 +875,9 @@ func SSRFSafeDialContext(ctx context.Context, network, addr string) (net.Conn, e
 	// NOTE: This intentionally relaxes DNS-rebinding protection for whitelisted
 	// hosts. Admins must ensure whitelisted domains are under their control.
 	if IsSystemProxy(addr) || IsSSRFWhitelisted(host) {
+		if !IsSystemProxy(addr) && restrictedPorts[port] && !isSSRFExactHostWhitelisted(host) {
+			return nil, fmt.Errorf("connection blocked: port %s is restricted", port)
+		}
 		dialer := &net.Dialer{
 			Timeout:   OutboundDialTimeout(),
 			KeepAlive: 30 * time.Second,
@@ -1171,6 +1178,28 @@ func isSSRFWhitelistedByName(hostname string) bool {
 	return whitelistedByName(loadSSRFWhitelist(), hostname)
 }
 
+// isRestrictedHostname reports whether lowerHost matches a hardcoded restricted
+// loopback/metadata/cluster-control-plane hostname. Wildcard whitelist entries
+// (*.suffix) must never override these hosts; only explicit exact host entries may.
+func isRestrictedHostname(lowerHost string) bool {
+	for _, restricted := range restrictedHostnames {
+		if lowerHost == restricted {
+			return true
+		}
+	}
+	return false
+}
+
+// isSSRFExactHostWhitelisted reports whether hostname matches an explicit exact
+// host/IP entry (as opposed to a wildcard suffix or CIDR range).
+func isSSRFExactHostWhitelisted(hostname string) bool {
+	wl := loadSSRFWhitelist()
+	if wl == nil {
+		return false
+	}
+	return wl.exactHosts[strings.ToLower(strings.TrimSpace(hostname))]
+}
+
 // whitelistedByName is isSSRFWhitelistedByName against an already-loaded
 // whitelist.
 func whitelistedByName(wl *ssrfWhitelistConfig, hostname string) bool {
@@ -1184,10 +1213,13 @@ func whitelistedByName(wl *ssrfWhitelistConfig, hostname string) bool {
 		return true
 	}
 
-	// Suffix / wildcard match
-	for _, suffix := range wl.suffixHosts {
-		if strings.HasSuffix(lower, suffix) || lower == suffix[1:] {
-			return true
+	// Suffix / wildcard match — never allow wildcards to silently exempt
+	// hardcoded restricted infrastructure/metadata hosts (e.g. kubernetes API).
+	if !isRestrictedHostname(lower) {
+		for _, suffix := range wl.suffixHosts {
+			if strings.HasSuffix(lower, suffix) || lower == suffix[1:] {
+				return true
+			}
 		}
 	}
 
@@ -1357,8 +1389,12 @@ func ValidateURLForSSRF(rawURL string) error {
 		return fmt.Errorf("invalid scheme: %s (only http/https allowed)", scheme)
 	}
 
-	// If the host is whitelisted, skip the heavy checks.
+	// If the host is whitelisted, skip the heavy checks — except wildcard/CIDR
+	// rules still never bypass restricted infrastructure ports (e.g. Redis/PG/etcd).
 	if IsSSRFWhitelisted(hostname) {
+		if port := parsed.Port(); restrictedPorts[port] && !isSSRFExactHostWhitelisted(hostname) {
+			return fmt.Errorf("SSRF validation failed: port %s is blocked for security reasons", port)
+		}
 		return nil
 	}
 

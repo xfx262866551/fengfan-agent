@@ -441,6 +441,40 @@ func TestDownloadMessageArtifactEnforcesDocumentWorkflowApprovalGate(t *testing.
 	if !strings.Contains(w2.Body.String(), "正式审批通过版本") {
 		t.Fatalf("expected latest approved content, got %q", w2.Body.String())
 	}
+
+	// 3. 门禁未装配（nil）时必须 fail-closed 返回 409，严禁回落直读未审批草稿。
+	routerNilGate := newArtifactTestRouter(mkHandler(nil))
+	req3 := httptest.NewRequest(http.MethodGet, "/sessions/sess-1/messages/msg-1/artifacts/0/download", nil)
+	w3 := httptest.NewRecorder()
+	routerNilGate.ServeHTTP(w3, req3)
+	if w3.Code != http.StatusConflict {
+		t.Fatalf("nil workflow gate status = %d, want 409 (body=%s)", w3.Code, w3.Body.String())
+	}
+	if strings.Contains(w3.Body.String(), "stale draft body") {
+		t.Fatalf("nil workflow gate leaked raw draft body")
+	}
+
+	// 4. 列表接口对公文工作流产物严禁暴露 resource:// 句柄，阻断经 /files 绕过。
+	listHandler := mkHandler(stubDocWorkflowDownloadGate{err: service.ErrDocNotApproved})
+	listHandler.messageService = &stubMessageServiceForArtifacts{
+		getSessionArtifact: func(_ context.Context, _ string) (types.MessageArtifacts, error) {
+			return types.MessageArtifacts{{
+				URL:        "resource://legacy-docwf-handle",
+				FileName:   "关于年度预算的通知.md",
+				FileType:   ".md",
+				FileSize:   16,
+				SourcePath: "tool://submit_document_workflow/wf-123.md",
+			}}, nil
+		},
+	}
+	w4 := httptest.NewRecorder()
+	newArtifactTestRouter(listHandler).ServeHTTP(w4, httptest.NewRequest(http.MethodGet, "/sessions/sess-1/artifacts", nil))
+	if w4.Code != http.StatusOK {
+		t.Fatalf("list artifacts status = %d", w4.Code)
+	}
+	if strings.Contains(w4.Body.String(), "legacy-docwf-handle") {
+		t.Fatalf("document workflow artifact leaked resource handle in list response: %s", w4.Body.String())
+	}
 }
 
 func TestDeleteArtifactInvalidatesImageCacheForImagesOnly(t *testing.T) {

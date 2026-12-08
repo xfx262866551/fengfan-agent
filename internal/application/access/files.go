@@ -197,6 +197,15 @@ func AuthorizeMessageFile(ctx context.Context, message *types.Message, reference
 	if !MessageReferencesFile(message, reference) {
 		return FileAccess{}, ErrForbidden
 	}
+	// Block direct message-file proxy downloads for approval-gated document
+	// workflow artifacts (including historical resource:// handles persisted
+	// prior to the docwf_gated_artifact_ prefix guard).
+	for _, artifact := range message.Artifacts {
+		if !artifact.Deleted() && strings.TrimSpace(artifact.URL) == strings.TrimSpace(reference) &&
+			strings.HasPrefix(strings.TrimSpace(artifact.SourcePath), "tool://submit_document_workflow/") {
+			return FileAccess{}, ErrForbidden
+		}
+	}
 	file, resource, err := resolveFile(ctx, catalog, reference)
 	if err != nil {
 		return FileAccess{}, err

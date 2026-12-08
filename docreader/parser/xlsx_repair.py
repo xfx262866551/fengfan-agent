@@ -9,6 +9,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 from typing import Callable, Dict, Iterable, Set
 
+from docreader.utils.ooxml_guard import validate_ooxml_zip_safety
+
 logger = logging.getLogger(__name__)
 
 SST_PART = "xl/sharedStrings.xml"
@@ -35,6 +37,7 @@ def repair_xlsx_bytes(content: bytes) -> bytes | None:
     """
     if not zipfile.is_zipfile(io.BytesIO(content)):
         return None
+    validate_ooxml_zip_safety(content)
 
     with zipfile.ZipFile(io.BytesIO(content), "r") as zin:
         names = _normalized_names(zin.namelist())
@@ -80,6 +83,7 @@ def strip_unreadable_ranges_xlsx(content: bytes) -> bytes | None:
     """
     if not zipfile.is_zipfile(io.BytesIO(content)):
         return None
+    validate_ooxml_zip_safety(content)
 
     with zipfile.ZipFile(io.BytesIO(content), "r") as zin:
         sheets = sorted(
@@ -274,6 +278,7 @@ def sanitize_xlsx_styles(content: bytes) -> bytes | None:
 def _sanitize_xlsx_styles(content: bytes) -> bytes | None:
     if not zipfile.is_zipfile(io.BytesIO(content)):
         return None
+    validate_ooxml_zip_safety(content)
 
     with zipfile.ZipFile(io.BytesIO(content)) as zin:
         if STYLES_PART not in zin.namelist():

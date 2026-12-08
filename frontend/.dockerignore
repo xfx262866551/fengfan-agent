@@ -2,6 +2,7 @@
 node_modules
 dist
 dist-ssr
+public/office-assets/concepts
 coverage
 logs
 *.log

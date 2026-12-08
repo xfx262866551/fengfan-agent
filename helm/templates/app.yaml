@@ -180,7 +180,7 @@ spec:
               value: {{ index .Values.app.env "WEKNORA_TRUSTED_PROXIES" | toString | quote }}
             {{- end }}
             - name: SSRF_WHITELIST_EXTRA
-              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "SSRF_WHITELIST_EXTRA" "default" "*.svc.cluster.local,*.svc") }}
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "SSRF_WHITELIST_EXTRA" "default" "") }}
             # Enterprise Organization, Zero-Trust IM & Guardrails Baseline
             - name: ENTERPRISE_ORG_STRUCTURE
               value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "ENTERPRISE_ORG_STRUCTURE" "default" "true") }}
@@ -224,9 +224,17 @@ spec:
             # Document reader
             - name: DOCREADER_ADDR
               value: {{ printf "%s:50051" (include "weknora.serviceName" (dict "component" "docreader" "context" .)) | quote }}
+            {{- if or .Values.secrets.grpcAuthToken .Values.secrets.existingSecret }}
+            - name: GRPC_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "weknora.secretName" . }}
+                  key: GRPC_AUTH_TOKEN
+                  optional: true
+            {{- end }}
             # Processing
             - name: AUTO_RECOVER_DIRTY
-              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "AUTO_RECOVER_DIRTY" "default" "true") }}
+              value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "AUTO_RECOVER_DIRTY" "default" "false") }}
             - name: CONCURRENCY_POOL_SIZE
               value: {{ include "weknora.envVal" (dict "dict" .Values.app.env "key" "CONCURRENCY_POOL_SIZE" "default" "5") }}
             # Docker sandbox is off unless the deployer opts in. A workspace
@@ -271,7 +279,7 @@ spec:
               "ENTERPRISE_AGENT_OUTPUT_GUARD" "ENTERPRISE_AGENT_OUTPUT_GUARD_MODE"
               "ENTERPRISE_AGENT_TOOL_WHITELIST" "ENTERPRISE_AGENT_TOOL_WHITELIST_MODE"
               "ENTERPRISE_AGENT_CONFIRM_RISKY" "ENTERPRISE_EVAL_CONSOLE" "ENTERPRISE_EVAL_RELEASE_GATE" "ENTERPRISE_EVAL_RELEASE_GATE_MODE"
-              "RETRIEVE_DRIVER" "STORAGE_TYPE" "LOCAL_STORAGE_BASE_DIR" "DOCREADER_ADDR"
+              "RETRIEVE_DRIVER" "STORAGE_TYPE" "LOCAL_STORAGE_BASE_DIR" "DOCREADER_ADDR" "GRPC_AUTH_TOKEN"
               "AUTO_RECOVER_DIRTY" "CONCURRENCY_POOL_SIZE" "WEKNORA_SANDBOX_DOCKER_ENABLED"
             }}
             {{- if .Values.neo4j.enabled }}

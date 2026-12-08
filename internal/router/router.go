@@ -221,6 +221,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 	r.Use(cors.New(buildCORSConfigFromEnv(os.Getenv("CORS_ALLOWED_ORIGINS"), gin.Mode())))
 
 	// 基础中间件（不需要认证）
+	r.Use(baselineSecurityHeaders())
 	r.Use(observability.DefaultCollector.Middleware())
 	r.Use(middleware.RequestID())
 	r.Use(middleware.Language())
@@ -622,6 +623,27 @@ func NewRouter(params RouterParams) *gin.Engine {
 	}
 
 	return r
+}
+
+// baselineSecurityHeaders attaches transport-independent response hardening
+// headers to all backend responses (including direct Helm Ingress /api, /v1,
+// /files, and /r routes that bypass frontend Nginx). Frame-ancestors / CSP is
+// intentionally left to reverse proxies and embedFrameAncestorsMiddleware.
+func baselineSecurityHeaders() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		h := c.Writer.Header()
+		if h.Get("X-Content-Type-Options") == "" {
+			h.Set("X-Content-Type-Options", "nosniff")
+		}
+		if h.Get("Referrer-Policy") == "" {
+			h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		}
+		if (c.Request.TLS != nil || strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")), "https")) &&
+			h.Get("Strict-Transport-Security") == "" {
+			h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+		}
+		c.Next()
+	}
 }
 
 // trustedProxies returns the proxy CIDRs/IPs whose X-Forwarded-For headers

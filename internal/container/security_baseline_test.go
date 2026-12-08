@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -44,6 +45,16 @@ func TestPostgresDSNBuilderSupportsSSLMode(t *testing.T) {
 			"rds.tencentcloud.com", "5432", "ff_user", "secret", "fengfan", resolvePostgresSSLMode(), "postgres",
 		)
 		assert.Contains(t, migrateFull, "sslmode=verify-full")
+	})
+
+	t.Run("strong passwords with spaces quotes backslashes and equals are escaped safely", func(t *testing.T) {
+		gormDSN := buildPostgresGormDSN("rds.example.com", "5432", "ff user", `p'w \=1`, "ff_db", "require")
+		assert.Contains(t, gormDSN, `user='ff user'`)
+		assert.Contains(t, gormDSN, `password='p\'w \\=1'`)
+		assert.Contains(t, gormDSN, `dbname=ff_db`)
+
+		migrateDSN, _ := buildPostgresMigrateDSN("rds.example.com", "5432", "u@corp", `p'w #?=`, "my db", "require", "postgres")
+		assert.Contains(t, migrateDSN, "postgres://u%40corp:p%27w+%23%3F%3D@rds.example.com:5432/my%20db?sslmode=require")
 	})
 }
 
@@ -150,4 +161,21 @@ func TestAutoMigrateStrictFailFast(t *testing.T) {
 	t.Setenv("AUTO_MIGRATE_STRICT", "false")
 	assert.False(t, isStrictAutoMigrate())
 	assert.NoError(t, handleAutoMigrateError(context.Background(), simErr, isStrictAutoMigrate()))
+}
+
+func TestResolveAutoRecoverDirtyDefaultsFalseInRelease(t *testing.T) {
+	assert.False(t, resolveAutoRecoverDirty("release", ""))
+	assert.True(t, resolveAutoRecoverDirty("release", "true"))
+	assert.False(t, resolveAutoRecoverDirty("release", "false"))
+	assert.True(t, resolveAutoRecoverDirty("debug", ""))
+	assert.False(t, resolveAutoRecoverDirty("debug", "false"))
+}
+
+func TestRunPostMigrationBootstrapWiresModelValidator(t *testing.T) {
+	prev := types.ValidateModelParameters
+	t.Cleanup(func() { types.ValidateModelParameters = prev })
+	types.ValidateModelParameters = nil
+
+	runPostMigrationBootstrap(context.Background(), nil, "")
+	assert.NotNil(t, types.ValidateModelParameters)
 }

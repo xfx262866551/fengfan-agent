@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/agent/approval"
@@ -33,6 +34,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
 
@@ -157,8 +159,11 @@ type agentService struct {
 	// marketingImage 营销出图服务（阶段2a 任务77）。nil = 不注册该工具。
 	marketingImage tools.MarketingImageGenerator
 	// marketingImageLast 跨回合共享的「上一张」缓存（任务76⑤ 图生图 / 任务136 并发安全初始化）。
-	marketingImageLast     *tools.LastImageCache
-	marketingImageLastOnce sync.Once
+	marketingImageLast           *tools.LastImageCache
+	marketingImageLastOnce       sync.Once
+	marketingImageCacheMu        sync.RWMutex
+	marketingImageCacheRedis     *redis.Client
+	marketingImageCacheBridgeRun sync.Once
 	// docWorkflows 文档工作流服务（任务116/A67①②）。nil = 不注册该工具。
 	docWorkflows tools.DocumentWorkflowCreator
 	// agentWorkflows S1 可视化 Agent 工作流服务。nil = 不注册 run_agent_workflow 工具。
@@ -183,9 +188,12 @@ func (s *agentService) lastImageCache() *tools.LastImageCache {
 	return s.marketingImageLast
 }
 
+const marketingLastImageInvalidateChannel = "weknora:marketing:last_image:invalidate"
+
 // InvalidateLastImageCache drops the in-memory last generated image cached for
-// sessionID (called when a user deletes an image artifact from the library or
-// message drawer so reference_image="last" cannot resurrect deleted bytes).
+// sessionID locally and broadcasts the invalidation over Redis Pub/Sub so peer
+// replicas in a multi-replica deployment cannot serve deleted bytes on
+// reference_image="last".
 func (s *agentService) InvalidateLastImageCache(sessionID string) {
 	if s == nil || sessionID == "" {
 		return
@@ -193,12 +201,72 @@ func (s *agentService) InvalidateLastImageCache(sessionID string) {
 	if s.marketingImageLast != nil {
 		s.marketingImageLast.Delete(sessionID)
 	}
+	s.marketingImageCacheMu.RLock()
+	rdb := s.marketingImageCacheRedis
+	s.marketingImageCacheMu.RUnlock()
+	if rdb != nil {
+		pubCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = rdb.Publish(pubCtx, marketingLastImageInvalidateChannel, sessionID).Err()
+	}
+}
+
+// SetMarketingImageCacheRedis attaches Redis for cross-replica last-image cache invalidation.
+func (s *agentService) SetMarketingImageCacheRedis(rdb *redis.Client) {
+	if s == nil {
+		return
+	}
+	s.marketingImageCacheMu.Lock()
+	s.marketingImageCacheRedis = rdb
+	s.marketingImageCacheMu.Unlock()
+}
+
+// StartMarketingImageCacheBridge subscribes to peer last-image invalidation events until ctx closes.
+func (s *agentService) StartMarketingImageCacheBridge(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	s.marketingImageCacheMu.RLock()
+	rdb := s.marketingImageCacheRedis
+	s.marketingImageCacheMu.RUnlock()
+	if rdb == nil {
+		return
+	}
+	s.marketingImageCacheBridgeRun.Do(func() {
+		pubsub := rdb.Subscribe(ctx, marketingLastImageInvalidateChannel)
+		_, _ = pubsub.ReceiveTimeout(ctx, 200*time.Millisecond)
+		ch := pubsub.Channel()
+		go func() {
+			defer func() { _ = pubsub.Close() }()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case msg, ok := <-ch:
+					if !ok {
+						return
+					}
+					sid := strings.TrimSpace(msg.Payload)
+					if sid != "" && s.marketingImageLast != nil {
+						s.marketingImageLast.Delete(sid)
+					}
+				}
+			}
+		}()
+	})
 }
 
 // AgentImageCacheInvalidator is the named narrow interface exposed to session
 // handlers for invalidating the in-memory marketing image cache on delete.
 type AgentImageCacheInvalidator interface {
 	InvalidateLastImageCache(sessionID string)
+}
+
+// AgentImageCacheClusterSync is the named narrow interface for wiring Redis
+// Pub/Sub cross-replica invalidation of the marketing last-image cache.
+type AgentImageCacheClusterSync interface {
+	SetMarketingImageCacheRedis(rdb *redis.Client)
+	StartMarketingImageCacheBridge(ctx context.Context)
 }
 
 // NewAgentImageCacheInvalidator adapts an AgentService to a nil-safe invalidator
@@ -209,6 +277,20 @@ func NewAgentImageCacheInvalidator(svc interfaces.AgentService) func(sessionID s
 		return nil
 	}
 	return inv.InvalidateLastImageCache
+}
+
+// AttachAgentImageCacheRedis wires Redis onto the agent service for multi-replica cache invalidation.
+func AttachAgentImageCacheRedis(svc interfaces.AgentService, rdb *redis.Client) {
+	if syncSvc, ok := svc.(AgentImageCacheClusterSync); ok && syncSvc != nil {
+		syncSvc.SetMarketingImageCacheRedis(rdb)
+	}
+}
+
+// StartAgentImageCacheBridge starts the Redis Pub/Sub invalidation listener for the agent service.
+func StartAgentImageCacheBridge(ctx context.Context, svc interfaces.AgentService) {
+	if syncSvc, ok := svc.(AgentImageCacheClusterSync); ok && syncSvc != nil {
+		syncSvc.StartMarketingImageCacheBridge(ctx)
+	}
 }
 
 // toolArtifactPersister 构造内置工具（生图、公文工作流、问数 CSV、可视化工作流报告）

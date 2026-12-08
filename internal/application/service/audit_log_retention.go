@@ -10,6 +10,8 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/runtime"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 )
 
 // AuditLogRetentionRunner sweeps audit_logs once a day, deleting rows
@@ -26,6 +28,7 @@ type AuditLogRetentionRunner struct {
 	svc           interfaces.AuditLogService
 	retentionDays int
 	interval      time.Duration
+	redis         *redis.Client
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -52,7 +55,27 @@ const auditLogPurgeInterval = 24 * time.Hour
 // startup work. Long enough that the first DELETE doesn't fight the
 // initial request flood; short enough that operators see the sweep
 // fire on the same day they restart.
-const auditLogPurgeStartupDelay = 10 * time.Minute
+const (
+	auditLogPurgeStartupDelay = 10 * time.Minute
+	auditLogPurgeLockKey      = "weknora:audit_retention:lock"
+	auditLogPurgeLockTTL      = 5 * time.Minute
+)
+
+var releaseRedisLockScript = redis.NewScript(`
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+	return redis.call("DEL", KEYS[1])
+end
+return 0
+`)
+
+// WithRedisClient attaches an optional Redis client so multi-replica deployments
+// coordinate daily retention sweeps via a distributed lease lock.
+func (r *AuditLogRetentionRunner) WithRedisClient(rdb *redis.Client) *AuditLogRetentionRunner {
+	if r != nil {
+		r.redis = rdb
+	}
+	return r
+}
 
 // NewAuditLogRetentionRunner constructs the runner with production
 // defaults. retention_days is read from the config; passing the full
@@ -162,6 +185,24 @@ func (r *AuditLogRetentionRunner) loop() {
 func (r *AuditLogRetentionRunner) runOnce() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+
+	if r.redis != nil {
+		token := uuid.NewString()
+		acquired, lockErr := r.redis.SetNX(ctx, auditLogPurgeLockKey, token, auditLogPurgeLockTTL).Result()
+		if lockErr != nil {
+			logger.Warnf(ctx, "[audit-retention] acquire redis lock failed (skipping sweep): %v", lockErr)
+			return
+		}
+		if !acquired {
+			logger.Debugf(ctx, "[audit-retention] sweep skipped: lock held by peer replica")
+			return
+		}
+		defer func() {
+			relCtx, relCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer relCancel()
+			_ = releaseRedisLockScript.Run(relCtx, r.redis, []string{auditLogPurgeLockKey}, token).Err()
+		}()
+	}
 
 	deleted, err := r.svc.Purge(ctx, r.retentionDays)
 	if err != nil {
