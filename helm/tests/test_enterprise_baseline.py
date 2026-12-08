@@ -185,7 +185,7 @@ class EnterpriseBaselineRenderTests(unittest.TestCase):
         self.assertEqual(mig_job["metadata"]["annotations"]["helm.sh/hook"], "post-install,pre-upgrade")
 
         # External PostgreSQL + existingSecret runs pre-install,pre-upgrade and defaults App AUTO_MIGRATE=false.
-        ext_docs = self.render(
+        ext_docs = self.render_docs(
             "--set", "postgresql.enabled=false",
             "--set", "secrets.existingSecret=external-db-secret",
             "--set", "migrationJob.enabled=true",
