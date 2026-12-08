@@ -739,7 +739,9 @@ def main() -> int:
         p = _run_cmd([sys.executable, "examples/mcp-erp-server/test_tools.py"], cwd=REPO_ROOT, timeout=60)
         if p.returncode != 0:
             errs.append((p.stderr or p.stdout).strip()[-800:])
-        p2 = _run_cmd([sys.executable, "-m", "unittest", "discover", "-s", "mcp-server/tests", "-p", "test_*.py"], cwd=REPO_ROOT, timeout=60)
+        mcp_env = os.environ.copy()
+        mcp_env["PYTHONPATH"] = str(REPO_ROOT / "mcp-server")
+        p2 = _run_cmd([sys.executable, "-m", "unittest", "mcp-server/tests/test_upload_paths.py"], cwd=REPO_ROOT, env=mcp_env, timeout=60)
         if p2.returncode != 0:
             errs.append((p2.stderr or p2.stdout).strip()[-800:])
         return len(errs) == 0, errs

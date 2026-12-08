@@ -290,7 +290,7 @@ test('PROD-P1-13: localProject sensitive write guard, TenantMembers audit reset 
   )
 
   const membersSrc = readSrc('views/settings/TenantMembers.vue')
-  assert.match(membersSrc, /import\.meta\.env\.BASE_URL/)
+  assert.match(membersSrc, /getApiBaseUrl\(\)/)
   assert.match(
     membersSrc,
     /auditEntries\.value = \[\]\s*auditCursor\.value = 0\s*auditHasMore\.value = true\s*auditLoadedOnce\.value = false\s*auditError\.value = ''/,

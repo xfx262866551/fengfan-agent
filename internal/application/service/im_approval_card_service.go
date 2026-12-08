@@ -17,7 +17,6 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	werrors "github.com/Tencent/WeKnora/internal/errors"
-	"github.com/Tencent/WeKnora/internal/im"
 	"github.com/Tencent/WeKnora/internal/im/approvalcard"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -932,8 +931,8 @@ func (s *IMApprovalCardService) defaultResolveSecrets(
 		return approvalcard.ApprovalChannelSecrets{}, nil
 	}
 	for _, row := range rows {
-		rawCreds := types.JSON(row.Credentials)
-		if plain, decErr := im.DecryptChannelCredentials(rawCreds); decErr == nil {
+		rawCreds := []byte(row.Credentials)
+		if plain, decErr := secutils.DecryptJSONCredentialsEnvelope(rawCreds); decErr == nil {
 			rawCreds = plain
 		}
 		var creds map[string]any
@@ -972,8 +971,8 @@ func (s *IMApprovalCardService) collectChannelSecretCandidates(
 		if row.TenantID == 0 {
 			continue
 		}
-		rawCreds := types.JSON(row.Credentials)
-		if plain, decErr := im.DecryptChannelCredentials(rawCreds); decErr == nil {
+		rawCreds := []byte(row.Credentials)
+		if plain, decErr := secutils.DecryptJSONCredentialsEnvelope(rawCreds); decErr == nil {
 			rawCreds = plain
 		}
 		var creds map[string]any
@@ -1120,8 +1119,8 @@ func (d *defaultApprovalCardSender) resolveWebhookURL(ctx context.Context, chann
 			return ""
 		}
 		for _, r := range rows {
-			rawCreds := types.JSON(r.Credentials)
-			if plain, decErr := im.DecryptChannelCredentials(rawCreds); decErr == nil {
+			rawCreds := []byte(r.Credentials)
+			if plain, decErr := secutils.DecryptJSONCredentialsEnvelope(rawCreds); decErr == nil {
 				rawCreds = plain
 			}
 			var creds map[string]any

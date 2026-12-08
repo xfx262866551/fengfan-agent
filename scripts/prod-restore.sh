@@ -284,11 +284,23 @@ if [[ "${ALLOW_RUNNING_APP}" != "true" ]] && command -v docker >/dev/null 2>&1; 
   fi
 fi
 
-if [[ -n "${FILES_TAR}" && -z "${FILES_DEST}" ]]; then
-  RESOLVED_RESTORE_VOL="$(resolve_restore_docker_volume)"
-  if [[ -z "${RESOLVED_RESTORE_VOL}" ]]; then
-    echo "ERROR: --files-dest <target-dir> or --files-volume <docker-volume> is required when restoring --files-tar" >&2
-    exit 2
+RESOLVED_DEST=""
+if [[ -n "${FILES_TAR}" ]]; then
+  if [[ -n "${FILES_DEST}" ]]; then
+    mkdir -p "${FILES_DEST}"
+    RESOLVED_DEST="$(cd "${FILES_DEST}" && pwd -P)"
+    case "${RESOLVED_DEST}" in
+      ""|"/"|"/bin"|"/boot"|"/dev"|"/etc"|"/home"|"/lib"|"/lib64"|"/opt"|"/proc"|"/root"|"/run"|"/sbin"|"/sys"|"/tmp"|"/usr"|"/var")
+        echo "ERROR: refusing to clear unsafe --files-dest path '${FILES_DEST}' (resolved: '${RESOLVED_DEST}')" >&2
+        exit 2
+        ;;
+    esac
+  else
+    RESOLVED_RESTORE_VOL="$(resolve_restore_docker_volume)"
+    if [[ -z "${RESOLVED_RESTORE_VOL}" ]]; then
+      echo "ERROR: --files-dest <target-dir> or --files-volume <docker-volume> is required when restoring --files-tar" >&2
+      exit 2
+    fi
   fi
 fi
 
@@ -328,18 +340,12 @@ fi
 
 if [[ -n "${FILES_TAR}" ]]; then
   if [[ -n "${FILES_DEST}" ]]; then
-    RESOLVED_DEST="$(cd "$(dirname "${FILES_DEST}")" 2>/dev/null && pwd)/$(basename "${FILES_DEST}")"
-    if [[ -z "${RESOLVED_DEST}" || "${RESOLVED_DEST}" == "/" ]]; then
-      echo "ERROR: refusing to clear unsafe --files-dest path '${FILES_DEST}'" >&2
-      exit 2
-    fi
-    mkdir -p "${FILES_DEST}"
-    find "${FILES_DEST}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-    tar --no-same-owner --no-same-permissions -xzf "${FILES_TAR}" -C "${FILES_DEST}"
+    find "${RESOLVED_DEST}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+    tar --no-same-owner --no-same-permissions -xzf "${FILES_TAR}" -C "${RESOLVED_DEST}"
     if [[ "$(id -u)" == "0" ]]; then
-      chown -R 1000:1000 "${FILES_DEST}" 2>/dev/null || true
+      chown -R 1000:1000 "${RESOLVED_DEST}" 2>/dev/null || true
     fi
-    echo "[OK] Restored file attachments into directory ${FILES_DEST} (cleaned prior files)"
+    echo "[OK] Restored file attachments into directory ${RESOLVED_DEST} (cleaned prior files)"
   else
     if ! command -v docker >/dev/null 2>&1; then
       echo "ERROR: docker CLI not found to restore volume '${RESOLVED_RESTORE_VOL}'" >&2

@@ -564,15 +564,12 @@ func (s *kbBorrowService) ReviewBorrowRequest(
 		uid := req.RequesterUserID
 		grant.GranteeUserID = &uid
 	case types.KBBorrowTargetDepartment:
-		// 「借到本部门」落到【申请人的部门】名下（A56④(b) + PROD-P1-10）：
-		// 仅允许申请人本身为借入部门管理者（或公司管理员）时授给全本部门，防止普通员工越权获得全本部门借调。
+		// 「借到本部门」落到【申请人的部门】名下（A56④(b) / R15-P1-06）：
+		// 申请侧仅部门管理者可主动请求 department（见 CreateBorrowRequestWithTarget）；
+		// 审批侧由库所属部门管理者或公司总管最终裁决是否扩大授给申请人所在部门。
 		borrowerDept := s.requesterDepartment(ctx, req.RequesterUserID)
 		if borrowerDept == 0 {
 			return nil, werrors.NewConflictError("申请人尚未加入任何部门，无法借到部门")
-		}
-		reqIsDeptMgr, _ := s.isDepartmentManager(ctx, req.RequesterUserID, borrowerDept)
-		if !reqIsDeptMgr && !s.isCompanyRootAdmin(ctx, req.RequesterUserID) {
-			return nil, werrors.NewForbiddenError("申请人不是借入部门管理者，不能批准为「借到本部门」，请改为「仅借给本人」")
 		}
 		grant.GranteeTenantID = &borrowerDept
 	}
@@ -596,6 +593,9 @@ func (s *kbBorrowService) ReviewBorrowRequest(
 
 // requesterDepartment 返回申请人的部门租户 ID（一人一部门）；0 = 无部门。
 func (s *kbBorrowService) requesterDepartment(ctx context.Context, userID string) uint64 {
+	if s == nil || s.memberSvc == nil || s.tenantRepo == nil || userID == "" {
+		return 0
+	}
 	memberships, err := s.memberSvc.ListByUser(ctx, userID)
 	if err != nil {
 		return 0

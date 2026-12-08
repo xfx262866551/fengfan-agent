@@ -15,9 +15,9 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	werrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
-	"github.com/Tencent/WeKnora/internal/im"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	secutils "github.com/Tencent/WeKnora/internal/utils"
 	"github.com/hibiken/asynq"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -408,12 +408,11 @@ func TestTask231IMApprovalDeptSecretFallbackAndBorrowTarget(t *testing.T) {
 	dept12Secret := "dept12-owning-dingtalk-secret"
 	cred11JSON, _ := json.Marshal(map[string]any{"client_secret": dept11Secret})
 	cred12JSON, _ := json.Marshal(map[string]any{"client_secret": dept12Secret})
-	require.NoError(t, h.db.Create(&im.IMChannel{
-		ID: "im-ch-dept11", TenantID: 11, Platform: string(im.PlatformDingtalk), Enabled: true, Credentials: types.JSON(cred11JSON),
-	}).Error)
-	require.NoError(t, h.db.Create(&im.IMChannel{
-		ID: "im-ch-dept12", TenantID: 12, Platform: string(im.PlatformDingtalk), Enabled: true, Credentials: types.JSON(cred12JSON),
-	}).Error)
+	require.NoError(t, h.db.Exec(
+		`INSERT INTO im_channels (id, tenant_id, platform, enabled, credentials, updated_at) VALUES (?, ?, 'dingtalk', 1, ?, ?), (?, ?, 'dingtalk', 1, ?, ?)`,
+		"im-ch-dept11", 11, string(cred11JSON), time.Now(),
+		"im-ch-dept12", 12, string(cred12JSON), time.Now(),
+	).Error)
 
 	// Create a department KB in tenant 12 (市场部).
 	require.NoError(t, h.db.Create(&types.KnowledgeBase{
@@ -744,14 +743,12 @@ func TestTask231HealthOverviewDecryptsEncryptedIMCredentials(t *testing.T) {
 			deleted_at DATETIME
 		);
 	`).Error)
-	ch := &im.IMChannel{
-		ID:          "im-enc-1",
-		TenantID:    1,
-		Platform:    string(im.PlatformDingtalk),
-		Enabled:     true,
-		Credentials: types.JSON(`{"app_secret":"dt-secret-val","client_id":"cli-1"}`),
-	}
-	require.NoError(t, db.Create(ch).Error)
+	encCreds, encErr := secutils.EncryptJSONCredentialsEnvelope([]byte(`{"app_secret":"dt-secret-val","client_id":"cli-1"}`))
+	require.NoError(t, encErr)
+	require.NoError(t, db.Exec(
+		`INSERT INTO im_channels (id, tenant_id, platform, enabled, credentials, updated_at) VALUES (?, ?, 'dingtalk', 1, ?, ?)`,
+		"im-enc-1", 1, string(encCreds), time.Now(),
+	).Error)
 
 	// Verify DB row is indeed encrypted at rest
 	var raw string
