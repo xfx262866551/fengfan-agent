@@ -126,25 +126,32 @@ git clone https://github.com/xfx262866551/fengfan-agent.git
 cd fengfan-agent
 cp .env.example .env
 
-# ⚠️ 必填：生产模式（GIN_MODE=release）启动期会强制校验以下两项安全密钥，留空将拒绝启动
+# ⚠️ 必填 1：生产模式（GIN_MODE=release）启动期会强制校验两项安全密钥，留空将拒绝启动
 # 一键生成并写入随机强密钥（JWT_SECRET ≥16 字节，SYSTEM_AES_KEY 严格 32 字节）：
 JWT=$(openssl rand -hex 32)
 AES=$(openssl rand -hex 16)
 sed -i.bak "s/^JWT_SECRET=.*/JWT_SECRET=${JWT}/; s/^SYSTEM_AES_KEY=.*/SYSTEM_AES_KEY=${AES}/" .env && rm -f .env.bak
+
+# ⚠️ 必填 2：默认关闭公开注册（DISABLE_REGISTRATION=true），首次空库请配置初始超管账号
+# （如希望在页面自行注册，也可将 .env 中的 DISABLE_REGISTRATION 改为 false）
+cat >> .env <<'EOF'
+WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL=admin@fengfan.local
+WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD=ChangeMe@2026!
+EOF
 
 # 默认直接从 GHCR 拉取公开多架构镜像（ghcr.io/xfx262866551/fengfan-{ui,app,docreader}:latest）
 docker compose up -d
 ```
 
 服务启动后访问：
-- **Web 工作台与 3D 数字办公室**：`http://localhost`（默认 `FRONTEND_PORT=80`；如需更换端口可在 `.env` 修改 `FRONTEND_PORT`）
+- **Web 工作台与 3D 数字办公室**：`http://localhost`（使用上方配置的初始超管邮箱与密码登录，建议首次登录后立即修改密码；默认 `FRONTEND_PORT=80`）
 - **后端 API 健康检查**：`http://localhost:8080/health` 与 `http://localhost:8080/health/ready`（默认 `APP_PORT=8080`）
 
 > **本地源码构建 / 私有化内网说明**：
 > - 如需直接从本地源码构建镜像，可在 `.env` 中设置 `FENGFAN_IMAGE_REGISTRY=` 后运行 `docker compose up -d --build`；首次本地构建如希望跳过 Rust 工具链加快速度，可附加 `WITH_ANYDOC=0 WITH_BROWSERSKILL=0`。
 > - 私有化生产公网部署请叠加生产加固编排（默认仅绑定 `127.0.0.1`，交由宿主机 Caddy / Nginx 终结 HTTPS）：`docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`。
 
-首次进入注册首个管理员账号后，可在「系统设置 → 模型管理」一站式配置企业对话、Embedding、Rerank、视觉、语音与出图（ImageGen）模型，并创建部门与容灾模型池。客户试点或私有化生产进场所需的外部凭据准备与两段式冷启动建管流程详见 [私有化交付外部凭据与环境准入清单](docs/enterprise/私有化交付外部凭据与环境准入清单.md) 与 [生产联调验收 Runbook](docs/enterprise/阶段5-生产联调验收Runbook.md)。
+使用初始超管账号登录后，可在「系统设置 → 模型管理」一站式配置企业对话、Embedding、Rerank、视觉、语音与出图（ImageGen）模型，并创建部门与容灾模型池。客户试点或私有化生产进场所需的外部凭据准备与两段式冷启动建管流程详见 [私有化交付外部凭据与环境准入清单](docs/enterprise/私有化交付外部凭据与环境准入清单.md) 与 [生产联调验收 Runbook](docs/enterprise/阶段5-生产联调验收Runbook.md)。
 
 ### 方式二：本地源码开发与发布门禁验证
 

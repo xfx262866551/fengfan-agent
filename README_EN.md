@@ -64,17 +64,25 @@ git clone https://github.com/xfx262866551/fengfan-agent.git
 cd fengfan-agent
 cp .env.example .env
 
-# Required in release mode (startup fails closed if blank or weak):
+# Required 1 (release mode fails closed if blank or weak):
 # JWT_SECRET (>=16 bytes) and SYSTEM_AES_KEY (strictly 32 ASCII bytes)
 JWT=$(openssl rand -hex 32)
 AES=$(openssl rand -hex 16)
 sed -i.bak "s/^JWT_SECRET=.*/JWT_SECRET=${JWT}/; s/^SYSTEM_AES_KEY=.*/SYSTEM_AES_KEY=${AES}/" .env && rm -f .env.bak
 
+# Required 2 (public self-registration is disabled by default for security):
+# Bootstrap the initial superadmin account on first empty-DB startup
+# (alternatively, set DISABLE_REGISTRATION=false in .env to register via UI)
+cat >> .env <<'EOF'
+WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL=admin@fengfan.local
+WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD=ChangeMe@2026!
+EOF
+
 # Pulls ghcr.io/xfx262866551/fengfan-{ui,app,docreader}:latest automatically
 docker compose up -d
 ```
 
-- **Web Workspace & 3D Digital Office**: **`http://localhost`** (configurable via `FRONTEND_PORT`, default `80`)
+- **Web Workspace & 3D Digital Office**: **`http://localhost`** (sign in with the bootstrap superadmin email & password above and change the password after first login; configurable via `FRONTEND_PORT`, default `80`)
 - **Backend API Health Check**: **`http://localhost:8080/health`** and **`http://localhost:8080/health/ready`** (configurable via `APP_PORT`, default `8080`)
 
 > **Local Source Build / Air-Gapped Deployments**:
