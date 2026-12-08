@@ -54,29 +54,34 @@ function sanitizeWithSecurityHooks(
   }
 }
 
-// 配置 DOMPurify 的安全策略
+// 配置 DOMPurify 的安全策略（FE-5：不设置 USE_PROFILES，确保显式 ALLOWED_TAGS / ALLOWED_ATTR 严格生效）
 const DOMPurifyConfig = {
   // 允许的标签
   ALLOWED_TAGS: [
-    'p', 'br', 'strong', 'em', 'u', 's', 'del', 'ins',
+    'p', 'br', 'hr', 'strong', 'b', 'em', 'i', 'u', 's', 'del', 'ins', 'sub', 'sup',
+    'mark', 'kbd', 'small', 'abbr',
     'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-    'ul', 'ol', 'li', 'blockquote', 'pre', 'code',
-    'a', 'img', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+    'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'blockquote', 'pre', 'code',
+    'a', 'img', 'table', 'caption', 'colgroup', 'col', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
     'div', 'span', 'figure', 'figcaption', 'details', 'summary', 'think', 'button',
-    // Mermaid SVG 支持的标签
+    // Mermaid SVG 支持的标签（剔除 svgDisallowed 中的 use / foreignobject 以防 SVG 注入与 mXSS）
     'svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polygon',
-    'polyline', 'text', 'tspan', 'defs', 'marker', 'filter', 'use',
+    'polyline', 'text', 'tspan', 'defs', 'marker', 'filter',
     'clippath', 'lineargradient', 'radialgradient', 'stop', 'pattern',
-    'image', 'foreignobject', 'desc', 'title', 'switch', 'symbol', 'mask',
+    'image', 'desc', 'title', 'switch', 'symbol', 'mask',
     // KaTeX MathML 支持的标签
-    'math', 'annotation', 'semantics', 'mo', 'mi', 'mn', 'msup', 'mrow', 'mfrac', 'msqrt', 'mroot', 'mstyle'
+    'math', 'annotation', 'semantics', 'mo', 'mi', 'mn', 'ms', 'mtext', 'mspace',
+    'mrow', 'mfrac', 'msqrt', 'mroot', 'mstyle', 'merror', 'mpadded', 'mphantom',
+    'mfenced', 'menclose', 'msub', 'msup', 'msubsup', 'munder', 'mover', 'munderover',
+    'mmultiscripts', 'mprescripts', 'none', 'mtable', 'mtr', 'mtd',
   ],
   // 允许的属性
   ALLOWED_ATTR: [
     'href', 'title', 'alt', 'src', 'class', 'id', 'style', 'data-protected-src', 'data-img-loading',
     'data-artifact-index', 'data-protected-resource', 'download',
-    'target', 'rel', 'width', 'height', 'open',
-    'type', 'aria-label', 'disabled', 'role', 'tabindex',
+    'target', 'rel', 'width', 'height', 'open', 'colspan', 'rowspan', 'align', 'valign',
+    'scope', 'start', 'reversed', 'loading', 'decoding',
+    'type', 'aria-label', 'aria-expanded', 'aria-controls', 'disabled', 'role', 'tabindex',
     // Mermaid SVG 支持的属性
     'd', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin',
     'stroke-dasharray', 'stroke-dashoffset', 'stroke-miterlimit', 'stroke-opacity',
@@ -92,10 +97,13 @@ const DOMPurifyConfig = {
     'version', 'baseprofile', 'enable-background', 'overflow', 'visibility',
     'display', 'pointer-events', 'cursor', 'data-emit', 'direction',
     // KaTeX MathML 支持的属性
-    'mathvariant', 'encoding', 'aria-hidden'
+    'mathvariant', 'encoding', 'aria-hidden', 'stretchy', 'lspace', 'rspace',
+    'fence', 'separator', 'accent', 'accentunder', 'movablelimits', 'symmetric',
+    'maxsize', 'minsize', 'mathsize', 'mathcolor', 'mathbackground', 'scriptlevel',
+    'displaystyle', 'columnalign', 'rowalign', 'columnspacing', 'rowspacing',
+    'columnlines', 'rowlines', 'frame', 'linethickness', 'numalign', 'denomalign',
+    'bevelled', 'voffset', 'notation',
   ],
-  USE_PROFILES: { html: true, svg: true, mathMl: true },
-  // USE_PROFILES 会覆盖 ALLOWED_TAGS / ALLOWED_ATTR，因此需通过 ADD_TAGS / ADD_ATTR 显式保留 <think> 与 target。
   ADD_TAGS: ['think'],
   ADD_ATTR: ['target'],
   ...domPurifySecurityOptions,

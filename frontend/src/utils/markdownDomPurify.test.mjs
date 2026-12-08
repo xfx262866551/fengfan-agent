@@ -12,14 +12,20 @@ test('markdownDomPurifyConfig FORBID_TAGS includes script', () => {
   assert.ok(markdownDomPurifyConfig.FORBID_TAGS.includes('script'));
 });
 
-test('ALLOWED_URI_REGEXP allows s3:// and rejects javascript:', () => {
+test('ALLOWED_URI_REGEXP allows s3:// and raster data:image/* while rejecting javascript: and data:image/svg+xml', () => {
   const re = markdownDomPurifyConfig.ALLOWED_URI_REGEXP ?? domPurifyAllowedUriRegexp;
   assert.match('s3://bucket/key', re);
+  assert.match('data:image/png;base64,AAAA', re);
+  assert.match('data:image/gif;base64,R0lGODlhAQABAAAAACw=', re);
   assert.doesNotMatch('javascript:alert(1)', re);
+  assert.doesNotMatch('data:image/svg+xml,<svg onload=alert(1)>', re);
+  assert.doesNotMatch('data:image/svg+xml;base64,PHN2Zz4=', re);
 });
 
-test('markdownDomPurifyConfig keeps hook-added target attribute', () => {
-  // USE_PROFILES replaces ALLOWED_ATTR, so target must come from ADD_ATTR.
+test('markdownDomPurifyConfig enforces explicit ALLOWED_TAGS/ALLOWED_ATTR without USE_PROFILES and keeps target/think', () => {
+  assert.equal('USE_PROFILES' in markdownDomPurifyConfig, false);
+  assert.ok(markdownDomPurifyConfig.ALLOWED_TAGS.includes('think'));
+  assert.ok(markdownDomPurifyConfig.ALLOWED_ATTR.includes('target'));
   assert.ok(markdownDomPurifyConfig.ADD_ATTR.includes('target'));
 });
 

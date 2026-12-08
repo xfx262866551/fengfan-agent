@@ -2,7 +2,7 @@ export const domPurifyForbidTags = ['script', 'style', 'object', 'embed', 'form'
 export const domPurifyForbidAttr = ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur'] as const;
 
 export const domPurifyAllowedUriRegexp =
-  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|cid|xmpp|blob):|data:image\/|(?:resource|storage|local|minio|cos|tos|s3|oss|ks3|obs):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|cid|xmpp|blob):|data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon);|(?:resource|storage|local|minio|cos|tos|s3|oss|ks3|obs):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
 
 /** Shared DOMPurify security options (FORBID_*, URI scheme, DOM flags). */
 export const domPurifySecurityOptions = {
@@ -74,24 +74,34 @@ export const markdownDomPurifySecurityHooks = {
   },
 };
 
-/** Shared DOMPurify config for chat / dev markdown (KaTeX + Mermaid SVG). */
+/** Shared DOMPurify config for chat / dev markdown (KaTeX + Mermaid SVG).
+ *  NOTE (FE-5): Never combine USE_PROFILES with ALLOWED_TAGS / ALLOWED_ATTR —
+ *  DOMPurify silently discards explicit allowlists whenever USE_PROFILES is set.
+ */
 export const markdownDomPurifyConfig = {
   ALLOWED_TAGS: [
-    'p', 'br', 'strong', 'em', 'u', 'code', 'pre', 'ul', 'ol', 'li', 'blockquote',
-    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a', 'span', 'table', 'thead', 'tbody',
-    'tr', 'th', 'td', 'img', 'figure', 'figcaption', 'div',
+    'p', 'br', 'hr', 'strong', 'b', 'em', 'i', 'u', 's', 'del', 'ins', 'sub', 'sup',
+    'mark', 'kbd', 'small', 'abbr', 'code', 'pre', 'ul', 'ol', 'li', 'dl', 'dt', 'dd',
+    'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a', 'span',
+    'table', 'caption', 'colgroup', 'col', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
+    'img', 'figure', 'figcaption', 'div', 'details', 'summary', 'think', 'button',
     'svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polygon',
-    'polyline', 'text', 'tspan', 'defs', 'marker', 'filter', 'use',
+    'polyline', 'text', 'tspan', 'defs', 'marker', 'filter',
     'clippath', 'lineargradient', 'radialgradient', 'stop', 'pattern',
-    'image', 'foreignobject', 'desc', 'title', 'switch', 'symbol', 'mask',
-    'math', 'annotation', 'semantics', 'mo', 'mi', 'mn', 'msup', 'mrow', 'mfrac', 'msqrt', 'mroot', 'mstyle',
-    'button',
+    'image', 'desc', 'title', 'switch', 'symbol', 'mask',
+    'math', 'annotation', 'semantics', 'mo', 'mi', 'mn', 'ms', 'mtext', 'mspace',
+    'mrow', 'mfrac', 'msqrt', 'mroot', 'mstyle', 'merror', 'mpadded', 'mphantom',
+    'mfenced', 'menclose', 'msub', 'msup', 'msubsup', 'munder', 'mover', 'munderover',
+    'mmultiscripts', 'mprescripts', 'none', 'mtable', 'mtr', 'mtd',
   ],
   ALLOWED_ATTR: [
-    'href', 'title', 'target', 'rel', 'data-tooltip', 'data-url', 'data-kb-id',
-    'data-chunk-id', 'data-doc', 'data-slug', 'data-entity-kind', 'data-entity-id', 'class', 'role', 'tabindex', 'src', 'alt', 'data-protected-src', 'data-img-loading',
-    'data-artifact-index', 'data-protected-resource', 'download',
-    'width', 'height', 'style', 'id', 'type', 'aria-label', 'data-mermaid', 'disabled',
+    'href', 'title', 'target', 'rel', 'open', 'colspan', 'rowspan', 'align', 'valign',
+    'scope', 'start', 'reversed', 'loading', 'decoding',
+    'data-tooltip', 'data-url', 'data-kb-id', 'data-chunk-id', 'data-doc', 'data-slug',
+    'data-entity-kind', 'data-entity-id', 'class', 'role', 'tabindex', 'src', 'alt',
+    'data-protected-src', 'data-img-loading', 'data-artifact-index', 'data-protected-resource',
+    'download', 'width', 'height', 'style', 'id', 'type', 'aria-label', 'aria-expanded',
+    'aria-controls', 'data-mermaid', 'disabled',
     'd', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin',
     'stroke-dasharray', 'stroke-dashoffset', 'stroke-miterlimit', 'stroke-opacity',
     'fill-opacity', 'opacity', 'transform', 'viewbox', 'preserveaspectratio',
@@ -105,10 +115,13 @@ export const markdownDomPurifyConfig = {
     'filterunits', 'primitiveunits', 'xmlns', 'xmlns:xlink', 'xlink:href',
     'version', 'baseprofile', 'enable-background', 'overflow', 'visibility',
     'display', 'pointer-events', 'cursor', 'data-emit', 'direction',
-    'mathvariant', 'encoding', 'aria-hidden',
+    'mathvariant', 'encoding', 'aria-hidden', 'stretchy', 'lspace', 'rspace',
+    'fence', 'separator', 'accent', 'accentunder', 'movablelimits', 'symmetric',
+    'maxsize', 'minsize', 'mathsize', 'mathcolor', 'mathbackground', 'scriptlevel',
+    'displaystyle', 'columnalign', 'rowalign', 'columnspacing', 'rowspacing',
+    'columnlines', 'rowlines', 'frame', 'linethickness', 'numalign', 'denomalign',
+    'bevelled', 'voffset', 'notation',
   ],
-  USE_PROFILES: { html: true, svg: true, mathMl: true },
-  // USE_PROFILES 会覆盖 ALLOWED_TAGS / ALLOWED_ATTR，因此需通过 ADD_TAGS / ADD_ATTR 显式保留 <think> 与 target。
   ADD_TAGS: ['think'],
   ADD_ATTR: ['target'],
   ...domPurifySecurityOptions,

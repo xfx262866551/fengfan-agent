@@ -4,17 +4,25 @@ import test from 'node:test'
 import { markdownDomPurifyConfig } from './markdownDomPurify'
 import { normalizeSafeExternalHttpUrl, isSafeExternalHttpUrl } from './canvasSafeUrl'
 
-test('markdownDomPurifyConfig registers ADD_TAGS: [think] alongside USE_PROFILES so <think> blocks survive DOMPurify', () => {
-  assert.deepEqual(markdownDomPurifyConfig.USE_PROFILES, { html: true, svg: true, mathMl: true })
-  assert.ok(Array.isArray(markdownDomPurifyConfig.ADD_TAGS))
-  assert.ok(markdownDomPurifyConfig.ADD_TAGS.includes('think'))
-  assert.ok(Array.isArray(markdownDomPurifyConfig.ADD_ATTR))
-  assert.ok(markdownDomPurifyConfig.ADD_ATTR.includes('target'))
+test('markdownDomPurifyConfig enforces explicit ALLOWED_TAGS/ALLOWED_ATTR without USE_PROFILES override (FE-5)', () => {
+  assert.equal('USE_PROFILES' in markdownDomPurifyConfig, false, 'USE_PROFILES must not override ALLOWED_TAGS/ALLOWED_ATTR')
+  assert.ok(markdownDomPurifyConfig.ALLOWED_TAGS.includes('think'))
+  assert.ok(markdownDomPurifyConfig.ALLOWED_ATTR.includes('target'))
+  assert.ok(Array.isArray(markdownDomPurifyConfig.ADD_TAGS) && markdownDomPurifyConfig.ADD_TAGS.includes('think'))
+  assert.ok(Array.isArray(markdownDomPurifyConfig.ADD_ATTR) && markdownDomPurifyConfig.ADD_ATTR.includes('target'))
+  for (const disallowed of ['iframe', 'video', 'audio', 'dialog', 'textarea', 'select', 'marquee', 'animate', 'feimage', 'use', 'foreignobject']) {
+    assert.equal(markdownDomPurifyConfig.ALLOWED_TAGS.includes(disallowed), false, `disallowed tag must stay outside allowlist: ${disallowed}`)
+  }
 })
 
-test('security.ts DOMPurifyConfig also registers ADD_TAGS: [think]', () => {
+test('security.ts DOMPurifyConfig enforces explicit allowlist without USE_PROFILES and keeps ADD_TAGS: [think]', () => {
   const src = readFileSync(new URL('./security.ts', import.meta.url), 'utf8')
   assert.match(src, /ADD_TAGS:\s*\['think'\]/)
+  const cfgStart = src.indexOf('const DOMPurifyConfig = {')
+  const cfgEnd = src.indexOf('export function sanitizeHTML', cfgStart)
+  const cfgBlock = src.slice(cfgStart, cfgEnd)
+  assert.equal(/\bUSE_PROFILES\s*:/.test(cfgBlock), false, 'DOMPurifyConfig must not set USE_PROFILES alongside ALLOWED_TAGS/ALLOWED_ATTR')
+  assert.equal(/'use'|'foreignobject'/.test(cfgBlock), false, 'DOMPurifyConfig must not allow svgDisallowed tags use/foreignobject')
 })
 
 test('normalizeSafeExternalHttpUrl blocks relative, protocol-relative, UNC, and script URLs while normalizing http(s)', () => {
