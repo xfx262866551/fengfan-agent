@@ -183,12 +183,60 @@ func (s *agentService) lastImageCache() *tools.LastImageCache {
 	return s.marketingImageLast
 }
 
-// toolArtifactPersister 构造内置工具（生图、公文工作流）共用的产物落盘器（任务136/A68④/A69⑦）。
+// InvalidateLastImageCache drops the in-memory last generated image cached for
+// sessionID (called when a user deletes an image artifact from the library or
+// message drawer so reference_image="last" cannot resurrect deleted bytes).
+func (s *agentService) InvalidateLastImageCache(sessionID string) {
+	if s == nil || sessionID == "" {
+		return
+	}
+	if s.marketingImageLast != nil {
+		s.marketingImageLast.Delete(sessionID)
+	}
+}
+
+// AgentImageCacheInvalidator is the named narrow interface exposed to session
+// handlers for invalidating the in-memory marketing image cache on delete.
+type AgentImageCacheInvalidator interface {
+	InvalidateLastImageCache(sessionID string)
+}
+
+// NewAgentImageCacheInvalidator adapts an AgentService to a nil-safe invalidator
+// callback without anonymous interface assertions in container wiring.
+func NewAgentImageCacheInvalidator(svc interfaces.AgentService) func(sessionID string) {
+	inv, ok := svc.(AgentImageCacheInvalidator)
+	if !ok || inv == nil {
+		return nil
+	}
+	return inv.InvalidateLastImageCache
+}
+
+// toolArtifactPersister 构造内置工具（生图、公文工作流、问数 CSV、可视化工作流报告）
+// 共用的产物落盘器（任务136/A68④/A69⑦ + 租户自定义存储路由）。
 func (s *agentService) toolArtifactPersister() tools.ToolArtifactPersister {
 	if s.fileService == nil {
 		return nil
 	}
-	return tools.NewDBToolArtifactPersister(s.fileService, s.db).WithResourceCatalog(s.resourceCatalog)
+	persister := tools.NewDBToolArtifactPersister(s.fileService, s.db).WithResourceCatalog(s.resourceCatalog)
+	if s.storageResolver != nil {
+		persister.WithFileServiceResolver(func(ctx context.Context, tenantID uint64, preferredBackendID string) (interfaces.FileService, string, error) {
+			var tenant *types.Tenant
+			if s.tenantService != nil && tenantID != 0 {
+				if t, err := s.tenantService.GetTenantByID(ctx, tenantID); err == nil && t != nil {
+					tenant = t
+				}
+			}
+			if tenant == nil && tenantID != 0 {
+				tenant = &types.Tenant{ID: tenantID}
+			}
+			fs, backendID, err := s.storageResolver.ResolveFileService(ctx, tenant, preferredBackendID, "", "")
+			if err != nil || fs == nil {
+				return s.fileService, preferredBackendID, err
+			}
+			return fs, backendID, nil
+		})
+	}
+	return persister
 }
 
 // WithResourceCatalog 挂载资源目录以在无沙箱/工具持久化路径登记与绑定消息产物归属。
@@ -1108,6 +1156,17 @@ func (s *agentService) validInstallDir(config *types.AgentConfig) (string, bool)
 	return sandbox.ValidatedImageSkillDir(config.SkillInstallDir())
 }
 
+// isWeKnoraAssistantConfig reports whether config belongs to the built-in
+// Fengfan workspace assistant (builtin-weknora-assistant). It enables pure
+// instruction skills (such as marketing-image) without ever granting sandbox
+// shell_exec entitlement.
+func isWeKnoraAssistantConfig(config *types.AgentConfig) bool {
+	if config == nil {
+		return false
+	}
+	return config.OperationsAgentID == types.BuiltinWeKnoraAssistantID || config.ProductDocs
+}
+
 // registerSandboxShellIfAllowed registers shell_exec when this run is
 // entitled to a sandbox shell: SkillsEnabled, or the built-in skill
 // installer. It does not require a ready skill to already exist, so a
@@ -1119,7 +1178,7 @@ func (s *agentService) registerSandboxShellIfAllowed(
 	config *types.AgentConfig,
 	hostApprovals tools.HostApprovals,
 ) {
-	if config == nil {
+	if config == nil || isWeKnoraAssistantConfig(config) {
 		return
 	}
 	sandboxMgr, err := s.resolveWorkspaceSandbox(ctx, sessionID, config)
@@ -1905,9 +1964,10 @@ func (s *agentService) registerTools(
 			toolToRegister = tools.NewSearchConversationsTool(
 				s.messageService, types.SessionOwnerIDFromContext(ctx), sessionID)
 		case tools.ToolGenerateMarketingImage:
-			// 营销出图（阶段2a 任务77/A68①）：未注入出图服务（未配
-			// MARKETING_IMAGE_BASE_URL）时不注册，勾选了也只是灰显。
-			if s.marketingImage == nil {
+			// 营销出图（阶段2a 任务77/A68① & 动态默认池）：未注入出图服务、或既未配
+			// MARKETING_IMAGE_BASE_URL 也未启用默认 ImageGen 模型池时不注册，
+			// 一旦在 Web UI 配好出图模型加入默认池，下一次会话立即动态注册（无需重启）。
+			if s.marketingImage == nil || !s.marketingImage.ImageConfigured() {
 				continue
 			}
 			// 「上一张」缓存必须跨回合共享（任务136：通过 lastImageCache 线程安全获取，
@@ -1928,14 +1988,16 @@ func (s *agentService) registerTools(
 			if s.agentWorkflows == nil {
 				continue
 			}
-			toolToRegister = tools.NewAgentWorkflowTool(s.agentWorkflows)
+			toolToRegister = tools.NewAgentWorkflowTool(s.agentWorkflows).
+				WithArtifactPersister(s.toolArtifactPersister())
 			logger.Infof(ctx, "Registered run_agent_workflow tool for session: %s", sessionID)
 		case tools.ToolQueryExternalDB:
 			// 阶段3 任务40 / 任务154返工：通过 AllowedTools 白名单控制，仅勾选且注入 runner 时注册。
 			if s.externalDB == nil {
 				continue
 			}
-			toolToRegister = tools.NewExternalDBQueryTool(s.externalDB)
+			toolToRegister = tools.NewExternalDBQueryTool(s.externalDB).
+				WithArtifactPersister(s.toolArtifactPersister())
 			logger.Infof(ctx, "Registered query_external_db tool for session: %s", sessionID)
 		case tools.ToolSearchMemory:
 			// Reaching this case means the memory switches were already

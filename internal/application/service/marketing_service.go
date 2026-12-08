@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -719,28 +720,105 @@ func (s *marketingService) orderedChannels(ctx context.Context) []imageChannel {
 	return healthy
 }
 
+// isAgnesImageChannel 判断当前出图通道是否属于 Agnes Image 协议。
+// 命中规则：baseURL host 为 agnes-ai.com（或其子域名），或模型名以 agnes-image 开头。
+func isAgnesImageChannel(ch imageChannel, model string) bool {
+	effectiveModel := firstNonEmpty(model, firstNonEmpty(ch.upstream, ch.model))
+	if strings.HasPrefix(strings.ToLower(effectiveModel), "agnes-image") {
+		return true
+	}
+	rawURL := strings.TrimSpace(ch.baseURL)
+	if rawURL == "" {
+		return false
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" && !strings.Contains(rawURL, "://") {
+		if u2, err2 := url.Parse("https://" + rawURL); err2 == nil {
+			host = strings.ToLower(u2.Hostname())
+		}
+	}
+	return host == "agnes-ai.com" || strings.HasSuffix(host, ".agnes-ai.com")
+}
+
+// buildImageGenerationPayload 按目标通道协议组装 /images/generations 请求体。
+// Agnes Image 2.x 禁止顶层 response_format：文生图使用 return_base64=true，
+// 图生图/多图合成将 image 与 response_format 放入 extra_body；
+// 其他标准 OpenAI 兼容通道维持既有顶层字段不变。
+func buildImageGenerationPayload(
+	ch imageChannel, model, size string, in types.MarketingImageInput,
+) map[string]any {
+	size = strings.TrimSpace(size)
+	if types.IsImageSizeTier(size) {
+		size = strings.ToUpper(size)
+	}
+	ratio := strings.TrimSpace(in.Ratio)
+	// 当明确传入精确 WxH（非 1K/2K/3K/4K 档位）时不再发送 ratio，避免尺寸与比例参数冲突。
+	if ratio != "" && size != "" && !types.IsImageSizeTier(size) {
+		ratio = ""
+	}
+	if isAgnesImageChannel(ch, model) {
+		payload := map[string]any{
+			"model":  model,
+			"prompt": in.Prompt,
+		}
+		if size != "" {
+			payload["size"] = size
+		}
+		if ratio != "" {
+			payload["ratio"] = ratio
+		}
+		if len(in.ReferenceImages) > 0 {
+			refs := append([]string(nil), in.ReferenceImages...)
+			payload["extra_body"] = map[string]any{
+				"image":           refs,
+				"response_format": "b64_json",
+			}
+		} else {
+			payload["return_base64"] = true
+		}
+		return payload
+	}
+
+	payload := map[string]any{
+		"model":           model,
+		"prompt":          in.Prompt,
+		"n":               1,
+		"size":            size,
+		"response_format": "b64_json",
+	}
+	// 任务77：档位 + 宽高比（1K/16:9 → 实测 1312x736）；精确 WxH 下不传。
+	if ratio != "" {
+		payload["ratio"] = ratio
+	}
+	// 标准 OpenAI 兼容通道：图生图带顶层 image。
+	if len(in.ReferenceImages) > 0 {
+		payload["image"] = append([]string(nil), in.ReferenceImages...)
+	}
+	return payload
+}
+
 // generateOnChannel 在一个具体通道上执行一次出图请求。
 func (s *marketingService) generateOnChannel(
 	ctx context.Context, ch imageChannel, in types.MarketingImageInput,
 ) (*types.MarketingImageResult, error) {
 	model := firstNonEmpty(in.Model, firstNonEmpty(ch.upstream, ch.model))
 	size := firstNonEmpty(in.Size, s.size)
+	// 只传 ratio 未传 size 时，若默认尺寸不是档位（如 1024x1024），自动切到 1K 档位避免方图与比例冲突。
+	if strings.TrimSpace(in.Size) == "" && strings.TrimSpace(in.Ratio) != "" && !types.IsImageSizeTier(s.size) {
+		size = "1K"
+	}
 	// 档位尺寸统一成大写（1k → 1K）：provider 只认大写档位。
 	if types.IsImageSizeTier(size) {
 		size = strings.ToUpper(size)
 	}
-	payload := map[string]any{
-		"model": model, "prompt": in.Prompt, "n": 1, "size": size, "response_format": "b64_json",
+	if strings.TrimSpace(size) != "" && !types.IsImageSizeTier(size) {
+		in.Ratio = ""
 	}
-	// 任务77：档位 + 宽高比（1K/16:9 → 实测 1312x736）；精确 WxH 下不传。
-	if in.Ratio != "" {
-		payload["ratio"] = in.Ratio
-	}
-	// 任务77：图生图必须带输入图，否则是纯文生图。顶层 image 实测可用
-	// （交付单实测记录 3），不必塞 extra_body。
-	if len(in.ReferenceImages) > 0 {
-		payload["image"] = in.ReferenceImages
-	}
+	payload := buildImageGenerationPayload(ch, model, size, in)
 	reqBody, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("%w: cannot encode the request", ErrMarketingInvalid)

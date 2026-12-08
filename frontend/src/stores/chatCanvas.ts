@@ -203,6 +203,10 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
     if (payload.kind === 'text' && payload.data.includes('<kb')) {
       payload = { ...payload, data: stripKbTags(payload.data) }
     }
+    const incomingSid = String(payload.artifactRef?.sessionId || '').trim()
+    if (incomingSid) {
+      activeSessionId.value = incomingSid
+    }
     const sameArtifactRef =
       content.value?.artifactRef?.sessionId === payload.artifactRef?.sessionId &&
       content.value?.artifactRef?.messageId === payload.artifactRef?.messageId &&

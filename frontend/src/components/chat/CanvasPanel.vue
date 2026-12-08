@@ -1,5 +1,11 @@
 <template>
-  <div v-if="canvas.visible" class="chat-canvas-panel-clip">
+  <Teleport to="body" :disabled="!props.embedded">
+    <div
+      v-if="panelVisible"
+      class="chat-canvas-panel-clip"
+      :class="{ 'is-embedded': props.embedded }"
+      @click.self="handleEmbeddedBackdropClick"
+    >
       <aside
         class="chat-canvas-panel"
         role="complementary"
@@ -42,6 +48,7 @@
                 :disabled="!continueEditDisabled">
               <t-button variant="text" shape="square" size="small"
                   :disabled="continueEditDisabled"
+                  :title="continueEditTitle"
                   :aria-label="continueEditTitle" @click="canvas.requestEdit()">
                 <template #icon><t-icon name="edit-1" size="16px" /></template>
               </t-button>
@@ -220,7 +227,8 @@
           </div>
         </div>
       </aside>
-  </div>
+    </div>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
@@ -244,10 +252,29 @@ import { buildCanvasImageTarget, createCanvasImageLoader, isDirectDisplayImageUr
 import { normalizeSafeExternalHttpUrl } from '@/utils/canvasSafeUrl'
 import { diffWikiLines } from '@/utils/wikiLineDiff'
 
+const props = withDefaults(defineProps<{
+  embedded?: boolean
+}>(), {
+  embedded: false,
+})
+
 const { t, locale } = useI18n()
 const canvas = useChatCanvasStore()
 const authStore = useAuthStore()
 const canvasCopy = computed(() => getEnterpriseCopy(locale.value).canvas)
+
+// 嵌入态（风帆助手侧栏）仅在画布存在实际内容时挂载浮层，避免从历史 localStorage
+// 恢复空白画布意外遮住 3D 办公室主界面。
+const panelVisible = computed(() =>
+  props.embedded ? Boolean(canvas.visible && canvas.content) : canvas.visible,
+)
+
+function handleEmbeddedBackdropClick() {
+  if (!props.embedded) return
+  if (typeof document !== 'undefined' && !document.documentElement.classList.contains('has-assistant-dock')) {
+    canvas.close()
+  }
+}
 
 // 任务124/125 返工 P1-4：数据中台透视表（dataView 有列）不是公文，
 // 顶部不显示「提交审批 / 待审批」。判定与下载门禁同源，抽在 canvasGate.ts。
@@ -343,7 +370,7 @@ const image2imageReady = ref<boolean | null>(null)
 let capabilitiesFetchedForTenant = 0
 
 async function fetchImageCapabilities() {
-  const tenantId = Number(authStore.effectiveTenantId || authStore.currentTenantId || 0)
+  const tenantId = Number(authStore.effectiveTenantId || authStore.currentTenantId || authStore.tenant?.id || 0)
   if (!tenantId) return
   if (capabilitiesFetchedForTenant === tenantId) return
   try {
@@ -1126,5 +1153,16 @@ onBeforeUnmount(() => {
     flex-wrap: wrap;
     justify-content: center;
   }
+}
+</style>
+
+<style lang="less">
+// 嵌入态（风帆助手）在悬浮布局下未设置 --assistant-dock-width：将画布浮层置于
+// 悬浮助手（2400）之上、TDesign 抽屉/弹窗（2500）与提示层（3000）之下，
+// 停靠态仍保持 1195 并紧贴助手左侧并排展示。
+html:not(.has-assistant-dock) .chat-canvas-panel-clip.is-embedded {
+  z-index: 2450;
+  pointer-events: auto;
+  background: rgba(15, 23, 42, 0.24);
 }
 </style>

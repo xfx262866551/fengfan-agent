@@ -537,6 +537,9 @@ func TestWeKnoraAssistantIsAHiddenBuiltinWithOperations(t *testing.T) {
 
 	require.True(t, types.GrantsProductDocs(agent))
 	require.NotContains(t, agent.Config.AllowedTools, tools.ToolSearchWeKnoraDocs)
+	require.Contains(t, agent.Config.AllowedTools, tools.ToolGenerateMarketingImage)
+	require.Equal(t, "selected", agent.Config.SkillsSelectionMode)
+	require.Equal(t, []string{"marketing-image"}, agent.Config.SelectedSkills)
 	for _, def := range tools.AvailableToolDefinitions() {
 		require.NotEqual(t, tools.ToolSearchWeKnoraDocs, def.Name)
 		require.NotEqual(t, tools.ToolReadWeKnoraDoc, def.Name)
@@ -899,6 +902,65 @@ func TestRegisterSandboxShellIfAllowedRemoteKeepsSkillsGate(t *testing.T) {
 
 	require.False(t, toolRegistered(registry, tools.ToolShellExec),
 		"a remote shell still exists only to serve skill scripts")
+}
+
+func TestRegisterSandboxShellIfAllowedBlocksWeKnoraAssistantEvenWithSkillsEnabled(t *testing.T) {
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(7))
+	svc := &agentService{
+		sandboxResolver: stubSandboxResolver{
+			mgr: &capableManager{
+				typ:   sandbox.SandboxTypeCube,
+				shell: &stubShellExecutor{},
+			},
+		},
+		hostSandbox: &capableManager{
+			typ:   sandbox.SandboxTypeHost,
+			shell: &stubShellExecutor{},
+		},
+	}
+
+	cases := []struct {
+		name string
+		cfg  *types.AgentConfig
+	}{
+		{
+			name: "operations grant with remote sandbox and marketing-image skill",
+			cfg: &types.AgentConfig{
+				OperationsAgentID: types.BuiltinWeKnoraAssistantID,
+				SandboxConfigID:   "cfg-remote",
+				SkillsEnabled:     true,
+				AllowedSkills:     []string{"marketing-image"},
+			},
+		},
+		{
+			name: "product docs grant (shared read-only path) with skills enabled",
+			cfg: &types.AgentConfig{
+				ProductDocs:     true,
+				SandboxConfigID: "cfg-remote",
+				SkillsEnabled:   true,
+				AllowedSkills:   []string{"marketing-image"},
+			},
+		},
+		{
+			name: "host sandbox must still withhold shell_exec from builtin assistant",
+			cfg: &types.AgentConfig{
+				OperationsAgentID: types.BuiltinWeKnoraAssistantID,
+				ProductDocs:       true,
+				SkillsEnabled:     true,
+				AllowedSkills:     []string{"marketing-image"},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := tools.NewToolRegistry()
+			svc.registerSandboxShellIfAllowed(ctx, registry, "sess-assistant", tc.cfg, tools.HostApprovals{})
+			require.False(t, toolRegistered(registry, tools.ToolShellExec),
+				"builtin-weknora-assistant must never receive shell_exec merely from enabling marketing-image skill")
+			require.False(t, toolRegistered(registry, tools.ToolShellExecAsync))
+		})
+	}
 }
 
 func TestValidateConfigMaxIterationsUnlimited(t *testing.T) {

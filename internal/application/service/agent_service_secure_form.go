@@ -27,7 +27,8 @@ func secureFormBrowser(
 	if !ok || p.Type != types.PrincipalWebUser || p.ActingVia != "" {
 		return nil
 	}
-	if mgr == nil || config == nil || !config.SkillsEnabled || mgr.GetType() == sandbox.SandboxTypeHost {
+	if mgr == nil || config == nil || !config.SkillsEnabled ||
+		mgr.GetType() == sandbox.SandboxTypeHost || isWeKnoraAssistantConfig(config) {
 		return nil
 	}
 	reporter, ok := mgr.(sandbox.SessionDesktopPromptReporter)

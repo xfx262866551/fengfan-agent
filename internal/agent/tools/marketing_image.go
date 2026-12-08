@@ -166,6 +166,27 @@ func (c *LastImageCache) get(sessionID string) (lastImageEntry, bool) {
 	return entry, ok
 }
 
+// Delete removes the cached last image for sessionID so deleting an image
+// artifact from the library or message drawer cannot leave a stale in-memory
+// copy reachable via reference_image="last".
+func (c *LastImageCache) Delete(sessionID string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.bySess[sessionID]; !exists {
+		return
+	}
+	delete(c.bySess, sessionID)
+	for i, id := range c.order {
+		if id == sessionID {
+			c.order = append(c.order[:i], c.order[i+1:]...)
+			break
+		}
+	}
+}
+
 // Execute 出一张图；结果 Data 里带 image_data_uri（前端卡片 + 画布推送用），
 // Images 里放同一张（vision 模型可自检）。
 func (t *MarketingImageTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {

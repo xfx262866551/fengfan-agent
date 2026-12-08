@@ -40,11 +40,20 @@ type ToolArtifactPersister interface {
 	LoadLastSessionImage(ctx context.Context, sessionID string) (dataURI string, size string, err error)
 }
 
+// ToolArtifactFileServiceResolver resolves the storage FileService and backend
+// ID for a tenant when writing or reading tool-produced artifacts.
+// preferredBackendID is non-empty on reads when the ResourceCatalog recorded a
+// specific StorageBackendID for the object.
+type ToolArtifactFileServiceResolver func(
+	ctx context.Context, tenantID uint64, preferredBackendID string,
+) (interfaces.FileService, string, error)
+
 // DBToolArtifactPersister 是基于 FileService 与 GORM message_artifacts 表的默认实现。
 type DBToolArtifactPersister struct {
-	fileService     interfaces.FileService
-	db              *gorm.DB
-	resourceCatalog interfaces.ResourceCatalog
+	fileService         interfaces.FileService
+	fileServiceResolver ToolArtifactFileServiceResolver
+	db                  *gorm.DB
+	resourceCatalog     interfaces.ResourceCatalog
 }
 
 // NewDBToolArtifactPersister 构造工具产物持久化器。fileService 为 nil 时返回 nil。
@@ -56,6 +65,34 @@ func NewDBToolArtifactPersister(fileService interfaces.FileService, db *gorm.DB)
 		fileService: fileService,
 		db:          db,
 	}
+}
+
+// WithFileServiceResolver 注入租户存储后端解析器，使内置工具落盘与沙箱采集/下载
+// 共用同一套租户自定义对象存储（MinIO/OSS/COS）隔离路由。
+func (p *DBToolArtifactPersister) WithFileServiceResolver(
+	resolver ToolArtifactFileServiceResolver,
+) *DBToolArtifactPersister {
+	if p != nil {
+		p.fileServiceResolver = resolver
+	}
+	return p
+}
+
+func (p *DBToolArtifactPersister) resolveFileService(
+	ctx context.Context, tenantID uint64, preferredBackendID string,
+) (interfaces.FileService, string) {
+	if p == nil {
+		return nil, ""
+	}
+	if p.fileServiceResolver != nil && tenantID != 0 {
+		if fs, backendID, err := p.fileServiceResolver(ctx, tenantID, preferredBackendID); err == nil && fs != nil {
+			return fs, backendID
+		} else if err != nil {
+			logger.Warnf(ctx, "[ToolArtifactPersister] resolve tenant file service failed (tenant=%d backend=%s), falling back to default: %v",
+				tenantID, preferredBackendID, err)
+		}
+	}
+	return p.fileService, preferredBackendID
 }
 
 // WithResourceCatalog 注入 ResourceCatalog，用于在持久化产物时登记资源并绑定消息归属。
@@ -109,14 +146,18 @@ func (p *DBToolArtifactPersister) PersistArtifact(
 	}
 
 	storageName := "artifact_" + uuid.NewString() + "_" + fileName
-	storageURL, err := p.fileService.SaveBytes(ctx, in.Data, tenantID, storageName, false)
+	fs, backendID := p.resolveFileService(ctx, tenantID, "")
+	if fs == nil {
+		return nil, fmt.Errorf("artifact persister file service is not configured")
+	}
+	storageURL, err := fs.SaveBytes(ctx, in.Data, tenantID, storageName, false)
 	if err != nil {
 		return nil, fmt.Errorf("save artifact bytes: %w", err)
 	}
 
 	sum := sha256.Sum256(in.Data)
 	hash := hex.EncodeToString(sum[:])
-	storageURL = p.ensureResourceBinding(ctx, storageURL, tenantID, messageID, fileName, ext, hash, int64(len(in.Data)))
+	storageURL = p.ensureResourceBinding(ctx, storageURL, tenantID, backendID, messageID, fileName, ext, hash, int64(len(in.Data)))
 	now := time.Now().UTC()
 	sourcePath := strings.TrimSpace(in.SourcePath)
 	if sourcePath == "" {
@@ -148,7 +189,7 @@ func (p *DBToolArtifactPersister) ensureResourceBinding(
 	ctx context.Context,
 	storageURL string,
 	tenantID uint64,
-	messageID, fileName, ext, contentHash string,
+	storageBackendID, messageID, fileName, ext, contentHash string,
 	size int64,
 ) string {
 	if p == nil || p.resourceCatalog == nil || strings.TrimSpace(storageURL) == "" {
@@ -156,7 +197,7 @@ func (p *DBToolArtifactPersister) ensureResourceBinding(
 	}
 	if _, isHandle := types.ParseResourcePath(storageURL); !isHandle && tenantID != 0 {
 		ref, err := p.resourceCatalog.Register(
-			ctx, tenantID, storageURL, toolArtifactResourceMeta(fileName, ext, contentHash, size),
+			ctx, tenantID, storageURL, toolArtifactResourceMeta(storageBackendID, fileName, ext, contentHash, size),
 		)
 		if err != nil {
 			logger.Warnf(ctx, "[ToolArtifactPersister] register resource failed: path=%s err=%v", storageURL, err)
@@ -178,7 +219,7 @@ func (p *DBToolArtifactPersister) ensureResourceBinding(
 }
 
 func toolArtifactResourceMeta(
-	fileName, ext, contentHash string, size int64,
+	storageBackendID, fileName, ext, contentHash string, size int64,
 ) interfaces.ResourceRegistration {
 	mimeType := mime.TypeByExtension(strings.ToLower(ext))
 	if mimeType == "" {
@@ -194,12 +235,13 @@ func toolArtifactResourceMeta(
 		kind = "video"
 	}
 	return interfaces.ResourceRegistration{
-		Kind:         kind,
-		MimeType:     mimeType,
-		OriginalName: filepath.Base(fileName),
-		Size:         size,
-		ContentHash:  contentHash,
-		Temporary:    false,
+		StorageBackendID: storageBackendID,
+		Kind:             kind,
+		MimeType:         mimeType,
+		OriginalName:     filepath.Base(fileName),
+		Size:             size,
+		ContentHash:      contentHash,
+		Temporary:        false,
 	}
 }
 
@@ -277,14 +319,31 @@ func (p *DBToolArtifactPersister) LoadLastSessionImage(
 		return "", "", fmt.Errorf("artifact storage url is empty")
 	}
 
-	reader, err := p.fileService.GetFile(ctx, row.URL)
-	if err != nil && p.resourceCatalog != nil {
+	readTenantID, _ := types.TenantIDFromContext(ctx)
+	preferredBackendID := ""
+	targetPath := row.URL
+	if p.resourceCatalog != nil {
 		if _, ok := types.ParseResourcePath(row.URL); ok {
-			if physical, _, resolveErr := p.resourceCatalog.ResolvePath(ctx, row.URL); resolveErr == nil &&
-				physical != "" && physical != row.URL {
-				reader, err = p.fileService.GetFile(ctx, physical)
+			if physical, res, resolveErr := p.resourceCatalog.ResolvePath(ctx, row.URL); resolveErr == nil {
+				if res != nil {
+					if res.TenantID != 0 {
+						readTenantID = res.TenantID
+					}
+					preferredBackendID = res.StorageBackendID
+				}
+				if physical != "" {
+					targetPath = physical
+				}
 			}
 		}
+	}
+	fs, _ := p.resolveFileService(ctx, readTenantID, preferredBackendID)
+	if fs == nil {
+		fs = p.fileService
+	}
+	reader, err := fs.GetFile(ctx, row.URL)
+	if err != nil && targetPath != "" && targetPath != row.URL {
+		reader, err = fs.GetFile(ctx, targetPath)
 	}
 	if err != nil {
 		return "", "", fmt.Errorf("read artifact file %s: %w", row.URL, err)

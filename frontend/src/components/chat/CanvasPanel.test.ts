@@ -318,3 +318,54 @@ test('CanvasPanel, ExternalDBResult, AgentStreamDisplay and chat view wire task 
   )
   assert.ok(chatIndexVue.includes('!meta?.isScrollType'), 'chat view must skip canvas reset on scroll pagination')
 })
+
+test('embedded mode wires Teleport CanvasPanel and continueEdit flow without violating z-index tiers', () => {
+  const canvasVue = readFileSync(join(import.meta.dirname, 'CanvasPanel.vue'), 'utf8')
+  assert.ok(
+    canvasVue.includes('<Teleport to="body" :disabled="!props.embedded">'),
+    'CanvasPanel must Teleport to body in embedded mode',
+  )
+  assert.ok(canvasVue.includes('is-embedded'), 'CanvasPanel must distinguish embedded layout styling')
+  assert.ok(
+    canvasVue.includes('z-index: 2450'),
+    'floating embedded canvas must sit above floating assistant (2400) and below TDesign modals (2500)',
+  )
+
+  const chatView = readFileSync(join(import.meta.dirname, '../../views/chat/index.vue'), 'utf8')
+  assert.ok(
+    chatView.includes('<CanvasPanel v-else-if="shouldRenderEmbeddedCanvas" embedded />'),
+    'embedded ChatView must render CanvasPanel',
+  )
+  assert.ok(
+    chatView.includes("inputFieldRef.value?.prefill?.(t('chat.canvas.continueEditPrompt'))"),
+    'continueEdit must prefill active composer',
+  )
+
+  const storeSrc = readFileSync(join(import.meta.dirname, '../../stores/chatCanvas.ts'), 'utf8')
+  assert.ok(
+    storeSrc.includes('activeSessionId.value = incomingSid'),
+    'openWith must sync activeSessionId from artifactRef',
+  )
+
+  const drawerSrc = readFileSync(
+    join(import.meta.dirname, '../../views/chat/components/ChatArtifactsDrawer.vue'),
+    'utf8',
+  )
+  assert.ok(
+    drawerSrc.includes(':z-index="2460"'),
+    'ChatArtifactsDrawer must sit above floating assistant (2400) and embedded canvas (2450)',
+  )
+
+  const librarySrc = readFileSync(
+    join(import.meta.dirname, '../../views/artifacts/ArtifactLibrary.vue'),
+    'utf8',
+  )
+  assert.ok(
+    librarySrc.includes("item.session_kind === 'assistant'"),
+    'ArtifactLibrary must open WindSail assistant sessions directly in AssistantPanel',
+  )
+  assert.ok(
+    librarySrc.includes('artifact-thumb'),
+    'ArtifactLibrary must render image thumbnails with fallback icon',
+  )
+})

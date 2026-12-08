@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -377,4 +378,107 @@ func (s *artifactCatalogStub) GetMessageFileBindings(
 	_, messageID string,
 ) (*types.MessageFileBindings, error) {
 	return &types.MessageFileBindings{MessageArtifact: messageID == "msg-1"}, nil
+}
+
+type stubDocWorkflowDownloadGate struct {
+	ver *types.DocumentWorkflowVersion
+	err error
+}
+
+func (s stubDocWorkflowDownloadGate) Export(_ context.Context, _ string) (*types.DocumentWorkflowVersion, error) {
+	return s.ver, s.err
+}
+
+func TestDownloadMessageArtifactEnforcesDocumentWorkflowApprovalGate(t *testing.T) {
+	mkHandler := func(gate DocumentWorkflowDownloadGate) *Handler {
+		return &Handler{
+			docWorkflowGate: gate,
+			fileService:     &fakeArtifactFileService{url: "local://draft.md", data: []byte("stale draft body")},
+			sessionService: &stubSessionServiceForArtifacts{
+				getSession: func(_ context.Context, id string) (*types.Session, error) {
+					return &types.Session{ID: id, TenantID: 42}, nil
+				},
+			},
+			messageService: &stubMessageServiceForArtifacts{
+				getMessage: func(_ context.Context, _, id string) (*types.Message, error) {
+					return &types.Message{
+						ID: id,
+						Artifacts: types.MessageArtifacts{{
+							URL:        "local://draft.md",
+							FileName:   "关于年度预算的通知.md",
+							FileType:   ".md",
+							FileSize:   16,
+							SourcePath: "tool://submit_document_workflow/wf-123.md",
+						}},
+					}, nil
+				},
+			},
+		}
+	}
+
+	// 1. 未审批草稿：必须返回 409 Conflict，严禁透出原稿内容。
+	routerBlocked := newArtifactTestRouter(mkHandler(stubDocWorkflowDownloadGate{err: service.ErrDocNotApproved}))
+	req := httptest.NewRequest(http.MethodGet, "/sessions/sess-1/messages/msg-1/artifacts/0/download", nil)
+	w := httptest.NewRecorder()
+	routerBlocked.ServeHTTP(w, req)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("unapproved workflow artifact status = %d, want 409 (body=%s)", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "stale draft body") {
+		t.Fatalf("unapproved draft body leaked on 409")
+	}
+
+	// 2. 审批通过：返回 200 且下发最新审批版正文（而非过时初稿快照）。
+	routerApproved := newArtifactTestRouter(mkHandler(stubDocWorkflowDownloadGate{
+		ver: &types.DocumentWorkflowVersion{Version: 2, Content: "# 正式审批通过版本\n\n批准下发。"},
+	}))
+	req2 := httptest.NewRequest(http.MethodGet, "/sessions/sess-1/messages/msg-1/artifacts/0/download", nil)
+	w2 := httptest.NewRecorder()
+	routerApproved.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("approved workflow artifact status = %d, want 200 (body=%s)", w2.Code, w2.Body.String())
+	}
+	if !strings.Contains(w2.Body.String(), "正式审批通过版本") {
+		t.Fatalf("expected latest approved content, got %q", w2.Body.String())
+	}
+}
+
+func TestDeleteArtifactInvalidatesImageCacheForImagesOnly(t *testing.T) {
+	var invalidated []string
+	msgStub := &stubMessageServiceForDelete{}
+	h := &Handler{
+		imageCacheInvalidator: func(sessionID string) {
+			invalidated = append(invalidated, sessionID)
+		},
+		messageService: msgStub,
+	}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(middleware.ErrorHandler(), func(c *gin.Context) {
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), types.TenantIDContextKey, uint64(42)))
+		c.Next()
+	})
+	r.DELETE("/artifacts", h.DeleteLibraryArtifact)
+
+	// 删除图片产物：必须触发对应会话 LastImageCache 失效
+	msgStub.result = &types.ArtifactDeleteResult{FileName: "poster.png", Deleted: 1}
+	w1 := httptest.NewRecorder()
+	r.ServeHTTP(w1, httptest.NewRequest(http.MethodDelete, "/artifacts?session_id=sess-img&message_id=m1&index=0", nil))
+	if w1.Code != http.StatusOK {
+		t.Fatalf("delete image status = %d", w1.Code)
+	}
+	if len(invalidated) != 1 || invalidated[0] != "sess-img" {
+		t.Fatalf("expected sess-img invalidation, got %v", invalidated)
+	}
+
+	// 删除非图片产物：不误触发
+	msgStub.result = &types.ArtifactDeleteResult{FileName: "report.pdf", Deleted: 1}
+	w2 := httptest.NewRecorder()
+	r.ServeHTTP(w2, httptest.NewRequest(http.MethodDelete, "/artifacts?session_id=sess-doc&message_id=m2&index=1", nil))
+	if w2.Code != http.StatusOK {
+		t.Fatalf("delete doc status = %d", w2.Code)
+	}
+	if len(invalidated) != 1 {
+		t.Fatalf("non-image delete must not invalidate image cache, got %v", invalidated)
+	}
 }

@@ -40,8 +40,9 @@ func writeMessageArtifacts(tx *gorm.DB, message *types.Message) error {
 		return err
 	}
 	// Preserve any live built-in tool artifacts (source_path LIKE 'tool://%')
-	// that were persisted directly during tool execution when the caller did
-	// not merge them into message.Artifacts yet.
+	// in their original position order FIRST, then append any remaining incoming
+	// sandbox/delegated artifacts. Keeping already-persisted tool rows at the
+	// front prevents streaming-time download indexes from shifting on turn end.
 	var existingToolRows []types.MessageArtifactRecord
 	if err := tx.Where("message_id = ? AND source_path LIKE ? AND deleted_at IS NULL", message.ID, "tool://%").
 		Order("position ASC").
@@ -50,21 +51,28 @@ func writeMessageArtifacts(tx *gorm.DB, message *types.Message) error {
 	}
 	artifacts := message.Artifacts
 	if len(existingToolRows) > 0 {
-		seenURLs := make(map[string]struct{}, len(artifacts))
-		for _, a := range artifacts {
-			if a.URL != "" {
-				seenURLs[a.URL] = struct{}{}
-			}
-		}
+		merged := make(types.MessageArtifacts, 0, len(existingToolRows)+len(artifacts))
+		seenURLs := make(map[string]struct{}, len(existingToolRows)+len(artifacts))
 		for _, row := range existingToolRows {
-			if row.URL != "" {
-				if _, ok := seenURLs[row.URL]; ok {
+			art := row.Artifact()
+			if art.URL != "" {
+				if _, dup := seenURLs[art.URL]; dup {
 					continue
 				}
-				seenURLs[row.URL] = struct{}{}
+				seenURLs[art.URL] = struct{}{}
 			}
-			artifacts = append(artifacts, row.Artifact())
+			merged = append(merged, art)
 		}
+		for _, a := range artifacts {
+			if a.URL != "" {
+				if _, dup := seenURLs[a.URL]; dup {
+					continue
+				}
+				seenURLs[a.URL] = struct{}{}
+			}
+			merged = append(merged, a)
+		}
+		artifacts = merged
 		message.Artifacts = artifacts
 	}
 	if err := tx.Where("message_id = ?", message.ID).
@@ -277,15 +285,17 @@ func (r *messageRepository) RecordRestoredArtifactMtime(
 // version of a file surfaces the one before it, which is why the delete path
 // tombstones every version of a library row at once.
 //
-// Session visibility mirrors the home sidebar, i.e. the "web" bucket of
-// sessionRepository.QueryPaged: same tenant, not deleted, owned by the user or
-// a legacy tenant-level row, not a skill-maintenance session, and not an IM,
-// embed or API session. IM sessions are created without an owner, so without
-// the web predicate every member would see every IM chat's files. Artifacts
-// of soft-deleted messages are hidden. Versions are grouped by (session, source path); artifacts without a
-// source path stand alone. A later answer that references an earlier file
-// stores another row with the same URL, so versions are counted as distinct
-// URLs (the max DENSE_RANK over url, since window functions reject DISTINCT).
+// Session visibility aligns with the unified workspace history (ordinary web
+// sessions plus the caller's own WindSail assistant sessions): same tenant,
+// not deleted, not a skill-maintenance session, and not an IM, embed or API
+// session. Ordinary sessions keep legacy unowned visibility; assistant sessions
+// are strictly owner-scoped (s.user_id = caller and non-empty), so members
+// never see another user's assistant artifacts and anonymous callers see none.
+// Artifacts of soft-deleted messages are hidden. Versions are grouped by
+// (session, source path); artifacts without a source path stand alone. A later
+// answer that references an earlier file stores another row with the same URL,
+// so versions are counted as distinct URLs (the max DENSE_RANK over url, since
+// window functions reject DISTINCT).
 func (r *messageRepository) ListArtifactLibrary(
 	ctx context.Context, q *types.ArtifactLibraryQuery,
 ) ([]*types.ArtifactLibraryItem, int64, error) {
@@ -293,11 +303,15 @@ func (r *messageRepository) ListArtifactLibrary(
 		where []string
 		args  []any
 	)
-	where = append(where, "s.tenant_id = ?", "s.kind = ''", "s.deleted_at IS NULL", "ma.deleted_at IS NULL")
+	where = append(where, "s.tenant_id = ?", "s.deleted_at IS NULL", "ma.deleted_at IS NULL")
 	args = append(args, q.TenantID)
 	if q.UserID != "" {
-		where = append(where, "(s.user_id = ? OR s.user_id IS NULL OR s.user_id = '')")
-		args = append(args, q.UserID)
+		where = append(where,
+			"((s.kind = '' AND (s.user_id = ? OR s.user_id IS NULL OR s.user_id = ''))"+
+				" OR (s.kind IN (?, ?) AND s.user_id = ? AND s.user_id <> ''))")
+		args = append(args, q.UserID, types.SessionKindAssistant, types.SessionKindAutomation, q.UserID)
+	} else {
+		where = append(where, "s.kind = ''")
 	}
 	where = append(where, "(s.description IS NULL OR s.description NOT LIKE ?)", webSessionPredicate)
 	args = append(args, types.SkillMaintenanceSessionMarker+"%")
@@ -314,6 +328,7 @@ func (r *messageRepository) ListArtifactLibrary(
 	grouped := `SELECT ma.session_id, ma.message_id, ma.position, ma.url, ma.file_name,
 			ma.file_type, ma.file_size, ma.source_path, ma.created_at, ma.id,
 			s.title AS session_title,
+			s.kind AS session_kind,
 			CASE WHEN ma.source_path = '' THEN ma.id ELSE ma.source_path END AS version_key,
 			ROW_NUMBER() OVER (
 				PARTITION BY ma.session_id, CASE WHEN ma.source_path = '' THEN ma.id ELSE ma.source_path END

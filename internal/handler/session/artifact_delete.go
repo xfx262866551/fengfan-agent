@@ -3,6 +3,7 @@ package session
 import (
 	stderrors "errors"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -124,6 +125,9 @@ func (h *Handler) deleteArtifact(c *gin.Context, req *types.ArtifactDeleteReques
 	// is best-effort cleanup, not part of the user-visible outcome, so its
 	// failures are logged rather than turned into a failed delete.
 	h.reclaimArtifactBlobs(ctx, types.MustTenantIDFromContext(ctx), result.Reclaim)
+	if h.imageCacheInvalidator != nil && isImageArtifactFileName(result.FileName) {
+		h.imageCacheInvalidator(req.SessionID)
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -132,4 +136,13 @@ func (h *Handler) deleteArtifact(c *gin.Context, req *types.ArtifactDeleteReques
 			"deleted":   result.Deleted,
 		},
 	})
+}
+
+func isImageArtifactFileName(name string) bool {
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(name))) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp":
+		return true
+	default:
+		return false
+	}
 }

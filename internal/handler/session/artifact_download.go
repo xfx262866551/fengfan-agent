@@ -2,6 +2,7 @@ package session
 
 import (
 	stderrors "errors"
+	"io"
 	"mime"
 	"net/http"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/application/access"
+	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/filetransport"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -204,6 +206,41 @@ func (h *Handler) DownloadMessageArtifact(c *gin.Context) {
 		return
 	}
 
+	// P0 人审门禁收口：文档工作流产物（tool://submit_document_workflow/<id>.md）
+	// 必须经由 DocumentWorkflowService.Export 校验审批通过并记导出审计，严禁通过
+	// 产物下载接口绕过 409 门禁导出未审批草稿；审批通过后返回最新审批版正文。
+	if wfID, ok := documentWorkflowIDFromArtifactSourcePath(artifact.SourcePath); ok && h.docWorkflowGate != nil {
+		ver, wfErr := h.docWorkflowGate.Export(ctx, wfID)
+		if wfErr != nil {
+			switch {
+			case stderrors.Is(wfErr, service.ErrDocNotApproved):
+				_ = c.Error(errors.NewConflictError("该文稿尚未审批通过，禁止下载正式产物，请先在文档工作流完成审批"))
+			case stderrors.Is(wfErr, service.ErrDocForbidden):
+				_ = c.Error(errors.NewForbiddenError("无权下载该审批文稿"))
+			case stderrors.Is(wfErr, service.ErrDocNotFound):
+				_ = c.Error(errors.NewNotFoundError("关联文档工作流不存在"))
+			default:
+				logger.Warnf(ctx, "document workflow artifact gate failed: workflow=%s err=%v", wfID, wfErr)
+				_ = c.Error(errors.NewConflictError("无法确认该文稿的审批状态，已暂停下载"))
+			}
+			return
+		}
+		if ver != nil && strings.TrimSpace(ver.Content) != "" {
+			body := []byte(ver.Content)
+			if err := filetransport.Serve(c.Writer, c.Request, io.NopCloser(strings.NewReader(ver.Content)), filetransport.Options{
+				Filename:     artifact.FileName,
+				Download:     true,
+				ContentType:  "text/markdown; charset=utf-8",
+				Disposition:  buildAttachmentHeader(artifact.FileName),
+				Size:         int64(len(body)),
+				CacheControl: "private, no-store",
+			}); err != nil {
+				logger.Warnf(ctx, "approved workflow artifact stream failed: workflow=%s err=%v", wfID, err)
+			}
+			return
+		}
+	}
+
 	if h.fileService == nil {
 		c.Error(errors.NewInternalServerError("file service unavailable"))
 		return
@@ -333,6 +370,24 @@ func (urlPathEscaper) escape(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// documentWorkflowIDFromArtifactSourcePath extracts the workflow ID from a
+// built-in submit_document_workflow artifact source path
+// ("tool://submit_document_workflow/<workflowID>.md").
+func documentWorkflowIDFromArtifactSourcePath(sourcePath string) (string, bool) {
+	const prefix = "tool://submit_document_workflow/"
+	trimmed := strings.TrimSpace(sourcePath)
+	if !strings.HasPrefix(trimmed, prefix) {
+		return "", false
+	}
+	rest := strings.TrimPrefix(trimmed, prefix)
+	rest = strings.TrimSuffix(rest, ".md")
+	rest = strings.TrimSpace(rest)
+	if rest == "" || strings.ContainsAny(rest, "/\\") {
+		return "", false
+	}
+	return rest, true
 }
 
 // artifactHandle returns the artifact's `resource://<handle>` reference, or ""

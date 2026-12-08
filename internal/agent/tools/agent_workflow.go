@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
+	"time"
 
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/utils"
 )
@@ -63,7 +66,8 @@ to review it in the workflow console.`,
 // AgentWorkflowTool implements the built-in run_agent_workflow tool (S1-A14 / 能力接入三分法).
 type AgentWorkflowTool struct {
 	BaseTool
-	runner AgentWorkflowRunner
+	runner    AgentWorkflowRunner
+	persister ToolArtifactPersister
 }
 
 // NewAgentWorkflowTool constructs the built-in workflow tool.
@@ -72,6 +76,15 @@ func NewAgentWorkflowTool(runner AgentWorkflowRunner) *AgentWorkflowTool {
 		BaseTool: runAgentWorkflowBaseTool,
 		runner:   runner,
 	}
+}
+
+// WithArtifactPersister 注入工作流产出持久化器：工作流执行产出自动归档为 Markdown
+// 报告写入 message_artifacts，使「产物 → 文档」可预览、可下载、可追溯。
+func (t *AgentWorkflowTool) WithArtifactPersister(p ToolArtifactPersister) *AgentWorkflowTool {
+	if p != nil {
+		t.persister = p
+	}
+	return t
 }
 
 // Execute runs either "list" or "run" against the tenant-scoped workflow service.
@@ -129,17 +142,54 @@ func (t *AgentWorkflowTool) Execute(ctx context.Context, args json.RawMessage) (
 		} else if len(res.Output) > 0 {
 			summary += "\n输出：" + string(rawOut)
 		}
+		resultData := map[string]any{
+			"run_id":        res.RunID,
+			"workflow_id":   res.WorkflowID,
+			"workflow_name": res.WorkflowName,
+			"status":        res.Status,
+			"output":        res.Output,
+		}
+		if t.persister != nil && res.Status != types.WorkflowRunFailed && len(res.Output) > 0 {
+			if reportMD := formatAgentWorkflowReportMarkdown(res); len(reportMD) > 0 {
+				meta, _ := ToolExecFromContext(ctx)
+				sessionID, assistantMessageID := "", ""
+				if meta != nil {
+					sessionID = meta.SessionID
+					assistantMessageID = meta.AssistantMessageID
+				}
+				baseName := sanitizeArtifactFileName(res.WorkflowName)
+				if baseName == "artifact" {
+					baseName = "workflow_report"
+				}
+				fileName := fmt.Sprintf("%s_%s.md", baseName, time.Now().UTC().Format("20060102_150405"))
+				runKey := strings.TrimSpace(res.RunID)
+				if runKey == "" {
+					runKey = fileName
+				}
+				sourcePath := fmt.Sprintf("%srun_agent_workflow/%s.md", ToolArtifactSourcePrefix, runKey)
+				art, persistErr := t.persister.PersistArtifact(ctx, ToolArtifactPersistInput{
+					SessionID:          sessionID,
+					AssistantMessageID: assistantMessageID,
+					FileName:           fileName,
+					FileType:           ".md",
+					SourcePath:         sourcePath,
+					Data:               []byte(reportMD),
+				})
+				if persistErr != nil {
+					logger.Warnf(ctx, "[AgentWorkflowTool] persist report artifact failed: run=%s err=%v", res.RunID, persistErr)
+				} else if art != nil {
+					resultData["artifact_url"] = art.URL
+					resultData["artifact_file_name"] = art.FileName
+					resultData["artifact_source_path"] = art.SourcePath
+					resultData["tool_artifact"] = art
+				}
+			}
+		}
 		return &types.ToolResult{
 			Success: res.Status != types.WorkflowRunFailed,
 			Output:  summary,
-			Data: map[string]any{
-				"run_id":        res.RunID,
-				"workflow_id":   res.WorkflowID,
-				"workflow_name": res.WorkflowName,
-				"status":        res.Status,
-				"output":        res.Output,
-			},
-			Error: res.ErrorMessage,
+			Data:    resultData,
+			Error:   res.ErrorMessage,
 		}, nil
 
 	default:
@@ -148,4 +198,43 @@ func (t *AgentWorkflowTool) Execute(ctx context.Context, args json.RawMessage) (
 			Error:   fmt.Sprintf("unsupported action %q; expected 'list' or 'run'", in.Action),
 		}, nil
 	}
+}
+
+func formatAgentWorkflowReportMarkdown(res *AgentWorkflowRunSummary) string {
+	if res == nil || len(res.Output) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	title := strings.TrimSpace(res.WorkflowName)
+	if title == "" {
+		title = "Agent Workflow Report"
+	}
+	fmt.Fprintf(&sb, "# %s\n\n", title)
+	fmt.Fprintf(&sb, "- **Run ID**: `%s`\n", res.RunID)
+	fmt.Fprintf(&sb, "- **Workflow ID**: `%s`\n", res.WorkflowID)
+	fmt.Fprintf(&sb, "- **Status**: `%s`\n\n", res.Status)
+
+	keys := make([]string, 0, len(res.Output))
+	for k := range res.Output {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v := res.Output[k]
+		fmt.Fprintf(&sb, "## %s\n\n", k)
+		if s, ok := v.(string); ok {
+			sb.WriteString(strings.TrimSpace(s))
+			sb.WriteString("\n\n")
+			continue
+		}
+		pretty, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			fmt.Fprintf(&sb, "%v\n\n", v)
+			continue
+		}
+		sb.WriteString("```json\n")
+		sb.Write(pretty)
+		sb.WriteString("\n```\n\n")
+	}
+	return sb.String()
 }

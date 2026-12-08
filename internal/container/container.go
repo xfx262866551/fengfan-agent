@@ -1562,6 +1562,15 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			})
 		}
 	}))
+	// 产物链路安全与一致性装配：公文产物下载人审 409 门禁 + 删图清 LastImageCache。
+	must(container.Invoke(func(
+		sessions *session.Handler,
+		dw service.DocumentWorkflowService,
+		agentSvc interfaces.AgentService,
+	) {
+		sessions.SetDocumentWorkflowGate(dw)
+		sessions.SetImageCacheInvalidator(service.NewAgentImageCacheInvalidator(agentSvc))
+	}))
 	// Start only after the delegation close hook is installed.
 	must(container.Invoke(startAgentPromptReaper))
 	must(container.Provide(handler.NewMCPCredentialsHandler))

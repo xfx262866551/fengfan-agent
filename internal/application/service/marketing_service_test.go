@@ -76,7 +76,7 @@ func TestMarketingImageInputTask77Validation(t *testing.T) {
 	}
 }
 
-// 任务77：payload 组装——图生图带顶层 image、档位带 ratio、精确尺寸不带。
+// 任务77：标准 OpenAI 兼容通道 payload 组装——图生图带顶层 image、档位带 ratio、精确尺寸不带。
 func TestGenerateImagePayloadCarriesImageAndRatio(t *testing.T) {
 	var gotPath string
 	var gotBody map[string]any
@@ -94,7 +94,7 @@ func TestGenerateImagePayloadCarriesImageAndRatio(t *testing.T) {
 	s := &marketingService{
 		client:  server.Client(),
 		baseURL: server.URL,
-		model:   "agnes-image-2.5-flash",
+		model:   "gpt-image-1",
 		size:    "1024x1024",
 	}
 	// 图生图 + 档位 + ratio
@@ -114,6 +114,18 @@ func TestGenerateImagePayloadCarriesImageAndRatio(t *testing.T) {
 	if gotBody["ratio"] != "3:4" {
 		t.Fatalf("ratio missing from payload: %v", gotBody)
 	}
+	if gotBody["response_format"] != "b64_json" {
+		t.Fatalf("standard channel must keep top-level response_format=b64_json, got %v", gotBody["response_format"])
+	}
+	if gotBody["n"] != float64(1) {
+		t.Fatalf("standard channel must keep n=1, got %v", gotBody["n"])
+	}
+	if _, ok := gotBody["extra_body"]; ok {
+		t.Fatalf("standard channel must not carry extra_body: %v", gotBody)
+	}
+	if _, ok := gotBody["return_base64"]; ok {
+		t.Fatalf("standard channel must not carry return_base64: %v", gotBody)
+	}
 	img, ok := gotBody["image"].([]any)
 	if !ok || len(img) != 1 || img[0] != "data:image/png;base64,AAAA" {
 		t.Fatalf("payload.image = %v", gotBody["image"])
@@ -122,16 +134,269 @@ func TestGenerateImagePayloadCarriesImageAndRatio(t *testing.T) {
 		t.Fatalf("result refs=%d ratio=%q", res.ReferenceCount, res.Ratio)
 	}
 
-	// 纯文生图：不带 ratio / image
+	// 纯文生图：不带 ratio / image，保留顶层 response_format 和 n
 	gotBody = nil
 	if _, err := s.GenerateImage(context.Background(), types.MarketingImageInput{Prompt: "a poster"}); err != nil {
 		t.Fatalf("GenerateImage t2i: %v", err)
+	}
+	if gotBody["response_format"] != "b64_json" {
+		t.Fatalf("standard t2i must keep top-level response_format=b64_json, got %v", gotBody["response_format"])
+	}
+	if gotBody["n"] != float64(1) {
+		t.Fatalf("standard t2i must keep n=1, got %v", gotBody["n"])
 	}
 	if _, ok := gotBody["image"]; ok {
 		t.Fatalf("text-to-image payload must not carry image: %v", gotBody)
 	}
 	if _, ok := gotBody["ratio"]; ok {
 		t.Fatalf("payload must not carry ratio when input has none: %v", gotBody)
+	}
+}
+
+func TestIsAgnesImageChannel(t *testing.T) {
+	cases := []struct {
+		name  string
+		ch    imageChannel
+		model string
+		want  bool
+	}{
+		{
+			name:  "agnes baseURL subdomain",
+			ch:    imageChannel{baseURL: "https://apihub.agnes-ai.com/v1"},
+			model: "custom-alias",
+			want:  true,
+		},
+		{
+			name:  "agnes root host uppercase",
+			ch:    imageChannel{baseURL: "https://AGNES-AI.COM/v1"},
+			model: "custom-alias",
+			want:  true,
+		},
+		{
+			name:  "agnes model prefix on proxy host",
+			ch:    imageChannel{baseURL: "https://proxy.example.com/v1"},
+			model: "agnes-image-2.1-flash",
+			want:  true,
+		},
+		{
+			name:  "agnes model prefix case insensitive",
+			ch:    imageChannel{baseURL: "https://proxy.example.com/v1"},
+			model: "Agnes-Image-2.5-Flash",
+			want:  true,
+		},
+		{
+			name:  "standard openai channel",
+			ch:    imageChannel{baseURL: "https://api.openai.com/v1"},
+			model: "gpt-image-1",
+			want:  false,
+		},
+		{
+			name:  "siliconflow channel",
+			ch:    imageChannel{baseURL: "https://api.siliconflow.cn/v1"},
+			model: "Kwai-Kolors/Kolors",
+			want:  false,
+		},
+		{
+			name:  "volcengine ark channel",
+			ch:    imageChannel{baseURL: "https://ark.cn-beijing.volces.com/api/v3"},
+			model: "doubao-seedream-3-0-t2i-250415",
+			want:  false,
+		},
+		{
+			name:  "non-agnes lookalike host",
+			ch:    imageChannel{baseURL: "https://not-agnes-ai.com/v1"},
+			model: "gpt-image-1",
+			want:  false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isAgnesImageChannel(tc.ch, tc.model); got != tc.want {
+				t.Fatalf("isAgnesImageChannel(%+v, %q) = %v, want %v", tc.ch, tc.model, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBuildImageGenerationPayloadAgnesText2Image(t *testing.T) {
+	ch := imageChannel{baseURL: "https://apihub.agnes-ai.com/v1", model: "agnes-image-2.1-flash"}
+	payload := buildImageGenerationPayload(ch, "agnes-image-2.1-flash", "1k", types.MarketingImageInput{
+		Prompt: "minimalist corporate poster",
+		Ratio:  "16:9",
+	})
+
+	if payload["model"] != "agnes-image-2.1-flash" {
+		t.Fatalf("model = %v", payload["model"])
+	}
+	if payload["prompt"] != "minimalist corporate poster" {
+		t.Fatalf("prompt = %v", payload["prompt"])
+	}
+	if payload["size"] != "1K" {
+		t.Fatalf("size = %v, want 1K", payload["size"])
+	}
+	if payload["ratio"] != "16:9" {
+		t.Fatalf("ratio = %v, want 16:9", payload["ratio"])
+	}
+	if payload["return_base64"] != true {
+		t.Fatalf("agnes t2i must set return_base64=true, got %v", payload["return_base64"])
+	}
+	for _, forbidden := range []string{"response_format", "image", "extra_body", "n", "tags"} {
+		if _, exists := payload[forbidden]; exists {
+			t.Fatalf("agnes t2i must not carry top-level %q: %v", forbidden, payload)
+		}
+	}
+}
+
+func TestBuildImageGenerationPayloadAgnesImage2ImageAndMultiImage(t *testing.T) {
+	refs := []string{"https://example.com/ref1.png", "data:image/png;base64,BBBB"}
+	ch := imageChannel{baseURL: "https://apihub.agnes-ai.com/v1", model: "agnes-image-2.1-flash"}
+	payload := buildImageGenerationPayload(ch, "agnes-image-2.1-flash", "2K", types.MarketingImageInput{
+		Prompt:          "combine product with studio backdrop",
+		Ratio:           "3:4",
+		ReferenceImages: refs,
+	})
+
+	if payload["model"] != "agnes-image-2.1-flash" {
+		t.Fatalf("model = %v", payload["model"])
+	}
+	if payload["size"] != "2K" || payload["ratio"] != "3:4" {
+		t.Fatalf("unexpected size/ratio: %v", payload)
+	}
+	for _, forbidden := range []string{"response_format", "image", "return_base64", "n", "tags"} {
+		if _, exists := payload[forbidden]; exists {
+			t.Fatalf("agnes img2img must not carry top-level %q: %v", forbidden, payload)
+		}
+	}
+	extra, ok := payload["extra_body"].(map[string]any)
+	if !ok {
+		t.Fatalf("agnes img2img must carry extra_body map, got %T (%v)", payload["extra_body"], payload["extra_body"])
+	}
+	if extra["response_format"] != "b64_json" {
+		t.Fatalf("extra_body.response_format = %v, want b64_json", extra["response_format"])
+	}
+	gotRefs, ok := extra["image"].([]string)
+	if !ok || len(gotRefs) != 2 || gotRefs[0] != refs[0] || gotRefs[1] != refs[1] {
+		t.Fatalf("extra_body.image = %#v, want %#v", extra["image"], refs)
+	}
+}
+
+func TestGenerateImageAgnesHTTPPayloadEndToEnd(t *testing.T) {
+	var gotBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		gotBody = nil
+		_ = json.Unmarshal(body, &gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{{"b64_json": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="}},
+		})
+	}))
+	defer server.Close()
+
+	s := &marketingService{
+		client:  server.Client(),
+		baseURL: server.URL,
+		model:   "agnes-image-2.1-flash",
+		size:    "1024x1024",
+	}
+
+	// 文生图
+	if _, err := s.GenerateImage(context.Background(), types.MarketingImageInput{
+		Prompt: "brand launch banner", Size: "1k", Ratio: "16:9",
+	}); err != nil {
+		t.Fatalf("agnes t2i failed: %v", err)
+	}
+	if _, exists := gotBody["response_format"]; exists {
+		t.Fatalf("agnes t2i sent forbidden top-level response_format: %v", gotBody)
+	}
+	if gotBody["return_base64"] != true {
+		t.Fatalf("agnes t2i return_base64 = %v, want true", gotBody["return_base64"])
+	}
+	if _, exists := gotBody["extra_body"]; exists {
+		t.Fatalf("agnes t2i should not send extra_body: %v", gotBody)
+	}
+
+	// 图生图 / 多图合成
+	if _, err := s.GenerateImage(context.Background(), types.MarketingImageInput{
+		Prompt:          "remix both references",
+		Size:            "1K",
+		Ratio:           "3:4",
+		ReferenceImages: []string{"data:image/png;base64,AAAA", "data:image/png;base64,BBBB"},
+	}); err != nil {
+		t.Fatalf("agnes img2img failed: %v", err)
+	}
+	for _, forbidden := range []string{"response_format", "image", "return_base64", "tags", "n"} {
+		if _, exists := gotBody[forbidden]; exists {
+			t.Fatalf("agnes img2img sent forbidden top-level %q: %v", forbidden, gotBody)
+		}
+	}
+	extra, ok := gotBody["extra_body"].(map[string]any)
+	if !ok {
+		t.Fatalf("agnes img2img missing extra_body: %v", gotBody)
+	}
+	if extra["response_format"] != "b64_json" {
+		t.Fatalf("extra_body.response_format = %v, want b64_json", extra["response_format"])
+	}
+	if imgs, ok := extra["image"].([]any); !ok || len(imgs) != 2 || imgs[0] != "data:image/png;base64,AAAA" || imgs[1] != "data:image/png;base64,BBBB" {
+		t.Fatalf("extra_body.image = %v", extra["image"])
+	}
+}
+
+func TestGenerateImageRatioDefaultTierAndExactSizeConflict(t *testing.T) {
+	var gotBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		gotBody = nil
+		_ = json.Unmarshal(body, &gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{{"b64_json": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="}},
+		})
+	}))
+	defer server.Close()
+
+	s := &marketingService{
+		client:  server.Client(),
+		baseURL: server.URL,
+		model:   "agnes-image-2.1-flash",
+		size:    "1024x1024",
+	}
+
+	// size="" + ratio="16:9" -> 默认非档位尺寸时自动切 1K，并保留 ratio="16:9"
+	res, err := s.GenerateImage(context.Background(), types.MarketingImageInput{
+		Prompt: "wide launch hero",
+		Ratio:  "16:9",
+	})
+	if err != nil {
+		t.Fatalf("GenerateImage(ratio only): %v", err)
+	}
+	if gotBody["size"] != "1K" {
+		t.Fatalf("expected size=1K when only ratio is supplied, got %v", gotBody["size"])
+	}
+	if gotBody["ratio"] != "16:9" {
+		t.Fatalf("expected ratio=16:9, got %v", gotBody["ratio"])
+	}
+	if res.Size != "1K" || res.Ratio != "16:9" {
+		t.Fatalf("result size=%q ratio=%q, want 1K / 16:9", res.Size, res.Ratio)
+	}
+
+	// size="1024x768" + ratio="16:9" -> 精确 WxH 尺寸下省略 ratio，避免参数冲突
+	res2, err := s.GenerateImage(context.Background(), types.MarketingImageInput{
+		Prompt: "exact pixel banner",
+		Size:   "1024x768",
+		Ratio:  "16:9",
+	})
+	if err != nil {
+		t.Fatalf("GenerateImage(exact size + ratio): %v", err)
+	}
+	if gotBody["size"] != "1024x768" {
+		t.Fatalf("expected size=1024x768, got %v", gotBody["size"])
+	}
+	if _, exists := gotBody["ratio"]; exists {
+		t.Fatalf("exact WxH size must omit ratio from payload, got %v", gotBody)
+	}
+	if res2.Size != "1024x768" || res2.Ratio != "" {
+		t.Fatalf("result size=%q ratio=%q, want 1024x768 / empty ratio", res2.Size, res2.Ratio)
 	}
 }
 

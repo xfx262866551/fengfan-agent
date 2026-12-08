@@ -249,6 +249,7 @@
         :artifacts="sessionArtifacts" :artifacts-collecting="sessionArtifactsCollecting"
         @artifact-deleted="handleArtifactDeleted" />
     <CanvasPanel v-if="!embeddedMode" />
+    <CanvasPanel v-else-if="shouldRenderEmbeddedCanvas" embedded />
     <t-dialog v-model:visible="workOutputVisible" :header="viewingWorkTitle" :footer="false" width="720px">
         <BackgroundWorkResults v-if="workOutputVisible && viewingWorkId && session_id" :session-id="String(session_id)"
             :work-id="viewingWorkId" />
@@ -348,17 +349,6 @@ function openCanvas() {
     sandboxPanel.close();
     canvas.open();
 }
-
-// 任务81/A70：画布「继续改」→ 在输入框预填改图提示，由 agent 用
-// reference_image="last" 接住走图生图（能力门控在 CanvasPanel）。
-watch(
-    () => canvas.editRequest,
-    (n) => {
-        if (!n) return;
-        inputFieldRef.value?.prefill?.(t('chat.canvas.continueEditPrompt'));
-        inputFieldRef.value?.focusInput?.();
-    },
-);
 
 const props = defineProps({
     session_id: { type: String, default: '' },
@@ -530,6 +520,58 @@ watch(promptDock.prompts, prompts => { childTabs.attention.value = prompts.lengt
 
 // The answer the user asked the assistant about, until they leave the session.
 const assistant = useAssistantStore();
+
+// 任务81/A70 + 嵌入态风帆助手画布闭环：
+// 1. 嵌入态（3D 办公室等非主对话路由）打开助手且画布有当前会话产物时挂载浮层画布；
+// 2. 点击「继续改」按会话归属回填并聚焦对应输入框，由 agent 用 reference_image="last" 走图生图。
+const shouldRenderEmbeddedCanvas = computed(() => {
+    if (!props.embeddedMode || !assistant.visible) return false;
+    if (route.name === 'chat') return false;
+    if (!canvas.content) return false;
+    const ownerSid = String(canvas.content.artifactRef?.sessionId || canvas.activeSessionId || '');
+    const currentSid = String(session_id.value || '');
+    if (ownerSid && currentSid && ownerSid !== currentSid) return false;
+    return true;
+});
+
+watch(
+    () => assistant.visible,
+    (visible) => {
+        if (!props.embeddedMode || visible || route.name === 'chat') return;
+        if (!canvas.visible) return;
+        const ownerSid = String(canvas.content?.artifactRef?.sessionId || canvas.activeSessionId || '');
+        const currentSid = String(session_id.value || '');
+        if (!ownerSid || !currentSid || ownerSid === currentSid) {
+            canvas.close();
+        }
+    },
+);
+
+watch(
+    () => canvas.editRequest,
+    (n) => {
+        if (!n) return;
+        const targetSessionId = String(
+            canvas.content?.artifactRef?.sessionId || canvas.activeSessionId || '',
+        );
+        const currentSessionId = String(session_id.value || '');
+        if (targetSessionId && currentSessionId && targetSessionId !== currentSessionId) {
+            return;
+        }
+        if (props.embeddedMode && !assistant.visible) {
+            return;
+        }
+        inputFieldRef.value?.prefill?.(t('chat.canvas.continueEditPrompt'));
+        inputFieldRef.value?.focusInput?.();
+        if (
+            props.embeddedMode &&
+            typeof document !== 'undefined' &&
+            !document.documentElement.classList.contains('has-assistant-dock')
+        ) {
+            canvas.close();
+        }
+    },
+);
 
 /**
  * 任务191/A102（P1-5）：独立主聊天页的页面上下文与访问级别。

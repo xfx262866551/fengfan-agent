@@ -1076,7 +1076,9 @@ func (h *AgentStreamHandler) handleComplete(ctx context.Context, evt event.Event
 		// them through the same message-owned artifact path as local files, even
 		// without a sandbox.
 		delegated, _ := data.Artifacts.(types.MessageArtifacts)
-		delegated = mergeArtifactLists(delegated.Live(), toolArtifacts.Live())
+		// Built-in tool artifacts were persisted during execution starting at position 0;
+		// keep them ahead of delegated/sandbox artifacts so download indexes remain stable.
+		delegated = mergeArtifactLists(toolArtifacts.Live(), delegated.Live())
 		h.assistantMessage.Artifacts = mergeArtifactLists(h.assistantMessage.Artifacts, delegated)
 		h.bindArtifactsToMessage(context.WithoutCancel(h.ctx), h.assistantMessageID, delegated)
 

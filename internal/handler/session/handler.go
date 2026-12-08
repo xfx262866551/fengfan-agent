@@ -94,6 +94,35 @@ type Handler struct {
 	// 模型调用之前就失败（例如未配置聊天模型），那也要留下"有人尝试过"的痕迹。
 	audit         interfaces.AuditLogService
 	budgetService *service.BudgetQuotaService
+	// docWorkflowGate enforces approval checks before downloading workflow-backed
+	// artifacts (tool://submit_document_workflow/<id>.md), preventing unapproved
+	// drafts from bypassing ExportDocumentWorkflow's 409 gate.
+	docWorkflowGate DocumentWorkflowDownloadGate
+	// imageCacheInvalidator clears the in-memory marketing last-image cache for a
+	// session when an image artifact is deleted so reference_image="last" cannot
+	// read back deleted bytes.
+	imageCacheInvalidator func(sessionID string)
+}
+
+// DocumentWorkflowDownloadGate is the narrow interface satisfied by
+// service.DocumentWorkflowService for enforcing human approval on workflow
+// artifact downloads.
+type DocumentWorkflowDownloadGate interface {
+	Export(ctx context.Context, id string) (*types.DocumentWorkflowVersion, error)
+}
+
+// SetDocumentWorkflowGate wires the approval gate for workflow-backed artifact downloads.
+func (h *Handler) SetDocumentWorkflowGate(gate DocumentWorkflowDownloadGate) {
+	if h != nil {
+		h.docWorkflowGate = gate
+	}
+}
+
+// SetImageCacheInvalidator wires the session last-image cache invalidator invoked on image delete.
+func (h *Handler) SetImageCacheInvalidator(fn func(sessionID string)) {
+	if h != nil {
+		h.imageCacheInvalidator = fn
+	}
 }
 
 // NewHandler creates a new instance of Handler with all necessary dependencies

@@ -45,6 +45,11 @@ func TestImageGenModelAutoCreatesDefaultPoolAndPromotesDefault(t *testing.T) {
 	}
 	require.NoError(t, svc.CreateModel(ctx, m1))
 	require.NotEmpty(t, m1.ID)
+	assert.True(t, m1.IsDefault, "首个出图模型自动入默认池时应同步标记 is_default=true")
+	persistedM1, err := modelRepo.GetByID(ctx, 1, m1.ID)
+	require.NoError(t, err)
+	require.NotNil(t, persistedM1)
+	assert.True(t, persistedM1.IsDefault, "is_default=true 必须已落库")
 
 	// 首个出图模型自动创建默认出图模型池并入池，保证 Skill/Canvas 立即可出图。
 	defPool, err := poolRepo.GetDefault(ctx, 1, types.ModelTypeImageGen)
@@ -61,7 +66,7 @@ func TestImageGenModelAutoCreatesDefaultPoolAndPromotesDefault(t *testing.T) {
 	assert.Equal(t, 10, members[0].Priority)
 	assert.True(t, members[0].Enabled)
 
-	// 第二个出图模型创建时，默认池已有启用成员，不静默劫持流量。
+	// 第二个出图模型创建时，默认池已有启用成员，不静默劫持流量也不篡改默认标记。
 	m2 := &types.Model{
 		Name:   "flux-pro",
 		Type:   types.ModelTypeImageGen,
@@ -73,6 +78,7 @@ func TestImageGenModelAutoCreatesDefaultPoolAndPromotesDefault(t *testing.T) {
 		},
 	}
 	require.NoError(t, svc.CreateModel(ctx, m2))
+	assert.False(t, m2.IsDefault, "第二个出图模型创建时不应自动标记默认")
 	members, err = poolRepo.Members(ctx, defPool.ID)
 	require.NoError(t, err)
 	require.Len(t, members, 1)

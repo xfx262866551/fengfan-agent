@@ -91,9 +91,45 @@ func TestAssistantExcludedFromMessageSearchAndArtifactLibrary(t *testing.T) {
 	owned, err := repo.OwnedSessionIDs(ctx, 1, "alice", ids)
 	require.NoError(t, err)
 	require.Equal(t, map[string]bool{ids[0]: true}, owned)
+
+	// 产物库对齐统一工作区历史：包含本人普通对话、风帆助手会话与定时自动化会话产物，
+	// 但严格按 owner 隔离——他人及无 owner 的 assistant/automation 会话产物绝不可见。
+	myAutomation := createSession(t, db, &types.Session{TenantID: 1, UserID: "alice", Kind: types.SessionKindAutomation})
+	_, err = repo.CreateMessage(ctx, &types.Message{
+		SessionID: myAutomation, Role: "assistant", Content: "daily report",
+		Artifacts: types.MessageArtifacts{testArtifact("daily.md", "/w/daily.md", time.Now())},
+	})
+	require.NoError(t, err)
+
+	bobsAssistant := createSession(t, db, &types.Session{TenantID: 1, UserID: "bob", Kind: types.SessionKindAssistant})
+	bobsAutomation := createSession(t, db, &types.Session{TenantID: 1, UserID: "bob", Kind: types.SessionKindAutomation})
+	unownedAssistant := createSession(t, db, &types.Session{TenantID: 1, Kind: types.SessionKindAssistant})
+	for _, sid := range []string{bobsAssistant, bobsAutomation, unownedAssistant} {
+		_, err := repo.CreateMessage(ctx, &types.Message{
+			SessionID: sid, Role: "assistant", Content: "private",
+			Artifacts: types.MessageArtifacts{testArtifact("secret.png", "/w/secret.png", time.Now())},
+		})
+		require.NoError(t, err)
+	}
+
 	artifacts, total, err := repo.ListArtifactLibrary(ctx, &types.ArtifactLibraryQuery{TenantID: 1, UserID: "alice"})
 	require.NoError(t, err)
-	require.EqualValues(t, 1, total)
-	require.Len(t, artifacts, 1)
-	require.Equal(t, ids[0], artifacts[0].SessionID)
+	require.EqualValues(t, 3, total)
+	require.Len(t, artifacts, 3)
+	gotKinds := map[string]string{}
+	for _, a := range artifacts {
+		gotKinds[a.SessionID] = a.SessionKind
+	}
+	require.Equal(t, map[string]string{
+		ids[0]:       "",
+		ids[1]:       types.SessionKindAssistant,
+		myAutomation: types.SessionKindAutomation,
+	}, gotKinds, "caller must see ordinary, own assistant, and own automation artifacts with session_kind")
+
+	// 无调用者身份（匿名/系统查询）不得暴露任何 assistant/automation 会话产物。
+	anonArtifacts, anonTotal, err := repo.ListArtifactLibrary(ctx, &types.ArtifactLibraryQuery{TenantID: 1})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, anonTotal)
+	require.Len(t, anonArtifacts, 1)
+	require.Equal(t, ids[0], anonArtifacts[0].SessionID)
 }

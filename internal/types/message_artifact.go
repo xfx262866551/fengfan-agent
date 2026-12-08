@@ -127,6 +127,7 @@ type ArtifactLibraryQuery struct {
 type ArtifactLibraryItem struct {
 	SessionID    string    `json:"session_id"    gorm:"column:session_id" extensions:"x-agent"`
 	SessionTitle string    `json:"session_title" gorm:"column:session_title" extensions:"x-agent"`
+	SessionKind  string    `json:"session_kind,omitempty" gorm:"column:session_kind" extensions:"x-agent"`
 	MessageID    string    `json:"message_id"    gorm:"column:message_id" extensions:"x-agent"`
 	Index        int       `json:"index"         gorm:"column:position" extensions:"x-agent"`
 	URL          string    `json:"-"             gorm:"column:url"`

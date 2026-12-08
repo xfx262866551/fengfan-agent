@@ -29,6 +29,9 @@ var persistStripFieldsByTool = map[string][]string{
 	// 公文流转（任务122/136）：实时 SSE 需要 content 推入右侧画布供一键提交审批，
 	// 会话历史不重复存完整正文，保留 workflow_id / title / status / summary 等回放元数据。
 	ToolSubmitDocumentWorkflow: {"content", "tool_artifact"},
+	// 问数 CSV 与可视化工作流报告：剥离服务端内部 tool_artifact，避免物理路径泄露。
+	ToolQueryExternalDB:  {"tool_artifact"},
+	ToolRunAgentWorkflow: {"tool_artifact"},
 }
 
 // clientStripFieldsByTool is the lighter omit list for live SSE. The UI
@@ -45,6 +48,8 @@ var clientStripFieldsByTool = map[string][]string{
 	ToolGenerateMarketingImage: {"tool_artifact"},
 	// 公文流转（任务122/136）：活流保留 content 推入画布与一键提审，仅剥离内部 artifact 对象。
 	ToolSubmitDocumentWorkflow: {"tool_artifact"},
+	ToolQueryExternalDB:        {"tool_artifact"},
+	ToolRunAgentWorkflow:       {"tool_artifact"},
 }
 
 const historicalSandboxOutputChars = 4 * 1024

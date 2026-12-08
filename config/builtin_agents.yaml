@@ -311,6 +311,11 @@ builtin_agents:
       kb_selection_mode: "all"
       retrieve_kb_only_when_mentioned: false
       retain_retrieval_history: true
+      # Only enable the pure-instruction marketing-image skill; sandbox shell_exec
+      # remains blocked for builtin-weknora-assistant in registerSandboxShellIfAllowed.
+      skills_selection_mode: "selected"
+      selected_skills:
+        - "marketing-image"
       # find_operations / run_operation and search_weknora_docs /
       # read_weknora_doc are not listed: they are granted to this agent by ID
       # at run time (types.GrantsOperationCatalog, types.GrantsProductDocs) and
@@ -330,6 +335,7 @@ builtin_agents:
         - "wiki_flag_issue"
         - "wiki_read_issue"
         - "wiki_update_issue"
+        - "generate_marketing_image"
       # web_search / web_fetch let it find a skill's or MCP service's source
       # from a description. They follow this switch rather than allowed_tools,
       # and web_search still needs a provider configured in the workspace.

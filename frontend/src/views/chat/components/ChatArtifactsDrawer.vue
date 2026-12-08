@@ -38,7 +38,7 @@
         :class="{ 'chat-artifacts-drawer--preview': !!previewItem, 'chat-artifacts-drawer--resizing': previewResizing }"
         placement="right"
         :size="drawerSize"
-        :z-index="2000"
+        :z-index="2460"
         attach="body"
         :footer="false"
         :close-btn="true"
@@ -593,7 +593,7 @@ onUnmounted(() => {
 .artifact-preview-resize-overlay {
     position: fixed;
     inset: 0;
-    z-index: 2001;
+    z-index: 2461;
     cursor: col-resize;
 }
 
@@ -603,8 +603,8 @@ onUnmounted(() => {
     bottom: 0;
     width: 12px;
     margin-left: -6px;
-    // This drawer belongs to the conversation and overlays the assistant too.
-    z-index: 2002;
+    // Above floating assistant (2400) & embedded canvas (2450), below TDesign dialogs (2500).
+    z-index: 2462;
     cursor: col-resize;
     display: flex;
     align-items: center;

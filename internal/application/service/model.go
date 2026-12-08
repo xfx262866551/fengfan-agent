@@ -1048,6 +1048,26 @@ func (s *modelService) ensureDefaultImageGenPoolMember(
 			Enabled:  true,
 		}); err != nil {
 			logger.Warnf(ctx, "imagegen auto-pool enroll failed for model %s: %v", model.ID, err)
+			return
+		}
+		// 首次自动入默认池且同类型暂无其他默认模型时，同步落库 is_default=true，
+		// 使「模型管理 → 出图」卡片直接点亮「默认」徽标。
+		if !model.IsDefault && s.repo != nil {
+			if siblings, listErr := s.repo.List(ctx, model.TenantID, types.ModelTypeImageGen, ""); listErr == nil {
+				hasOtherDefault := false
+				for _, sib := range siblings {
+					if sib != nil && sib.ID != model.ID && sib.IsDefault {
+						hasOtherDefault = true
+						break
+					}
+				}
+				if !hasOtherDefault {
+					model.IsDefault = true
+					if updErr := s.repo.Update(ctx, model); updErr != nil {
+						logger.Warnf(ctx, "imagegen auto-default mark failed for model %s: %v", model.ID, updErr)
+					}
+				}
+			}
 		}
 	}
 }

@@ -277,6 +277,7 @@ func TestQueryExternalDBPersistsColumnsAndRowsForCanvasReplay(t *testing.T) {
 type stubToolArtifactCatalog struct {
 	interfaces.ResourceCatalog
 	registered map[string]string
+	metas      map[string]interfaces.ResourceRegistration
 	bound      []struct {
 		ref      string
 		ownerTyp string
@@ -286,13 +287,17 @@ type stubToolArtifactCatalog struct {
 }
 
 func (c *stubToolArtifactCatalog) Register(
-	_ context.Context, _ uint64, physicalPath string, _ interfaces.ResourceRegistration,
+	_ context.Context, _ uint64, physicalPath string, meta interfaces.ResourceRegistration,
 ) (string, error) {
 	if c.registered == nil {
 		c.registered = make(map[string]string)
 	}
+	if c.metas == nil {
+		c.metas = make(map[string]interfaces.ResourceRegistration)
+	}
 	ref := types.BuildResourcePath(strings.Repeat("c", types.ResourceHandleLength))
 	c.registered[ref] = physicalPath
+	c.metas[ref] = meta
 	return ref, nil
 }
 
@@ -300,7 +305,12 @@ func (c *stubToolArtifactCatalog) ResolvePath(
 	_ context.Context, value string,
 ) (string, *types.StoredResource, error) {
 	if physical, ok := c.registered[value]; ok {
-		return physical, &types.StoredResource{Handle: strings.TrimPrefix(value, "resource://"), PhysicalPath: physical}, nil
+		meta := c.metas[value]
+		return physical, &types.StoredResource{
+			Handle:           strings.TrimPrefix(value, "resource://"),
+			PhysicalPath:     physical,
+			StorageBackendID: meta.StorageBackendID,
+		}, nil
 	}
 	return value, nil, nil
 }
@@ -391,4 +401,167 @@ func TestDocumentWorkflowToolStripsKBTagsPreservingMarkdownAndKbd(t *testing.T) 
 	_ = rc.Close()
 	require.NoError(t, err)
 	require.Equal(t, expectedClean, string(savedBytes))
+}
+
+func TestPersistArtifactRoutesToTenantStorageBackendAndLoadsBack(t *testing.T) {
+	db := setupArtifactTestDB(t)
+	defaultFS := newMemFileService()
+	tenantFS := newMemFileService()
+	catalog := &stubToolArtifactCatalog{}
+
+	var resolvedBackends []string
+	persister := NewDBToolArtifactPersister(defaultFS, db).
+		WithResourceCatalog(catalog).
+		WithFileServiceResolver(func(_ context.Context, tenantID uint64, preferredBackendID string) (interfaces.FileService, string, error) {
+			resolvedBackends = append(resolvedBackends, fmt.Sprintf("%d:%s", tenantID, preferredBackendID))
+			if tenantID == 99 {
+				return tenantFS, "minio-tenant-99", nil
+			}
+			return defaultFS, "", nil
+		})
+
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(99))
+	ctx = WithToolExecContext(ctx, &ToolExecContext{
+		SessionID:          "sess-tenant-store",
+		AssistantMessageID: "msg-tenant-store",
+	})
+
+	png := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
+	art, err := persister.PersistArtifact(ctx, ToolArtifactPersistInput{
+		FileName: "custom.png",
+		FileType: ".png",
+		Data:     png,
+	})
+	require.NoError(t, err)
+	require.Empty(t, defaultFS.files, "default storage must stay untouched when tenant backend is configured")
+	require.Len(t, tenantFS.files, 1, "bytes must land on tenant storage backend")
+	require.Equal(t, "minio-tenant-99", catalog.metas[art.URL].StorageBackendID)
+
+	dataURI, _, err := persister.LoadLastSessionImage(ctx, "sess-tenant-store")
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(dataURI, "data:image/png;base64,"))
+	require.Contains(t, resolvedBackends, "99:minio-tenant-99")
+}
+
+type stubExternalDBRunner struct {
+	res *ExternalDBRunResult
+}
+
+func (s stubExternalDBRunner) RunQuery(
+	_ context.Context, _ uint64, _, _, _ string,
+) (*ExternalDBRunResult, error) {
+	return s.res, nil
+}
+
+func TestQueryExternalDBToolPersistsSanitizedCSVArtifact(t *testing.T) {
+	db := setupArtifactTestDB(t)
+	fs := newMemFileService()
+	persister := NewDBToolArtifactPersister(fs, db)
+
+	tool := NewExternalDBQueryTool(stubExternalDBRunner{
+		res: &ExternalDBRunResult{
+			DataSourceName: "OA 只读库",
+			Tables:         []string{"oa_expense"},
+			RowCount:       2,
+			Columns:        []string{"部门", "公式测试"},
+			Rows:           [][]string{{"研发部", "=SUM(A1:A2)"}, {"市场部", "1200"}},
+		},
+	}).WithArtifactPersister(persister)
+
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(42))
+	ctx = context.WithValue(ctx, types.UserIDContextKey, "u1")
+	ctx = WithToolExecContext(ctx, &ToolExecContext{
+		SessionID:          "sess-csv-1",
+		AssistantMessageID: "msg-csv-1",
+	})
+
+	args, _ := json.Marshal(ExternalDBQueryInput{Question: "各部门报销汇总"})
+	res, err := tool.Execute(ctx, args)
+	require.NoError(t, err)
+	require.True(t, res.Success)
+
+	artifactURL, _ := res.Data["artifact_url"].(string)
+	require.NotEmpty(t, artifactURL)
+	fileName, _ := res.Data["artifact_file_name"].(string)
+	require.True(t, strings.HasSuffix(fileName, ".csv"))
+
+	rc, err := fs.GetFile(ctx, artifactURL)
+	require.NoError(t, err)
+	rawCSV, err := io.ReadAll(rc)
+	_ = rc.Close()
+	require.NoError(t, err)
+	require.True(t, bytes.HasPrefix(rawCSV, []byte{0xEF, 0xBB, 0xBF}), "CSV must include UTF-8 BOM")
+	require.Contains(t, string(rawCSV), "'=SUM(A1:A2)", "CSV formula cell must be neutralized")
+
+	sanitized := SanitizeToolDataForClient(ToolQueryExternalDB, res.Data)
+	_, leaked := sanitized["tool_artifact"]
+	require.False(t, leaked, "client payload must strip internal tool_artifact")
+}
+
+type stubAgentWorkflowRunner struct {
+	run *AgentWorkflowRunSummary
+}
+
+func (s stubAgentWorkflowRunner) ListPublishedWorkflowsForTool(_ context.Context) ([]AgentWorkflowSummary, error) {
+	return nil, nil
+}
+
+func (s stubAgentWorkflowRunner) RunWorkflowForTool(
+	_ context.Context, _ string, _ map[string]any,
+) (*AgentWorkflowRunSummary, error) {
+	return s.run, nil
+}
+
+func TestAgentWorkflowToolPersistsMarkdownReportArtifact(t *testing.T) {
+	db := setupArtifactTestDB(t)
+	fs := newMemFileService()
+	persister := NewDBToolArtifactPersister(fs, db)
+
+	tool := NewAgentWorkflowTool(stubAgentWorkflowRunner{
+		run: &AgentWorkflowRunSummary{
+			RunID:        "run-42",
+			WorkflowID:   "wf-42",
+			WorkflowName: "合规巡检日报",
+			Status:       types.WorkflowRunCompleted,
+			Output:       map[string]any{"summary": "巡检通过，0 条高危异常"},
+		},
+	}).WithArtifactPersister(persister)
+
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(42))
+	ctx = WithToolExecContext(ctx, &ToolExecContext{
+		SessionID:          "sess-wf-1",
+		AssistantMessageID: "msg-wf-1",
+	})
+
+	args, _ := json.Marshal(AgentWorkflowToolInput{Action: "run", WorkflowID: "wf-42"})
+	res, err := tool.Execute(ctx, args)
+	require.NoError(t, err)
+	require.True(t, res.Success)
+
+	artifactURL, _ := res.Data["artifact_url"].(string)
+	require.NotEmpty(t, artifactURL)
+	rc, err := fs.GetFile(ctx, artifactURL)
+	require.NoError(t, err)
+	md, err := io.ReadAll(rc)
+	_ = rc.Close()
+	require.NoError(t, err)
+	require.Contains(t, string(md), "# 合规巡检日报")
+	require.Contains(t, string(md), "巡检通过，0 条高危异常")
+
+	sanitized := SanitizeToolDataForPersist(ToolRunAgentWorkflow, res.Data)
+	_, leaked := sanitized["tool_artifact"]
+	require.False(t, leaked, "persisted payload must strip internal tool_artifact")
+}
+
+func TestLastImageCacheDeleteInvalidatesSession(t *testing.T) {
+	cache := NewLastImageCache()
+	cache.put("sess-del-1", "data:image/png;base64,AAAA", "1K")
+	cache.put("sess-keep-2", "data:image/png;base64,BBBB", "1K")
+
+	cache.Delete("sess-del-1")
+	_, ok := cache.get("sess-del-1")
+	require.False(t, ok, "deleted session must be evicted from LastImageCache")
+	entry, ok := cache.get("sess-keep-2")
+	require.True(t, ok)
+	require.Equal(t, "data:image/png;base64,BBBB", entry.dataURI)
 }

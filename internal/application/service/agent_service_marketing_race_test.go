@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/agent/tools"
+	"github.com/Tencent/WeKnora/internal/application/repository"
+	"github.com/Tencent/WeKnora/internal/models/pool"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/require"
 )
@@ -69,4 +71,57 @@ func TestAgentServiceMarketingImageLastConcurrentNoRace(t *testing.T) {
 	for i := 1; i < workers; i++ {
 		require.Same(t, caches[0], caches[i], "all concurrent callers must share the exact same LastImageCache instance")
 	}
+}
+
+// TestRegisterToolsDynamicallyTracksMarketingImagePoolAvailability 验证任务 D：
+// 未配 env 且无默认 ImageGen 模型池时，即使 allowed_tools 包含 generate_marketing_image
+// 也不注册；一旦通过模型服务创建出图模型自动入默认池，下一次会话无需重启即可动态注册。
+func TestRegisterToolsDynamicallyTracksMarketingImagePoolAvailability(t *testing.T) {
+	db := poolTestDBForService(t)
+	require.NoError(t, db.AutoMigrate(&types.Model{}))
+
+	modelRepo := repository.NewModelRepository(db)
+	poolRepo := repository.NewModelPoolRepository(db)
+	modelSvc := NewModelService(modelRepo, nil, nil, nil, nil, nil, poolRepo)
+
+	marketingSvc := &marketingService{
+		poolRepo:      poolRepo,
+		modelRepo:     modelRepo,
+		tenantService: &stubImageTenantSvc{rootID: 1},
+		health:        pool.NewMemoryHealth(),
+		alerter:       pool.NoopAlerter{},
+	}
+	agentSvc := &agentService{
+		marketingImage: marketingSvc,
+	}
+
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	cfg := &types.AgentConfig{
+		AllowedTools: []string{tools.ToolGenerateMarketingImage},
+	}
+
+	// 阶段 1：既无 env 也无默认出图池 → 动态隐藏工具
+	regBefore := tools.NewToolRegistry()
+	require.NoError(t, agentSvc.registerTools(ctx, regBefore, cfg, nil, nil, "sess-before"))
+	require.False(t, toolRegistered(regBefore, tools.ToolGenerateMarketingImage),
+		"generate_marketing_image must be withheld when neither env nor ImageGen pool is configured")
+
+	// 阶段 2：在 Web UI 路径创建出图模型并自动入默认池 → 无需重启，下一次会话立即动态注册
+	m := &types.Model{
+		Name:   "agnes-image-2.1-flash",
+		Type:   types.ModelTypeImageGen,
+		Source: types.ModelSourceRemote,
+		Parameters: types.ModelParameters{
+			BaseURL:  "https://apihub.agnes-ai.com/v1",
+			APIKey:   "sk-test-placeholder",
+			Provider: "generic",
+		},
+	}
+	require.NoError(t, modelSvc.CreateModel(ctx, m))
+	require.True(t, m.IsDefault)
+
+	regAfter := tools.NewToolRegistry()
+	require.NoError(t, agentSvc.registerTools(ctx, regAfter, cfg, nil, nil, "sess-after"))
+	require.True(t, toolRegistered(regAfter, tools.ToolGenerateMarketingImage),
+		"generate_marketing_image must be dynamically registered once default ImageGen pool has an enabled member")
 }

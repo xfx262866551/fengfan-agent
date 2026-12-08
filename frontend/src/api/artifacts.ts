@@ -9,6 +9,7 @@ import { del, get } from '@/utils/request'
 export interface ArtifactLibraryItem {
   session_id: string
   session_title: string
+  session_kind?: string
   message_id: string
   index: number
   /** `resource://<handle>` when the deployment runs a resource catalog. */

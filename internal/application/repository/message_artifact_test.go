@@ -266,3 +266,35 @@ func TestListArtifactLibraryScopesAndGroupsVersions(t *testing.T) {
 	require.Len(t, items, 1)
 	require.Equal(t, "report.pptx", items[0].FileName)
 }
+
+func TestWriteMessageArtifactsKeepsToolArtifactPositionsStable(t *testing.T) {
+	db := newArtifactTestDB(t)
+	repo := NewMessageRepository(db)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 8, 4, 0, 0, 0, time.UTC)
+
+	msg, err := repo.CreateMessage(ctx, &types.Message{
+		SessionID: "s-pos", RequestID: "r-pos", Role: "assistant",
+	})
+	require.NoError(t, err)
+
+	// 模拟工具执行期间直接写入 position=0 的内置工具产物（如生图）
+	require.NoError(t, db.Create(&types.MessageArtifactRecord{
+		ID: "row-tool-0", SessionID: "s-pos", MessageID: msg.ID, Position: 0,
+		URL: "resource://tool-img-0", FileName: "poster.png", FileType: ".png",
+		FileSize: 1024, SourcePath: "tool://generate_marketing_image/poster.png",
+		CreatedAt: now,
+	}).Error)
+
+	// 回合结束时沙箱/子智能体产物合并入 msg.Artifacts（即使传入列表把沙箱文件排在前面）
+	msg.Artifacts = types.MessageArtifacts{
+		testArtifact("sandbox.pptx", "/workspace/output/sandbox.pptx", now.Add(time.Second)),
+	}
+	require.NoError(t, repo.UpdateMessage(ctx, msg))
+
+	got, err := repo.GetMessage(ctx, "s-pos", msg.ID)
+	require.NoError(t, err)
+	require.Len(t, got.Artifacts, 2)
+	require.Equal(t, "poster.png", got.Artifacts[0].FileName, "already-persisted tool artifact must keep position 0")
+	require.Equal(t, "sandbox.pptx", got.Artifacts[1].FileName, "turn-end sandbox artifact must append after tool artifacts")
+}

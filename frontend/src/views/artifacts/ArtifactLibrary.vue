@@ -78,7 +78,13 @@
               @click="openPreview(item)"
             >
               <button type="button" class="artifact-open" :title="$t('artifactLibrary.preview')">
-                <ArtifactFileIcon :file-name="item.file_name" />
+                <img
+                  v-if="thumbnails[itemKey(item)]"
+                  class="artifact-thumb"
+                  :src="thumbnails[itemKey(item)]"
+                  :alt="item.file_name"
+                />
+                <ArtifactFileIcon v-else :file-name="item.file_name" />
                 <span class="artifact-body">
                   <span class="artifact-name" :title="item.file_name">{{ item.file_name }}</span>
                   <span class="artifact-meta">
@@ -233,6 +239,7 @@ import {
 import { formatArtifactDateTime, formatArtifactSize } from '@/utils/sessionArtifacts'
 import { resolveFilePreviewExt } from '@/utils/filePreview'
 import { useConfirmDelete } from '@/components/settings/useConfirmDelete'
+import { useAssistantStore } from '@/stores/assistant'
 import EmptyState from '@/components/EmptyState.vue'
 import ResourceIcon from '@/components/icons/ResourceIcon.vue'
 import DocumentPreview from '@/components/document-preview.vue'
@@ -245,6 +252,7 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const confirmDelete = useConfirmDelete()
+const assistantStore = useAssistantStore()
 
 const category = ref<ArtifactCategory>(parseArtifactCategory(route.query.type))
 const keyword = ref(typeof route.query.q === 'string' ? route.query.q : '')
@@ -255,6 +263,61 @@ const loading = ref(false)
 const loadError = ref(false)
 const downloading = reactive<Record<string, boolean>>({})
 const deleting = reactive<Record<string, boolean>>({})
+const thumbnails = reactive<Record<string, string>>({})
+const thumbnailTried = new Set<string>()
+const IMAGE_THUMB_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp'])
+
+function isImageThumbItem(item: ArtifactLibraryItem): boolean {
+  const ext = String(item.file_type || '').trim().toLowerCase()
+  if (IMAGE_THUMB_EXTS.has(ext)) return true
+  const name = String(item.file_name || '').trim().toLowerCase()
+  for (const candidate of IMAGE_THUMB_EXTS) {
+    if (name.endsWith(candidate)) return true
+  }
+  return false
+}
+
+function revokeThumbnails() {
+  for (const key of Object.keys(thumbnails)) {
+    const url = thumbnails[key]
+    if (url) URL.revokeObjectURL(url)
+    delete thumbnails[key]
+  }
+  thumbnailTried.clear()
+}
+
+function revokeThumbnail(key: string) {
+  const url = thumbnails[key]
+  if (url) URL.revokeObjectURL(url)
+  delete thumbnails[key]
+  thumbnailTried.delete(key)
+}
+
+async function hydrateImageThumbnails(rows: ArtifactLibraryItem[], runTicket: number) {
+  const queue = rows.filter((row) => isImageThumbItem(row) && !thumbnailTried.has(itemKey(row)))
+  if (!queue.length) return
+  const concurrency = 4
+  let cursor = 0
+  const worker = async () => {
+    while (cursor < queue.length) {
+      if (runTicket !== ticket) return
+      const item = queue[cursor++]
+      const key = itemKey(item)
+      if (thumbnailTried.has(key)) continue
+      thumbnailTried.add(key)
+      try {
+        const blob = await downloadArtifact(item.session_id, item.message_id, item.index)
+        if (runTicket !== ticket) return
+        if (blob && blob.size > 0) {
+          thumbnails[key] = URL.createObjectURL(blob)
+        }
+      } catch {
+        // Fallback silently to ArtifactFileIcon when thumbnail cannot be fetched.
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, () => worker()))
+}
 const previewItem = ref<ArtifactLibraryItem | null>(null)
 const previewVisible = ref(false)
 const previewActions = ref<HTMLElement | null>(null)
@@ -290,6 +353,7 @@ async function fetchPage(nextPage: number) {
     // appended page can overlap what is already shown. Drop the repeats rather
     // than rendering an item twice under the same key.
     if (nextPage === 1) {
+      revokeThumbnails()
       items.value = rows
     } else {
       const shown = new Set(items.value.map(itemKey))
@@ -297,6 +361,7 @@ async function fetchPage(nextPage: number) {
     }
     total.value = typeof res?.total === 'number' ? res.total : items.value.length
     page.value = nextPage
+    void hydrateImageThumbnails(rows, mine)
   } catch (err) {
     if (mine !== ticket) return
     console.error('[ArtifactLibrary] load failed:', err)
@@ -362,6 +427,11 @@ function openPreview(item: ArtifactLibraryItem) {
 
 function openSession(item: ArtifactLibraryItem) {
   previewVisible.value = false
+  if (item.session_kind === 'assistant') {
+    assistantStore.setSession(item.session_id)
+    assistantStore.open()
+    return
+  }
   void router.push(`/platform/chat/${item.session_id}`)
 }
 
@@ -387,9 +457,10 @@ async function handleDownload(item: ArtifactLibraryItem) {
     a.click()
     document.body.removeChild(a)
     setTimeout(() => URL.revokeObjectURL(url), 1000)
-  } catch (err) {
+  } catch (err: any) {
     console.error('[ArtifactLibrary] download failed:', err)
-    MessagePlugin.error(t('artifactLibrary.downloadFailed'))
+    const msg = typeof err?.message === 'string' && err.message.trim() ? err.message.trim() : ''
+    MessagePlugin.error(msg || t('artifactLibrary.downloadFailed'))
   } finally {
     downloading[key] = false
   }
@@ -427,6 +498,7 @@ async function performDelete(item: ArtifactLibraryItem) {
       items.value.splice(at, 1)
       total.value = Math.max(0, total.value - 1)
     }
+    revokeThumbnail(key)
     if (previewItem.value && itemKey(previewItem.value) === key) previewVisible.value = false
     MessagePlugin.success(t('artifactLibrary.deleted'))
   } catch (err) {
@@ -462,6 +534,7 @@ onBeforeUnmount(() => {
   observer?.disconnect()
   if (searchTimer) clearTimeout(searchTimer)
   ticket++
+  revokeThumbnails()
 })
 </script>
 
@@ -607,6 +680,16 @@ onBeforeUnmount(() => {
 .artifact-body {
   flex: 1;
   min-width: 0;
+}
+
+.artifact-thumb {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  object-fit: cover;
+  border-radius: var(--app-radius-sm);
+  border: 1px solid var(--td-component-stroke);
+  background: var(--td-bg-color-secondarycontainer);
 }
 
 .artifact-name {
