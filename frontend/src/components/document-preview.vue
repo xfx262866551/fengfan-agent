@@ -11,6 +11,7 @@ import 'highlight.js/styles/github.css';
 import 'katex/dist/katex.min.css';
 import { useI18n } from 'vue-i18n';
 import { sanitizeHTML, sanitizeMarkdownHTML, hydrateProtectedFileImages } from '@/utils/security';
+import { sanitizeDocxBlobBeforeRender, sanitizeDocxPreviewDom } from '@/utils/docxPreviewSanitizer';
 import { preparePptxPreview, isCompletePptxRender } from '@/utils/pptxPreview';
 import { findMarkdownSourceRange } from '@/utils/markdownSourceLocate';
 import { renderDocumentPreviewMarkdown } from '@/utils/documentPreviewMarkdown';
@@ -268,33 +269,12 @@ function getHighlightLang(ft: string): string {
   return resolveHighlightLang(ft);
 }
 
-function sanitizeDocxPreviewDom(root: HTMLElement): void {
-  root.querySelectorAll('script, iframe, object, embed, form, meta, base, link').forEach((el) => el.remove());
-  root.querySelectorAll('*').forEach((el) => {
-    for (const attr of Array.from(el.attributes)) {
-      const name = attr.name.toLowerCase();
-      if (name.startsWith('on') || name === 'srcdoc') {
-        el.removeAttribute(attr.name);
-        continue;
-      }
-      if (name === 'href' || name === 'xlink:href') {
-        const val = attr.value.trim();
-        if (val && !/^(https?:|mailto:|#)/i.test(val)) {
-          el.removeAttribute(attr.name);
-        } else if (el.tagName === 'A' && /^https?:/i.test(val)) {
-          el.setAttribute('target', '_blank');
-          el.setAttribute('rel', 'noopener noreferrer');
-        }
-      }
-    }
-  });
-}
-
 async function renderDocx(blob: Blob) {
   const { renderAsync } = await import('docx-preview');
   if (docxContainer.value) {
+    const safeBlob = await sanitizeDocxBlobBeforeRender(blob);
     const staging = document.createElement('div');
-    await renderAsync(blob, staging, undefined, {
+    await renderAsync(safeBlob, staging, undefined, {
       className: 'docx-preview-wrapper',
       inWrapper: true,
       ignoreWidth: false,
@@ -302,11 +282,12 @@ async function renderDocx(blob: Blob) {
       ignoreFonts: false,
       breakPages: true,
       ignoreLastRenderedPageBreak: true,
+      renderAltChunks: false,
       experimental: false,
       trimXmlDeclaration: true,
       useBase64URL: true,
     });
-    sanitizeDocxPreviewDom(staging);
+    sanitizeDocxPreviewDom(staging, '.docx-container');
     if (!docxContainer.value) return;
     docxContainer.value.innerHTML = '';
     while (staging.firstChild) {
