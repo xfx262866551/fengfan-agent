@@ -15,6 +15,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // 文档工作流服务（阶段2）：起草 → 人审 → 下发。
@@ -409,6 +410,9 @@ func (s *documentWorkflowService) writeVersion(
 		AuthorUserID: caller.UserID, CreatedAt: now,
 	}
 	if err := s.repo.WriteVersion(ctx, w, v); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("%w: the document changed or is under review", ErrDocInvalid)
+		}
 		return nil, err
 	}
 	if generate {
@@ -444,7 +448,6 @@ func (s *documentWorkflowService) Submit(
 		return nil, fmt.Errorf("%w: the draft is empty", ErrDocInvalid)
 	}
 	latest.Status = types.DocVersionInReview
-	w.Status = types.DocWorkflowInReview
 	ok, err := s.repo.SubmitVersion(ctx, w.TenantID, latest.ID)
 	if err != nil {
 		return nil, err
@@ -452,9 +455,10 @@ func (s *documentWorkflowService) Submit(
 	if !ok {
 		return nil, fmt.Errorf("%w: the version changed meanwhile", ErrDocInvalid)
 	}
-	if err := s.repo.Update(ctx, w); err != nil {
-		return nil, err
-	}
+	// SubmitVersion atomically transitions both document_workflow_versions and document_workflows
+	// inside a single CAS-guarded transaction; do NOT issue a second non-transactional repo.Update.
+	w.Status = types.DocWorkflowInReview
+	w.UpdatedAt = time.Now().UTC()
 	s.logAudit(ctx, w, types.AuditActionDocSubmitted, map[string]any{
 		"version": latest.Version, "author": latest.AuthorUserID,
 	})
@@ -509,17 +513,18 @@ func (s *documentWorkflowService) Review(
 		action = types.AuditActionDocApproved
 		w.Status = types.DocWorkflowApproved
 	}
+	now := time.Now().UTC()
 	ok, err := s.repo.ReviewVersion(ctx, w.TenantID, latest.ID, status,
-		caller.UserID, strings.TrimSpace(comment), time.Now())
+		caller.UserID, strings.TrimSpace(comment), now)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, fmt.Errorf("%w: the version changed meanwhile", ErrDocInvalid)
 	}
-	if err := s.repo.Update(ctx, w); err != nil {
-		return nil, err
-	}
+	// ReviewVersion atomically transitions both document_workflow_versions and document_workflows
+	// inside a single CAS-guarded transaction; do NOT issue a second non-transactional repo.Update.
+	w.UpdatedAt = now
 	s.logAudit(ctx, w, action, map[string]any{
 		"version": latest.Version, "reviewer": caller.UserID,
 		"comment": clipRunes(strings.TrimSpace(comment), 300),
@@ -548,6 +553,9 @@ func (s *documentWorkflowService) Publish(
 	}
 	w.Status = types.DocWorkflowPublished
 	if err := s.repo.Update(ctx, w); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrDocNotApproved
+		}
 		return nil, err
 	}
 	s.logAudit(ctx, w, types.AuditActionDocPublished, map[string]any{

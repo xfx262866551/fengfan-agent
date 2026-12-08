@@ -158,7 +158,8 @@ func (r *documentWorkflowRepository) SubmitVersion(
 			return nil
 		}
 		wRes := tx.Model(&types.DocumentWorkflow{}).
-			Where("id = ? AND tenant_id = ? AND current_version = ?", ver.WorkflowID, tenantID, ver.Version).
+			Where("id = ? AND tenant_id = ? AND current_version = ? AND status = ?",
+				ver.WorkflowID, tenantID, ver.Version, types.DocWorkflowDraft).
 			Updates(map[string]any{
 				"status":     types.DocWorkflowInReview,
 				"updated_at": time.Now().UTC(),
@@ -207,7 +208,8 @@ func (r *documentWorkflowRepository) ReviewVersion(
 			wfStatus = types.DocWorkflowApproved
 		}
 		wRes := tx.Model(&types.DocumentWorkflow{}).
-			Where("id = ? AND tenant_id = ? AND current_version = ?", ver.WorkflowID, tenantID, ver.Version).
+			Where("id = ? AND tenant_id = ? AND current_version = ? AND status = ?",
+				ver.WorkflowID, tenantID, ver.Version, types.DocWorkflowInReview).
 			Updates(map[string]any{
 				"status":     wfStatus,
 				"updated_at": time.Now().UTC(),

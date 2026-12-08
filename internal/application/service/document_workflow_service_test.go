@@ -365,3 +365,66 @@ func TestDocumentWorkflowExportBlockedWhileInReview(t *testing.T) {
 	_, err = svc.Export(admin, detail.Workflow.ID)
 	require.ErrorIs(t, err, ErrDocNotApproved)
 }
+
+type spyDocWorkflowRepo struct {
+	repository.DocumentWorkflowRepository
+	updateCalls  int
+	beforeUpdate func()
+}
+
+func (s *spyDocWorkflowRepo) Update(ctx context.Context, w *types.DocumentWorkflow) error {
+	s.updateCalls++
+	if s.beforeUpdate != nil {
+		s.beforeUpdate()
+	}
+	return s.DocumentWorkflowRepository.Update(ctx, w)
+}
+
+// P0-02 (GO-BIZ-3): Submit/Review must rely strictly on transactional SubmitVersion/ReviewVersion
+// without firing a second non-transactional repo.Update, and Publish CAS conflict maps to ErrDocNotApproved.
+func TestDocumentWorkflowSubmitReviewNoRedundantUpdateAndPublishCAS(t *testing.T) {
+	db, err := gorm.Open(
+		sqlite.Open(filepath.Join(t.TempDir(), "docwf-p002.db")+"?_busy_timeout=5000"),
+		&gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)},
+	)
+	require.NoError(t, err)
+	rawDB, _ := db.DB()
+	t.Cleanup(func() { _ = rawDB.Close() })
+	require.NoError(t, db.AutoMigrate(&types.DocumentWorkflow{}, &types.DocumentWorkflowVersion{}))
+
+	spy := &spyDocWorkflowRepo{DocumentWorkflowRepository: repository.NewDocumentWorkflowRepository(db)}
+	svc := NewDocumentWorkflowService(spy, nil, nil, nil)
+	author := docCtx(7, "author", types.TenantRoleOwner)
+	reviewer := docCtx(7, "reviewer", types.TenantRoleAdmin)
+
+	detail, err := svc.Create(author, types.DocumentWorkflowDraftInput{
+		Title: "安全规范", DocType: "gongwen", Content: "v1 正文",
+	})
+	require.NoError(t, err)
+	id := detail.Workflow.ID
+
+	subDetail, err := svc.Submit(author, id)
+	require.NoError(t, err)
+	require.Equal(t, types.DocWorkflowInReview, subDetail.Workflow.Status)
+	require.Equal(t, 0, spy.updateCalls, "Submit must not call redundant non-transactional repo.Update")
+
+	revDetail, err := svc.Review(reviewer, id, true, "同意")
+	require.NoError(t, err)
+	require.Equal(t, types.DocWorkflowApproved, revDetail.Workflow.Status)
+	require.Equal(t, 0, spy.updateCalls, "Review must not call redundant non-transactional repo.Update")
+
+	// Verify DB persisted status without repo.Update.
+	persisted, err := spy.Get(author, 7, id)
+	require.NoError(t, err)
+	require.Equal(t, types.DocWorkflowApproved, persisted.Status)
+
+	// Simulate a concurrent SaveDraft invalidating approval right before Publish updates DB.
+	spy.beforeUpdate = func() {
+		_ = db.Model(&types.DocumentWorkflow{}).
+			Where("id = ? AND tenant_id = ?", id, 7).
+			Update("status", types.DocWorkflowDraft).Error
+	}
+	_, err = svc.Publish(author, id)
+	require.ErrorIs(t, err, ErrDocNotApproved, "Publish CAS conflict must return ErrDocNotApproved (409)")
+	require.Equal(t, 1, spy.updateCalls)
+}
