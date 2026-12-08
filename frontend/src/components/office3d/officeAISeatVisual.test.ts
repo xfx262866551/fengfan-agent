@@ -187,10 +187,13 @@ test('品牌位图：替换与卸载时都必须 close（ImageBitmap 不会被 G
     /if \(token !== logoLoadToken\) \{[\s\S]{0,80}closeLogoBitmap\(bitmap\)/,
     '迟到的过期结果必须释放掉',
   )
-  const unmount = viewSource.slice(viewSource.indexOf('onBeforeUnmount('))
-  // 任务193 / 任务203：卸载钩子里解绑监听并置位 isComponentUnmounted 守卫，
-  // 释放语句因此后移。窗口放宽到 1000，断言仍限定在该钩子内部。
-  assert.match(unmount.slice(0, 1000), /swapLogoBitmap\(null\)/, '卸载时必须释放位图')
+  const unmountStart = viewSource.indexOf('onBeforeUnmount(')
+  const unmountEnd = viewSource.indexOf('\n})', unmountStart)
+  const unmount = unmountEnd > unmountStart
+    ? viewSource.slice(unmountStart, unmountEnd + 3)
+    : viewSource.slice(unmountStart, unmountStart + 1500)
+  // 任务193 / 任务203 / 任务232：限定在 onBeforeUnmount 闭合块内断言释放位图。
+  assert.match(unmount, /swapLogoBitmap\(null\)/, '卸载时必须释放位图')
 })
 
 test('2D 降级多楼层：传全楼层映射，不再让其他楼层显示 0 个房间', () => {
