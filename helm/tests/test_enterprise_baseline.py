@@ -100,6 +100,50 @@ class EnterpriseBaselineStaticTests(unittest.TestCase):
         self.assertNotIn("redis-cli -a", redis_tpl)
         self.assertIn('REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping | grep -q PONG', redis_tpl)
 
+    def test_infra4_networkpolicy_pdb_probes_and_grace_period_static(self) -> None:
+        values = yaml.safe_load((CHART / "values.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(values["app"]["terminationGracePeriodSeconds"], 60)
+        self.assertEqual(values["app"]["startupProbe"]["httpGet"]["path"], "/health")
+        self.assertFalse(values["networkPolicy"]["allowAllNamespacesFromIngress"])
+
+        np_tpl = (CHART / "templates" / "networkpolicy.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("{{- else if .Values.ingress.enabled }}\n        - namespaceSelector: {}", np_tpl)
+        self.assertIn("allowAllNamespacesFromIngress", np_tpl)
+        self.assertIn("ingressPodSelector", np_tpl)
+
+        pdb_tpl = (CHART / "templates" / "pdb.yaml").read_text(encoding="utf-8")
+        self.assertIn("(gt $replicas 1)", pdb_tpl)
+
+        app_tpl = (CHART / "templates" / "app.yaml").read_text(encoding="utf-8")
+        self.assertIn("terminationGracePeriodSeconds", app_tpl)
+        self.assertIn("startupProbe", app_tpl)
+
+        nginx_conf = (CHART.parent / "frontend" / "nginx.conf").read_text(encoding="utf-8")
+        self.assertIn("location = /api/v1/local-browser/internal", nginx_conf)
+        self.assertIn("location ^~ /api/v1/local-browser/internal/", nginx_conf)
+        self.assertIn("location = /api/v1/files/presigned", nginx_conf)
+        self.assertIn("location ^~ /api/v1/files/presigned/", nginx_conf)
+        presigned_block = nginx_conf[nginx_conf.index("location = /api/v1/files/presigned"):].split("\n    }", 1)[0]
+        self.assertIn("api_no_query", presigned_block)
+        presigned_prefix_block = nginx_conf[nginx_conf.index("location ^~ /api/v1/files/presigned/"):].split("\n    }", 1)[0]
+        self.assertIn("api_no_query", presigned_prefix_block)
+
+        ssl_nginx_conf = (CHART.parent / "deploy" / "nginx-ssl.conf.example").read_text(encoding="utf-8")
+        self.assertIn("location = /api/v1/local-browser/internal", ssl_nginx_conf)
+        self.assertIn("location ^~ /api/v1/local-browser/internal/", ssl_nginx_conf)
+        self.assertIn("location = /api/v1/files/presigned", ssl_nginx_conf)
+        self.assertIn("location ^~ /api/v1/files/presigned/", ssl_nginx_conf)
+
+        ingress_tpl = (CHART / "templates" / "ingress.yaml").read_text(encoding="utf-8")
+        self.assertIn("path: /api/v1/local-browser/internal/", ingress_tpl)
+
+        base_compose = yaml.safe_load((CHART.parent / "docker-compose.yml").read_text(encoding="utf-8"))
+        self.assertIn("stop_grace_period", base_compose["services"]["app"])
+
+        prod_compose_raw = (CHART.parent / "docker-compose.prod.yml").read_text(encoding="utf-8").replace("!override", "")
+        prod_compose = yaml.safe_load(prod_compose_raw)
+        self.assertIn("stop_grace_period", prod_compose["services"]["app"])
+
 
 @unittest.skipUnless(HELM_BIN, "helm CLI not installed on PATH")
 class EnterpriseBaselineRenderTests(unittest.TestCase):
@@ -194,7 +238,66 @@ class EnterpriseBaselineRenderTests(unittest.TestCase):
         self.assertEqual(skill_ing["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-body-size"], "321m")
 
         self.assertTrue(any(d["kind"] == "NetworkPolicy" for d in docs))
-        self.assertTrue(any(d["kind"] == "PodDisruptionBudget" for d in docs))
+        app_np = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "audit-weknora-app")
+        app_np_from = app_np["spec"]["ingress"][0]["from"]
+        # INFRA-4: Without explicit ingressNamespaceSelector, never open app:8080 to all namespaces.
+        self.assertNotIn({"namespaceSelector": {}}, app_np_from)
+
+        # INFRA-4: Single-replica components must not emit minAvailable=1 PDB (would block node drain).
+        self.assertFalse(any(d["kind"] == "PodDisruptionBudget" for d in docs))
+
+        # INFRA-4: App Deployment includes startupProbe and terminationGracePeriodSeconds >= 60.
+        self.assertEqual(app_dep["spec"]["template"]["spec"]["terminationGracePeriodSeconds"], 60)
+        self.assertEqual(
+            app_dep["spec"]["template"]["spec"]["containers"][0]["startupProbe"]["httpGet"]["path"],
+            "/health",
+        )
+
+        # Multi-replica PDB + combined ingressNamespaceSelector & ingressPodSelector (AND peer)
+        ha_docs = self.render_docs(
+            "--set", "app.replicaCount=2",
+            "--set", "dataFiles.persistence.enabled=false",
+            "--set", "ingress.enabled=true",
+            "--set", "networkPolicy.enabled=true",
+            "--set", "networkPolicy.ingressNamespaceSelector.matchLabels.name=ingress-nginx",
+            "--set", "networkPolicy.ingressPodSelector.matchLabels.app=ingress-nginx",
+            "--set", "podDisruptionBudget.enabled=true",
+        )
+        ha_pdbs = [d for d in ha_docs if d["kind"] == "PodDisruptionBudget"]
+        self.assertEqual([d["metadata"]["name"] for d in ha_pdbs], ["audit-weknora-app"])
+        ha_np = next(d for d in ha_docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "audit-weknora-app")
+        self.assertIn(
+            {
+                "namespaceSelector": {"matchLabels": {"name": "ingress-nginx"}},
+                "podSelector": {"matchLabels": {"app": "ingress-nginx"}},
+            },
+            ha_np["spec"]["ingress"][0]["from"],
+        )
+
+        # Same-namespace podSelector alone vs cross-namespace podSelector + allowAllNamespacesFromIngress=true
+        same_ns_docs = self.render_docs(
+            "--set", "app.replicaCount=0",
+            "--set", "ingress.enabled=true",
+            "--set", "networkPolicy.enabled=true",
+            "--set", "networkPolicy.ingressPodSelector.matchLabels.app=ingress-nginx",
+            "--set", "podDisruptionBudget.enabled=true",
+        )
+        self.assertFalse(any(d["kind"] == "PodDisruptionBudget" for d in same_ns_docs))
+        same_ns_np = next(d for d in same_ns_docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "audit-weknora-app")
+        self.assertIn({"podSelector": {"matchLabels": {"app": "ingress-nginx"}}}, same_ns_np["spec"]["ingress"][0]["from"])
+
+        cross_ns_docs = self.render_docs(
+            "--set", "ingress.enabled=true",
+            "--set", "networkPolicy.enabled=true",
+            "--set", "networkPolicy.allowAllNamespacesFromIngress=true",
+            "--set", "networkPolicy.ingressPodSelector.matchLabels.app=ingress-nginx",
+        )
+        cross_ns_np = next(d for d in cross_ns_docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "audit-weknora-app")
+        self.assertIn(
+            {"namespaceSelector": {}, "podSelector": {"matchLabels": {"app": "ingress-nginx"}}},
+            cross_ns_np["spec"]["ingress"][0]["from"],
+        )
+
         mig_job = next(d for d in docs if d["kind"] == "Job" and d["metadata"]["name"] == "audit-weknora-migrate")
         # With bundled PostgreSQL + chart-managed Secret, fresh install uses post-install,pre-upgrade so Secret/PG exist first.
         self.assertEqual(mig_job["metadata"]["annotations"]["helm.sh/hook"], "post-install,pre-upgrade")

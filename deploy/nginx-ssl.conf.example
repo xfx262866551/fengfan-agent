@@ -98,6 +98,9 @@ server {
     location = /api/v1/local-browser/internal {
         return 404;
     }
+    location ^~ /api/v1/local-browser/internal/ {
+        return 404;
+    }
 
     location ~ ^/api/v1/sessions/[^/]+/sandbox/(terminal|desktop)$ {
         proxy_pass http://127.0.0.1:8080;
@@ -156,6 +159,19 @@ server {
 
     # ── 预签名文件访问（剥离查询串日志，避免 HMAC 签名落盘）──────────────
     location = /api/v1/files/presigned {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host  $host;
+        proxy_set_header Connection        "";
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+        access_log /var/log/nginx/access.log fengfan_no_query;
+    }
+    location ^~ /api/v1/files/presigned/ {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
         proxy_set_header Host              $host;

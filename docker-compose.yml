@@ -93,6 +93,7 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
+    stop_grace_period: ${APP_STOP_GRACE_PERIOD:-60s}
     # Source .env so deployment-specific variables (e.g. those referenced by
     # config/builtin_models.yaml via ${ENV}, or any future feature) reach the
     # app container without having to be enumerated under `environment:`.

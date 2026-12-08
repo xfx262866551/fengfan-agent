@@ -8,7 +8,8 @@ Optional PodDisruptionBudgets for stateless components (app, frontend, docreader
 {{- $pdb := .Values.podDisruptionBudget }}
 {{- range $comp := list "app" "frontend" "docreader" }}
 {{- $compVals := index $.Values $comp }}
-{{- if $compVals.enabled }}
+{{- $replicas := int ($compVals.replicaCount | default 1) }}
+{{- if and $compVals.enabled (gt $replicas 1) }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

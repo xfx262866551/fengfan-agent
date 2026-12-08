@@ -130,10 +130,24 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "weknora.componentSelectorLabels" (dict "component" "app" "context" .) | nindent 14 }}
-        {{- if .Values.networkPolicy.ingressNamespaceSelector }}
+        {{- if and (not (empty .Values.networkPolicy.ingressNamespaceSelector)) (not (empty .Values.networkPolicy.ingressPodSelector)) }}
         - namespaceSelector:
             {{- toYaml .Values.networkPolicy.ingressNamespaceSelector | nindent 12 }}
-        {{- else if .Values.ingress.enabled }}
+          podSelector:
+            {{- toYaml .Values.networkPolicy.ingressPodSelector | nindent 12 }}
+        {{- else if not (empty .Values.networkPolicy.ingressNamespaceSelector) }}
+        - namespaceSelector:
+            {{- toYaml .Values.networkPolicy.ingressNamespaceSelector | nindent 12 }}
+        {{- else if not (empty .Values.networkPolicy.ingressPodSelector) }}
+        {{- if and .Values.ingress.enabled .Values.networkPolicy.allowAllNamespacesFromIngress }}
+        - namespaceSelector: {}
+          podSelector:
+            {{- toYaml .Values.networkPolicy.ingressPodSelector | nindent 12 }}
+        {{- else }}
+        - podSelector:
+            {{- toYaml .Values.networkPolicy.ingressPodSelector | nindent 12 }}
+        {{- end }}
+        {{- else if and .Values.ingress.enabled .Values.networkPolicy.allowAllNamespacesFromIngress }}
         - namespaceSelector: {}
         {{- end }}
       ports:

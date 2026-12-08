@@ -180,6 +180,18 @@ app:
     type: ClusterIP
     port: 8080
 
+  # -- Graceful termination window (must exceed Go server ShutdownTimeout drain + cleanup budgets)
+  terminationGracePeriodSeconds: 60
+
+  # -- Startup probe configuration (prevents livenessProbe kills during cold boot / DB migrations)
+  startupProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 30
+
   # -- Liveness probe configuration
   livenessProbe:
     httpGet:
@@ -618,8 +630,14 @@ neo4j:
 networkPolicy:
   # -- Enable Kubernetes NetworkPolicies isolating Postgres, Redis, DocReader & Neo4j to App pods
   enabled: false
-  # -- Optional namespace selector for external Ingress controller pods allowed to reach app/frontend
+  # -- Optional namespace selector for external Ingress controller pods allowed to reach app:8080
+  # Example: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } }
   ingressNamespaceSelector: {}
+  # -- Optional pod selector combined with ingressNamespaceSelector (AND semantics)
+  ingressPodSelector: {}
+  # -- Explicit opt-in to allow any namespace to reach app:8080 when ingress.enabled=true without
+  # ingressNamespaceSelector (kept false by default to prevent accidental cluster-wide exposure).
+  allowAllNamespacesFromIngress: false
 
 podDisruptionBudget:
   # -- Enable PodDisruptionBudgets for stateless components (app, frontend, docreader)

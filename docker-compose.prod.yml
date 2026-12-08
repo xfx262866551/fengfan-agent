@@ -34,6 +34,7 @@ services:
     logging: *default-logging
     mem_limit: ${APP_MEM_LIMIT:-4g}
     pids_limit: ${APP_PIDS_LIMIT:-512}
+    stop_grace_period: ${APP_STOP_GRACE_PERIOD:-60s}
     environment:
       - GIN_MODE=release
       # 同仓进程角色拆分：单机默认 all；多副本高并发生产可拆分为 api（仅在线 HTTP/SSE）、worker（仅 Asynq 队列）与 scheduler（定时任务+IM 长连）

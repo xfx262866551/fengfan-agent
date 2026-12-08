@@ -48,6 +48,9 @@ spec:
       securityContext:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if and (not (kindIs "invalid" .Values.app.terminationGracePeriodSeconds)) (ne (toString .Values.app.terminationGracePeriodSeconds) "") }}
+      terminationGracePeriodSeconds: {{ int .Values.app.terminationGracePeriodSeconds }}
+      {{- end }}
       containers:
         - name: app
           image: {{ include "weknora.app.image" . }}
@@ -309,6 +312,10 @@ spec:
             {{- end }}
           resources:
             {{- toYaml .Values.app.resources | nindent 12 }}
+          {{- with .Values.app.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           {{- with .Values.app.livenessProbe }}
           livenessProbe:
             {{- toYaml . | nindent 12 }}
