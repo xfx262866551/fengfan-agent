@@ -15,7 +15,9 @@ import re
 import secrets
 import sys
 import threading
+import unicodedata
 from typing import Any, Dict, Iterator
+from urllib.parse import quote, unquote
 
 import urllib3
 import requests
@@ -196,15 +198,86 @@ class WeKnoraClient:
         return self._session_local.session
 
     @staticmethod
-    def _validate_endpoint_path(endpoint: str) -> str:
-        """Reject path-traversal, query/fragment injection, or control chars in API paths."""
+    def _has_control_chars(text: str) -> bool:
+        return any(ord(ch) < 0x20 or ord(ch) == 0x7F or 0x80 <= ord(ch) <= 0x9F for ch in text)
+
+    @classmethod
+    def _iter_decoded_forms(cls, text: str, max_passes: int = 8) -> list[str]:
+        """Iteratively percent-decode to a fixed point and include NFKC-normalized forms."""
+        forms: list[str] = []
+        current = text
+        for _ in range(max_passes + 1):
+            forms.append(current)
+            nfkc = unicodedata.normalize("NFKC", current)
+            if nfkc != current:
+                forms.append(nfkc)
+            nxt = unquote(current)
+            if nxt == current:
+                return forms
+            current = nxt
+        raise ValueError(f"excessive percent-encoding depth in path input: {text!r}")
+
+    @classmethod
+    def _encode_path_segment(cls, value: Any, name: str = "id") -> str:
+        """Validate and percent-encode a single REST path segment (PY-4).
+
+        Rejects empty values, ASCII/C1 control characters, path separators,
+        traversal segments (across arbitrary percent-encoding depth and Unicode
+        NFKC equivalents), and query/fragment delimiters before quote(raw, safe="").
+        """
+        if isinstance(value, bool) or value is None:
+            raise ValueError(f"invalid {name} path parameter: {value!r}")
+        if isinstance(value, int):
+            raw = str(value)
+        elif isinstance(value, str):
+            if cls._has_control_chars(value):
+                raise ValueError(f"{name} contains control characters: {value!r}")
+            raw = value.strip()
+        else:
+            raise ValueError(f"invalid {name} path parameter type: {type(value).__name__}")
+        if not raw:
+            raise ValueError(f"empty {name} path parameter")
+        for candidate in cls._iter_decoded_forms(raw):
+            if cls._has_control_chars(candidate):
+                raise ValueError(f"{name} contains control characters: {value!r}")
+            if candidate in (".", ".."):
+                raise ValueError(f"invalid {name} path segment: {value!r}")
+            if any(ch in candidate for ch in ("/", "\\", "?", "#")):
+                raise ValueError(f"{name} contains forbidden path characters: {value!r}")
+            if ".." in candidate.split("/"):
+                raise ValueError(f"{name} contains path traversal: {value!r}")
+        return quote(raw, safe="")
+
+    @classmethod
+    def _encode_relative_path(cls, value: Any, name: str = "slug") -> str:
+        """Validate and encode a hierarchical relative path (e.g. wiki `*slug` like `entity/acme-corp`)."""
+        if not isinstance(value, str):
+            raise ValueError(f"invalid {name} path parameter type: {type(value).__name__}")
+        if cls._has_control_chars(value):
+            raise ValueError(f"{name} contains control characters: {value!r}")
+        raw = value.strip()
+        if not raw or raw.startswith("/") or raw.endswith("/"):
+            raise ValueError(f"invalid {name} relative path: {value!r}")
+        parts = raw.split("/")
+        if any(not part for part in parts):
+            raise ValueError(f"empty segment in {name} path: {value!r}")
+        return "/".join(cls._encode_path_segment(part, name) for part in parts)
+
+    @classmethod
+    def _validate_endpoint_path(cls, endpoint: str) -> str:
+        """Reject path-traversal, query/fragment injection, NFKC spoofing, or control chars in API paths."""
         if not endpoint or not endpoint.startswith("/"):
             raise ValueError(f"invalid API endpoint path: {endpoint!r}")
-        if any(ch in endpoint for ch in ("?", "#", "\\", "\r", "\n", "\x00")):
-            raise ValueError(f"API endpoint contains forbidden characters: {endpoint!r}")
-        segments = endpoint.split("/")
-        if any(seg in ("..", ".") for seg in segments):
-            raise ValueError(f"API endpoint contains path traversal segment: {endpoint!r}")
+        if cls._has_control_chars(endpoint):
+            raise ValueError(f"API endpoint contains control characters: {endpoint!r}")
+        for candidate in cls._iter_decoded_forms(endpoint):
+            if cls._has_control_chars(candidate):
+                raise ValueError(f"API endpoint contains control characters: {endpoint!r}")
+            if any(ch in candidate for ch in ("?", "#", "\\")):
+                raise ValueError(f"API endpoint contains forbidden characters: {endpoint!r}")
+            segments = candidate.split("/")
+            if any(seg in ("..", ".") for seg in segments):
+                raise ValueError(f"API endpoint contains path traversal segment: {endpoint!r}")
         return endpoint
 
     def _request(self, method: str, endpoint: str, **kwargs) -> Dict[str, Any]:
@@ -249,7 +322,8 @@ class WeKnoraClient:
 
     def get_tenant(self, tenant_id: str) -> Dict:
         """Get tenant information"""
-        return self._request("GET", f"/tenants/{tenant_id}")
+        tid = self._encode_path_segment(tenant_id, "tenant_id")
+        return self._request("GET", f"/tenants/{tid}")
 
     def list_tenants(self) -> Dict:
         """List all tenants"""
@@ -275,15 +349,18 @@ class WeKnoraClient:
 
     def get_knowledge_base(self, kb_id: str) -> Dict:
         """Get knowledge base details"""
-        return self._request("GET", f"/knowledge-bases/{kb_id}")
+        kid = self._encode_path_segment(kb_id, "kb_id")
+        return self._request("GET", f"/knowledge-bases/{kid}")
 
     def update_knowledge_base(self, kb_id: str, updates: Dict) -> Dict:
         """Update knowledge base"""
-        return self._request("PUT", f"/knowledge-bases/{kb_id}", json=updates)
+        kid = self._encode_path_segment(kb_id, "kb_id")
+        return self._request("PUT", f"/knowledge-bases/{kid}", json=updates)
 
     def delete_knowledge_base(self, kb_id: str) -> Dict:
         """Delete knowledge base"""
-        return self._request("DELETE", f"/knowledge-bases/{kb_id}")
+        kid = self._encode_path_segment(kb_id, "kb_id")
+        return self._request("DELETE", f"/knowledge-bases/{kid}")
 
     # ── UUID pattern (8-4-4-4-12 hex) ──────────────────────────────────────
     _UUID_RE = re.compile(
@@ -344,12 +421,13 @@ class WeKnoraClient:
 
     def hybrid_search(self, kb_id: str, query: str, config: Dict) -> Dict:
         """Perform hybrid search combining vector and keyword search"""
+        kid = self._encode_path_segment(kb_id, "kb_id")
         data = {
             "query_text": query,
             **config,  # Include thresholds and match count
         }
         return self._request(
-            "POST", f"/knowledge-bases/{kb_id}/hybrid-search", json=data
+            "POST", f"/knowledge-bases/{kid}/hybrid-search", json=data
         )
 
     # Knowledge Management - Methods for creating and managing knowledge entries
@@ -365,6 +443,8 @@ class WeKnoraClient:
         ``file_name`` may be a path-qualified name (``docs/spec/design.pdf``);
         the backend splits it into ``folder_path`` + display name.
         """
+        kid = self._encode_path_segment(kb_id, "kb_id")
+        safe_endpoint = self._validate_endpoint_path(f"/knowledge-bases/{kid}/knowledge/file")
         safe_path = resolve_upload_file_path(file_path)
         with open(safe_path, "rb") as f:
             files = {"file": f}
@@ -377,7 +457,7 @@ class WeKnoraClient:
             del headers["Content-Type"]
             # Use requests.post directly instead of session to avoid header conflicts
             response = requests.post(
-                f"{self.base_url}/knowledge-bases/{kb_id}/knowledge/file",
+                f"{self.base_url}{safe_endpoint}",
                 headers=headers,
                 files=files,
                 data=data,
@@ -391,12 +471,13 @@ class WeKnoraClient:
         self, kb_id: str, url: str, enable_multimodel: bool = True
     ) -> Dict:
         """Create knowledge from a web URL with optional multimodal processing"""
+        kid = self._encode_path_segment(kb_id, "kb_id")
         data = {
             "url": url,  # Web URL to fetch and process
             "enable_multimodel": enable_multimodel,  # Enable image/multimodal extraction
         }
         return self._request(
-            "POST", f"/knowledge-bases/{kb_id}/knowledge/url", json=data
+            "POST", f"/knowledge-bases/{kid}/knowledge/url", json=data
         )
 
     def create_knowledge_from_text(
@@ -413,6 +494,7 @@ class WeKnoraClient:
         and made searchable immediately, which suits API/MCP callers that have
         no UI to publish drafts. Pass ``"draft"`` to save without indexing.
         """
+        kid = self._encode_path_segment(kb_id, "kb_id")
         data = {
             "title": title,
             "content": content,
@@ -421,7 +503,7 @@ class WeKnoraClient:
         if tag_ids:
             data["tag_ids"] = tag_ids
         return self._request(
-            "POST", f"/knowledge-bases/{kb_id}/knowledge/manual", json=data
+            "POST", f"/knowledge-bases/{kid}/knowledge/manual", json=data
         )
 
     def update_knowledge_from_text(
@@ -437,12 +519,13 @@ class WeKnoraClient:
         ``"publish"`` so the updated content is re-indexed immediately; pass
         ``"draft"`` to save it without indexing.
         """
+        kwid = self._encode_path_segment(knowledge_id, "knowledge_id")
         data = {
             "title": title,
             "content": content,
             "status": status,
         }
-        return self._request("PUT", f"/knowledge/manual/{knowledge_id}", json=data)
+        return self._request("PUT", f"/knowledge/manual/{kwid}", json=data)
 
     def list_knowledge(
         self,
@@ -458,22 +541,25 @@ class WeKnoraClient:
         ``folder_scope`` is passed through when the backend supports
         scoped folder listing.
         """
+        kid = self._encode_path_segment(kb_id, "kb_id")
         params = {"page": page, "page_size": page_size}
         if folder_path is not None:
             params["folder_path"] = folder_path
         if folder_scope:
             params["folder_scope"] = folder_scope
         return self._request(
-            "GET", f"/knowledge-bases/{kb_id}/knowledge", params=params
+            "GET", f"/knowledge-bases/{kid}/knowledge", params=params
         )
 
     def get_knowledge(self, knowledge_id: str) -> Dict:
         """Get knowledge details"""
-        return self._request("GET", f"/knowledge/{knowledge_id}")
+        kwid = self._encode_path_segment(knowledge_id, "knowledge_id")
+        return self._request("GET", f"/knowledge/{kwid}")
 
     def delete_knowledge(self, knowledge_id: str) -> Dict:
         """Delete knowledge"""
-        return self._request("DELETE", f"/knowledge/{knowledge_id}")
+        kwid = self._encode_path_segment(knowledge_id, "knowledge_id")
+        return self._request("DELETE", f"/knowledge/{kwid}")
 
     # Model Management - Methods for managing AI models (LLM, Embedding, Rerank)
     def create_model(
@@ -502,7 +588,8 @@ class WeKnoraClient:
 
     def get_model(self, model_id: str) -> Dict:
         """Get model details"""
-        return self._request("GET", f"/models/{model_id}")
+        mid = self._encode_path_segment(model_id, "model_id")
+        return self._request("GET", f"/models/{mid}")
 
     # Session Management - Methods for managing chat sessions
     def create_session(
@@ -537,7 +624,8 @@ class WeKnoraClient:
 
     def get_session(self, session_id: str) -> Dict:
         """Get session details"""
-        return self._request("GET", f"/sessions/{session_id}")
+        sid = self._encode_path_segment(session_id, "session_id")
+        return self._request("GET", f"/sessions/{sid}")
 
     def list_sessions(self, page: int = 1, page_size: int = 20) -> Dict:
         """List sessions"""
@@ -546,7 +634,8 @@ class WeKnoraClient:
 
     def delete_session(self, session_id: str) -> Dict:
         """Delete session"""
-        return self._request("DELETE", f"/sessions/{session_id}")
+        sid = self._encode_path_segment(session_id, "session_id")
+        return self._request("DELETE", f"/sessions/{sid}")
 
     # Chat Functionality - Methods for conversational interactions
     def _consume_sse_stream(self, url: str, body: Dict[str, Any]) -> Dict:
@@ -656,7 +745,9 @@ class WeKnoraClient:
         relevant chunks before summarising with the LLM.
         For agentic tool-calling use agent_chat() instead.
         """
-        url = f"{self.base_url}/knowledge-chat/{session_id}"
+        sid = self._encode_path_segment(session_id, "session_id")
+        safe_endpoint = self._validate_endpoint_path(f"/knowledge-chat/{sid}")
+        url = f"{self.base_url}{safe_endpoint}"
         body: Dict[str, Any] = {"query": query, "channel": "api"}
         if knowledge_base_ids:
             body["knowledge_base_ids"] = knowledge_base_ids
@@ -681,7 +772,9 @@ class WeKnoraClient:
         The agent autonomously decides which knowledge bases to query;
         pass *knowledge_base_ids* to override or supplement the agent's default KBs.
         """
-        url = f"{self.base_url}/agent-chat/{session_id}"
+        sid = self._encode_path_segment(session_id, "session_id")
+        safe_endpoint = self._validate_endpoint_path(f"/agent-chat/{sid}")
+        url = f"{self.base_url}{safe_endpoint}"
         body: Dict[str, Any] = {"query": query, "agent_id": agent_id, "channel": "api"}
         if knowledge_base_ids:
             body["knowledge_base_ids"] = knowledge_base_ids
@@ -697,38 +790,46 @@ class WeKnoraClient:
 
     def get_agent(self, agent_id: str) -> Dict:
         """Get full config of a single agent by UUID."""
-        return self._request("GET", f"/agents/{agent_id}")
+        aid = self._encode_path_segment(agent_id, "agent_id")
+        return self._request("GET", f"/agents/{aid}")
 
     # Chunk Management - Methods for managing knowledge chunks (text segments)
     def list_chunks(
         self, knowledge_id: str, page: int = 1, page_size: int = 20
     ) -> Dict:
         """List text chunks of a knowledge entry with pagination"""
+        kwid = self._encode_path_segment(knowledge_id, "knowledge_id")
         params = {"page": page, "page_size": page_size}
-        return self._request("GET", f"/chunks/{knowledge_id}", params=params)
+        return self._request("GET", f"/chunks/{kwid}", params=params)
 
     def delete_chunk(self, knowledge_id: str, chunk_id: str) -> Dict:
         """Delete a chunk"""
-        return self._request("DELETE", f"/chunks/{knowledge_id}/{chunk_id}")
+        kwid = self._encode_path_segment(knowledge_id, "knowledge_id")
+        cid = self._encode_path_segment(chunk_id, "chunk_id")
+        return self._request("DELETE", f"/chunks/{kwid}/{cid}")
 
     # Wiki Read-Only - Methods for querying LLM-generated wiki pages
     def wiki_search(self, kb_id: str, query: str, limit: int = 10) -> Dict:
         """Search wiki pages by full-text query"""
+        kid = self._encode_path_segment(kb_id, "kb_id")
         return self._request(
             "GET",
-            f"/knowledgebase/{kb_id}/wiki/search",
+            f"/knowledgebase/{kid}/wiki/search",
             params={"q": query, "limit": limit},
         )
 
     def wiki_read_page(self, kb_id: str, slug: str) -> Dict:
         """Read a wiki page by slug, returns full markdown + metadata + links"""
-        return self._request("GET", f"/knowledgebase/{kb_id}/wiki/pages/{slug}")
+        kid = self._encode_path_segment(kb_id, "kb_id")
+        safe_slug = self._encode_relative_path(slug, "slug")
+        return self._request("GET", f"/knowledgebase/{kid}/wiki/pages/{safe_slug}")
 
     def wiki_index_view(self, kb_id: str, limit: int = 50) -> Dict:
         """Get structured wiki index with per-type directory groups"""
+        kid = self._encode_path_segment(kb_id, "kb_id")
         return self._request(
             "GET",
-            f"/knowledgebase/{kb_id}/wiki/index",
+            f"/knowledgebase/{kid}/wiki/index",
             params={"limit": limit},
         )
 
