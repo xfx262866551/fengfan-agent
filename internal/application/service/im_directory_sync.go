@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -256,19 +255,6 @@ func (s *imDirectorySync) WithRedisClient(rdb *redis.Client) *imDirectorySync {
 		return s
 	}
 	s.rdb = rdb
-	return s
-}
-
-// WithJobCategoryInferrer 覆盖默认推断函数（单测用；nil 恢复默认）。
-func (s *imDirectorySync) WithJobCategoryInferrer(infer IMJobCategoryInferrer) *imDirectorySync {
-	if s == nil {
-		return s
-	}
-	if infer == nil {
-		s.infer = InferJobCategoryFromTitle
-		return s
-	}
-	s.infer = infer
 	return s
 }
 
@@ -744,17 +730,4 @@ func (r *imDirectorySyncResult) profileSummary() map[string]any {
 		"offboarded":          r.Offboarded,
 		"warnings":            len(r.Warnings),
 	}
-}
-
-// jsonSummary 是 profileSummary 的 JSON 形式（status 接口直接用）。
-func (r *imDirectorySyncResult) jsonSummary() types.JSON {
-	summary := r.profileSummary()
-	if summary == nil {
-		return nil
-	}
-	raw, err := json.Marshal(summary)
-	if err != nil {
-		return nil
-	}
-	return types.JSON(raw)
 }

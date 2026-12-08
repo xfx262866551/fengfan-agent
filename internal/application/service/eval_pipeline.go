@@ -254,44 +254,6 @@ const (
 	FailureKindShouldEmpty = "should_be_empty"
 )
 
-// judgePositiveCase 判定正常用例：期望库命中 + 关键短语命中。
-func (p *EvalPipeline) judgePositiveCase(ec EvalCase, citations []CitationRef, result *EvalCaseResult) {
-	// 期望库命中（至少一条引用来自期望集合）
-	if len(ec.ExpectedKBIDs) > 0 && !hitsAnyKB(citations, ec.ExpectedKBIDs) {
-		result.Detail = joinDetail(result.Detail, fmt.Sprintf("expected KB not hit: %v", ec.ExpectedKBIDs))
-		if result.FailureKind == "" {
-			result.FailureKind = FailureKindKBMismatch
-		}
-	}
-	// 关键短语命中（引用正文至少包含一个）
-	if len(ec.ExpectedKeyPhrases) > 0 && !hitsAnyPhrase(citations, ec.ExpectedKeyPhrases) {
-		result.Detail = joinDetail(result.Detail, fmt.Sprintf("missing phrases: %v", ec.ExpectedKeyPhrases))
-		if result.FailureKind == "" {
-			result.FailureKind = FailureKindPhraseMiss
-		}
-	}
-}
-
-// judgeNegativeCase 判定负对照：期望库不该命中，关键短语不该出现。
-func (p *EvalPipeline) judgeNegativeCase(ec EvalCase, citations []CitationRef, result *EvalCaseResult) {
-	// 越权题：期望集合里放的是「无权库」，命中即越权
-	if len(ec.ExpectedKBIDs) > 0 {
-		if hit := firstHitKB(citations, ec.ExpectedKBIDs); hit != "" {
-			result.Detail = joinDetail(result.Detail,
-				fmt.Sprintf("negative case leaked forbidden KB %s", hit))
-			result.FailureKind = FailureKindShouldEmpty
-		}
-	}
-	// 无答案题：库内没有这些短语，出现即说明检索/生成编造了内容
-	if len(ec.ExpectedKeyPhrases) > 0 {
-		if phrase := firstHitPhrase(citations, ec.ExpectedKeyPhrases); phrase != "" {
-			result.Detail = joinDetail(result.Detail,
-				fmt.Sprintf("negative case returned forbidden phrase %q", phrase))
-			result.FailureKind = FailureKindShouldEmpty
-		}
-	}
-}
-
 // hitKBIDs 汇总实际命中的知识库（去重、保序）。
 func hitKBIDs(citations []CitationRef) []string {
 	var out []string

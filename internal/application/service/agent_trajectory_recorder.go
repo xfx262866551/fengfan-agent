@@ -92,7 +92,7 @@ func (r *AgentTrajectoryRecorder) RecordTurn(
 		RequestID:       truncateField(reqID, 128),
 		MessageID:       truncateField(messageID, 64),
 		UserID:          truncateField(caller.UserID, 64),
-		AgentID:         truncateField(agentIDFromContext(ctx), 64),
+		AgentID:         truncateField(types.AgentIDFromContext(ctx), 64),
 		TotalSteps:      len(steps),
 		ToolSequence:    string(raw),
 		RetryCount:      retries,
@@ -237,27 +237,6 @@ func truncateField(value string, limit int) string {
 		return value
 	}
 	return string(runes[:limit])
-}
-
-// agentIDFromContext 取当前回合使用的 Agent ID（没有就空串）。
-// Agent ID 没有独立的上下文键，装配层如需记录可用 WithAgentTrajectoryAgent
-// 显式标注；未标注时留空不影响轨迹可用性。
-func agentIDFromContext(ctx context.Context) string {
-	if id, ok := ctx.Value(agentTrajectoryAgentKey{}).(string); ok {
-		return id
-	}
-	return ""
-}
-
-// agentTrajectoryAgentKey 是「本次回合的 Agent ID」上下文键。
-type agentTrajectoryAgentKey struct{}
-
-// WithAgentTrajectoryAgent 标注本次回合使用的 Agent ID（可选）。
-func WithAgentTrajectoryAgent(ctx context.Context, agentID string) context.Context {
-	if agentID == "" {
-		return ctx
-	}
-	return context.WithValue(ctx, agentTrajectoryAgentKey{}, agentID)
 }
 
 // tenantIDFromCtx 取租户 ID；缺失返回 0（轨迹不落库）。

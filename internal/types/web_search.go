@@ -102,14 +102,6 @@ type WebPage struct {
 	Source string
 }
 
-// WebSearchCompressionState is the temporary knowledge base reused across one session's
-// RAG compression calls.
-type WebSearchCompressionState struct {
-	TempKBID     string
-	SeenURLs     map[string]bool
-	KnowledgeIDs []string
-}
-
 // WebSearchResult represents a single web search result
 type WebSearchResult struct {
 	Title   string `json:"title"`   // 搜索结果标题
@@ -121,14 +113,4 @@ type WebSearchResult struct {
 	Age string `json:"age,omitempty"`
 
 	PublishedAt *time.Time `json:"published_at,omitempty"` // 发布时间（如果有）
-}
-
-// WebSearchProviderInfo represents information about a web search provider
-type WebSearchProviderInfo struct {
-	ID             string `json:"id"`                // 提供商ID
-	Name           string `json:"name"`              // 提供商名称
-	Free           bool   `json:"free"`              // 是否免费
-	RequiresAPIKey bool   `json:"requires_api_key"`  // 是否需要API密钥
-	Description    string `json:"description"`       // 描述
-	APIURL         string `json:"api_url,omitempty"` // API地址（可选）
 }

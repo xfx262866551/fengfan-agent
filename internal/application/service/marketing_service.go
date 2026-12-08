@@ -96,13 +96,6 @@ func parseMarketingCapabilities(raw string) []string {
 	return out
 }
 
-// NewMarketingService constructs the service.
-func NewMarketingService(
-	models interfaces.ModelService, audit interfaces.AuditLogService, brand MarketingBrandSearcher,
-) MarketingService {
-	return newMarketingService(models, audit, brand)
-}
-
 func newMarketingService(
 	models interfaces.ModelService, audit interfaces.AuditLogService, brand MarketingBrandSearcher,
 ) *marketingService {

@@ -540,7 +540,7 @@ func (s *documentWorkflowService) Publish(
 		return nil, err
 	}
 	// 任务127 返工：总公司管理员批准了下属部门的稿子后要能在这里下发。
-	// 单租户 loadLatest 会让跨部门发布直接 404，必须同审批口径走 reviewScopes。
+	// 仅按单租户查询会让跨部门发布直接 404，必须同审批口径走 reviewScopes。
 	w, latest, err := s.loadLatestInScopes(ctx, s.reviewScopes(ctx, caller), id)
 	if err != nil {
 		return nil, err
@@ -589,13 +589,6 @@ func (s *documentWorkflowService) Export(
 		"version": latest.Version, "exporter": caller.UserID,
 	})
 	return latest, nil
-}
-
-// loadLatest 取 workflow 与最新版本，并做租户内可见性检查。
-func (s *documentWorkflowService) loadLatest(
-	ctx context.Context, caller types.Caller, id string,
-) (*types.DocumentWorkflow, *types.DocumentWorkflowVersion, error) {
-	return s.loadLatestInScopes(ctx, []uint64{caller.TenantID}, id)
 }
 
 // loadLatestInScopes 按 scopes 依次找（任务116/A67②）：普通调用者只有本

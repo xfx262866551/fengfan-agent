@@ -196,9 +196,6 @@ func NewEvalS2Service(
 // SetRAGASClient overrides the default RAGAS HTTP client (used in tests or custom wiring).
 func (s *EvalS2Service) SetRAGASClient(c *RAGASClient) { s.ragasClient = c }
 
-// SetLangfuseManager overrides the global Langfuse manager (used in tests).
-func (s *EvalS2Service) SetLangfuseManager(m *langfuse.Manager) { s.langfuseMgr = m }
-
 // SetAuditService attaches audit trail logging for S2 deep runs and candidate reviews.
 func (s *EvalS2Service) SetAuditService(audit interfaces.AuditLogService) {
 	if s != nil {

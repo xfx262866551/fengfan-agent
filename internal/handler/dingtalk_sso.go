@@ -404,9 +404,3 @@ func verifyDingTalkState(
 	}
 	return payload, true
 }
-
-// verifyDingTalkStateNonce 保留无 context 签名校验辅助函数。
-func verifyDingTalkStateNonce(state, nonce string) bool {
-	_, ok := verifyDingTalkState(nil, state, nonce, "")
-	return ok
-}

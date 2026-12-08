@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"time"
 
@@ -22,7 +21,7 @@ import (
 //  1. **正文不可改**：本服务没有 UpdateContent / DeleteDirective 方法。
 //     状态推进只写 status 与时间戳列，从 GORM 的 map 更新保证不碰内容列。
 //  2. **事件只追加**：AppendEvent 只 INSERT，没有任何修改或删除入口。
-//  3. **状态只能向前**：directiveStatusRank 严格递增，回退一律
+//  3. **状态只能向前**：单调状态机严格递增，回退一律
 //     ErrDirectiveStateConflict（409）——否则「已读」可以被改回「未读」，
 //     追溯就失去意义。
 
@@ -941,9 +940,4 @@ func (s *SupervisorDirectiveService) emitExportAudit(ctx context.Context, count 
 	}); err != nil {
 		logger.Warnf(ctx, "directive export audit failed: %v", err)
 	}
-}
-
-// errorsIsStateConflict 供 handler 判 409（保持单一 sentinel 出口）。
-func errorsIsStateConflict(err error) bool {
-	return errors.Is(err, types.ErrDirectiveStateConflict)
 }

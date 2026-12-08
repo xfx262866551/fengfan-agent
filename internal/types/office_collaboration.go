@@ -31,17 +31,6 @@ const (
 	OfficeStatusError OfficePresenceStatus = "error"
 )
 
-// IsValidOfficePresenceStatus 校验状态取值。
-func IsValidOfficePresenceStatus(s OfficePresenceStatus) bool {
-	switch s {
-	case OfficeStatusIdle, OfficeStatusSearchingKB, OfficeStatusDrafting,
-		OfficeStatusQueryingData, OfficeStatusGeneratingImage,
-		OfficeStatusWaitingApproval, OfficeStatusError:
-		return true
-	}
-	return false
-}
-
 // OfficePresenceTopicMaxRunes 是脱敏主题摘要的最大长度（design D5 要求 ≤48 字）。
 const OfficePresenceTopicMaxRunes = 48
 

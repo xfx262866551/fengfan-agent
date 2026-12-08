@@ -618,20 +618,6 @@ func (a *TeamPresenceAggregator) appendTimelineLocked(
 	a.timelines[key] = trimmed
 }
 
-// sanitizePresenceTopic 把原始主题脱敏成可出网的摘要。
-//
-// 规则（保守到「宁可信息更少」）：
-//   - 去控制字符、压空白；
-//   - 截断到 48 rune；
-//   - 去掉引号包裹的整句（引用原文最常见形态）；
-//   - 命中「密级」类词时整体替换为固定占位，不保留任何片段。
-//
-// 注意这里**不**做「保留前 N 字」式的部分脱敏——半句话同样可能泄露。
-// SanitizePresenceTopic 把原始主题脱敏成可出网的摘要（≤48 rune）。
-func SanitizePresenceTopic(raw string) string {
-	return sanitizePresenceTopic(raw)
-}
-
 // SanitizeAIOutputSummary 对 AI 工位最新步骤/产出摘要执行双重脱敏：
 //  1. ApplyAgentOutputGuardrail 拦截/打码手机号、身份证、银行卡、密钥等敏感实体；
 //  2. 剥离引号包裹的原始提问/引用片段、密级敏感词以及个人库名/复合标识符（MyPrivateVault、snake_case、kebab-case）；
@@ -702,6 +688,15 @@ func SanitizeAIOutputSummary(
 	return truncatePresenceRunes(cleaned, types.OfficeAIOutputSummaryMaxRunes)
 }
 
+// sanitizePresenceTopic 把原始主题脱敏成可出网的摘要。
+//
+// 规则（保守到「宁可信息更少」）：
+//   - 去控制字符、压空白；
+//   - 截断到 48 rune；
+//   - 去掉引号包裹的整句（引用原文最常见形态）；
+//   - 命中「密级」类词时整体替换为固定占位，不保留任何片段。
+//
+// 注意这里**不**做「保留前 N 字」式的部分脱敏——半句话同样可能泄露。
 func sanitizePresenceTopic(raw string) string {
 	topic := strings.TrimSpace(raw)
 	if topic == "" {
@@ -1180,9 +1175,4 @@ func strconvUint(v uint64) string {
 		v /= 10
 	}
 	return string(buf[i:])
-}
-
-// logPresenceWarn 是聚合器的告警出口（保持 logger 引用的单一位置）。
-func logPresenceWarn(ctx context.Context, format string, args ...interface{}) {
-	logger.Warnf(ctx, format, args...)
 }

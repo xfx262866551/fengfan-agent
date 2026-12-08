@@ -30,10 +30,3 @@ type WebSearchService interface {
 	// callers select the tenant's default WebSearchProviderEntity before calling Resolve.
 	Resolve(ctx context.Context, providerID string) (WebClient, error)
 }
-
-// WebResultCompressor condenses web results through a temporary, hidden knowledge base.
-type WebResultCompressor interface {
-	// Compress updates state in place so later calls in the session reuse the knowledge base.
-	Compress(ctx context.Context, state *types.WebSearchCompressionState, questions []string,
-		results []*types.WebSearchResult, cfg *types.WebSearchConfig) ([]*types.WebSearchResult, error)
-}

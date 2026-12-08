@@ -142,17 +142,6 @@ func (s *HealthOverviewService) WithExternalDBConnector(c ExternalDBConnector) *
 	return s
 }
 
-// WithProbeTimeout overrides per-probe timeout (for unit tests).
-func (s *HealthOverviewService) WithProbeTimeout(d time.Duration) *HealthOverviewService {
-	if d > 0 {
-		s.probeTimeout = d
-		httpCfg := utils.DefaultSSRFSafeHTTPClientConfig()
-		httpCfg.Timeout = d
-		s.httpClient = utils.NewSSRFSafeHTTPClient(httpCfg)
-	}
-	return s
-}
-
 func (s *HealthOverviewService) sharedHTTPClient() *http.Client {
 	if s != nil && s.httpClient != nil {
 		return s.httpClient

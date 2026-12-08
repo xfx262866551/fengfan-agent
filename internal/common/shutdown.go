@@ -27,19 +27,3 @@ func ServerShutdownChan() <-chan struct{} {
 	serverShutdownMu.RUnlock()
 	return ch
 }
-
-// IsServerShuttingDown reports whether process shutdown has started.
-func IsServerShuttingDown() bool {
-	serverShutdownMu.RLock()
-	down := serverShuttingDown
-	serverShutdownMu.RUnlock()
-	return down
-}
-
-// ResetServerShutdownForTest resets the global shutdown channel for unit tests.
-func ResetServerShutdownForTest() {
-	serverShutdownMu.Lock()
-	serverShutdownCh = make(chan struct{})
-	serverShuttingDown = false
-	serverShutdownMu.Unlock()
-}

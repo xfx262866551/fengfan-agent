@@ -66,15 +66,6 @@ const noAnswerChannelWeb = "web"
 // noAnswerReasonNoResults 检索为空：需要检索但最终引用集为空（A11）。
 const noAnswerReasonNoResults = "no_results"
 
-// newLLMUsage 把管线里的 TokenUsage 映射为计量行。
-// Provider 留空：chat.Chat 接口只暴露模型名/ID，供货商标注待模型目录接入后补；
-// Model 记录模型名（如 deepseek-chat），已足以做成本归因。
-func newLLMUsage(
-	chatManage *types.ChatManage, modelName string, usage types.TokenUsage,
-) *types.LLMUsage {
-	return newLLMUsageWithCtx(context.Background(), chatManage, "", modelName, usage, 0)
-}
-
 func newLLMUsageWithCtx(
 	ctx context.Context,
 	chatManage *types.ChatManage,
@@ -130,15 +121,6 @@ func recordNoAnswerIfEmpty(recorder RecordingPort, ctx context.Context, chatMana
 		ctx, chatManage.TenantID, chatManage.UserID, chatManage.Query,
 		chatManage.SessionID, noAnswerChannelWeb, noAnswerReasonNoResults,
 	)
-}
-
-// recordUsage 记录一次 LLM 调用的计量；usage 为零值（供货商未报）时跳过，
-// 避免落全零行污染聚合。
-func recordUsage(
-	recorder RecordingPort, ctx context.Context, chatManage *types.ChatManage,
-	modelName string, usage types.TokenUsage,
-) {
-	recordUsageWithMeta(recorder, ctx, chatManage, "", modelName, usage, 0)
 }
 
 // recordUsageWithMeta 记录非池直连 LLM 调用的计量；若模型来自容灾池（modelID 带 pool: 前缀），

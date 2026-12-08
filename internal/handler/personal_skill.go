@@ -8,7 +8,6 @@ import (
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
-	secutils "github.com/Tencent/WeKnora/internal/utils"
 	"github.com/gin-gonic/gin"
 )
 
@@ -282,11 +281,4 @@ func (h *PersonalSkillHandler) ImportPersonalSkillMarkdown(c *gin.Context) {
 			Instructions: parsed.Instructions,
 		},
 	})
-}
-
-// sanitizePersonalSkillID keeps a path id out of the logs verbatim. It is
-// caller-supplied and only ever compared, but a log line is still a place a
-// malformed id can show up.
-func sanitizePersonalSkillID(id string) string {
-	return secutils.SanitizeForLog(id)
 }

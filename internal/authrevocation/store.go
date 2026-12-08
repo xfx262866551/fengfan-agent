@@ -127,16 +127,6 @@ func normalizeTimestampToNano(ts int64) int64 {
 	return ts
 }
 
-func normalizeIssuedToNano(iat int64) int64 {
-	if iat <= 0 {
-		return 0
-	}
-	if iat <= 1_000_000_000_000 {
-		return iat * 1_000_000_000
-	}
-	return iat
-}
-
 // IsIssuedBeforeRevocation 判断签发时间为 iat（秒或纳秒）的令牌是否在吊销水位之前（含同秒/同纳秒）。
 func IsIssuedBeforeRevocation(iat int64, revokedAt time.Time) bool {
 	if revokedAt.IsZero() {

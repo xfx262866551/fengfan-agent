@@ -73,68 +73,10 @@ type kbAliasScopeResolver interface {
 	GetKnowledgeBaseByIDForCaller(ctx context.Context, id string) (*types.KnowledgeBase, error)
 }
 
-// EntityAliasKBWriteChecker 是知识库侧面向容器的「层级写门」窄接口
-// （任务176/A87 / 任务174 契约）。
-//
-// 为什么不复用匿名断言：匿名接口要求方法签名逐字全等，签名漂移时 ok 静默为
-// false 且运行期零报错——任务 172/173 正是踩过这个坑。这里用命名接口 +
-// NewEntityAliasServiceForContainer 多返回值构造器，签名不匹配直接编译失败。
-//
-// 本任务只用到 CheckWritableForKB 与 GetKnowledgeBaseByID 两个方法，故单独
-// 声明，而不是要求装配方满足 interfaces.KnowledgeBaseService 全量方法集。
-type EntityAliasKBWriteChecker interface {
-	CheckWritableForKB(ctx context.Context, kbID string, kbTenantID uint64) (bool, error)
-	GetKnowledgeBaseByIDForCaller(ctx context.Context, id string) (*types.KnowledgeBase, error)
-}
-
-// EntityAliasKBAdapter 把 interfaces.KnowledgeBaseService 适配成词表面板需要的
-// 窄接口（任务176/A87）。
-//
-// 为什么不直接在容器里断言：CheckWritableForKB 不在 interfaces.KnowledgeBaseService
-// 上（它只被 HTTP 中间件与服务层写路径以具体类型调用），所以匿名/直接断言都拿不到。
-// 这里显式接一个具体实现指针，方法集不匹配时编译期即报错。
-type EntityAliasKBAdapter struct {
-	svc interfaces.KnowledgeBaseService
-	// writeChecker 是层级写门的实际持有者（*knowledgeBaseService）。
-	writeChecker EntityAliasKBWriteGateSource
-}
-
-// NewEntityAliasKBAdapter 构造适配器。writeChecker 必须由装配方传入具体实现，
-// 传 nil 时写门判定一律 fail-closed（返回 false）。
-func NewEntityAliasKBAdapter(
-	svc interfaces.KnowledgeBaseService, writeChecker EntityAliasKBWriteGateSource,
-) *EntityAliasKBAdapter {
-	return &EntityAliasKBAdapter{svc: svc, writeChecker: writeChecker}
-}
-
-// GetKnowledgeBaseByIDForCaller 透传读门版本的知识库查询。
-func (a *EntityAliasKBAdapter) GetKnowledgeBaseByIDForCaller(
-	ctx context.Context, id string,
-) (*types.KnowledgeBase, error) {
-	return a.svc.GetKnowledgeBaseByIDForCaller(ctx, id)
-}
-
-// CheckWritableForKB 透传层级写门。
-func (a *EntityAliasKBAdapter) CheckWritableForKB(
-	ctx context.Context, kbID string, kbTenantID uint64,
-) (bool, error) {
-	if a == nil || a.writeChecker == nil {
-		return false, nil
-	}
-	return a.writeChecker.CheckWritableForKB(ctx, kbID, kbTenantID)
-}
-
 // EntityAliasKBWriteGateSource 是容器侧提供「层级写门实体」的窄接口。
 // *knowledgeBaseService 直接满足它（CheckWritableForKB 是它的方法）。
 type EntityAliasKBWriteGateSource interface {
 	CheckWritableForKB(ctx context.Context, kbID string, kbTenantID uint64) (bool, error)
-}
-
-// NewEntityAliasKBAdapterForContainer 用「写门实体」+ 主接口构造适配器。
-func NewEntityAliasKBAdapterForContainer(
-	svc interfaces.KnowledgeBaseService, gate EntityAliasKBWriteGateSource,
-) *EntityAliasKBAdapter {
-	return &EntityAliasKBAdapter{svc: svc, writeChecker: gate}
 }
 
 // WithKBWriteGate 装配层级写门。

@@ -637,13 +637,3 @@ func usageOf(resp *types.ChatResponse) types.TokenUsage {
 	}
 	return resp.Usage
 }
-
-// EffectivePoolRef returns the routing marker for a pool id, or "" when the id
-// is empty. Kept here so callers do not hand-build "pool:" strings.
-func EffectivePoolRef(poolID string) string {
-	poolID = strings.TrimSpace(poolID)
-	if poolID == "" {
-		return ""
-	}
-	return types.PoolRefPrefix + poolID
-}

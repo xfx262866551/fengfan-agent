@@ -122,17 +122,6 @@ func agentScopeEnabled(ctx context.Context, svc interfaces.KnowledgeBaseService)
 	return ok && checker.agentScopeByPermissionEnabled(ctx)
 }
 
-// checkAgentScopeKBReadable runs the tier gate for one KB when A35 is active.
-// checked=false means the caller should fall back to its legacy check.
-func checkAgentScopeKBReadable(
-	ctx context.Context, svc interfaces.KnowledgeBaseService, kbID string, kbTenantID uint64,
-) (allowed, checked bool) {
-	if !agentScopeEnabled(ctx, svc) {
-		return false, false
-	}
-	return checkAgentScopeKBReadableEnabled(ctx, svc, kbID, kbTenantID)
-}
-
 // checkAgentScopeKBReadableEnabled is the per-KB form for callers that already
 // resolved the switch once for this request.
 func checkAgentScopeKBReadableEnabled(

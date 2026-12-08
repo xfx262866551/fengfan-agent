@@ -771,22 +771,6 @@ func (p *PluginSearch) searchWebIfEnabled(ctx context.Context, chatManage *types
 		})
 		return nil
 	}
-	// Build questions using RewriteQuery only
-	// questions := []string{strings.TrimSpace(chatManage.RewriteQuery)}
-	// Load session-scoped temp KB state from Redis using WebSearchStateRepository
-	// tempKBID, seen, ids := p.webSearchStateService.GetWebSearchTempKBState(ctx, chatManage.SessionID)
-	// state := &types.WebSearchCompressionState{TempKBID: tempKBID, SeenURLs: seen, KnowledgeIDs: ids}
-	// compressed, err := p.webResultCompressor.Compress(ctx, state, questions, webResults, webConfig)
-	// if err != nil {
-	// 	pipelineWarn(ctx, "Search", "web_compress_error", map[string]interface{}{
-	// 		"error": err.Error(),
-	// 	})
-	// } else {
-	// 	webResults = compressed
-	// 	// Persist temp KB state back into Redis using WebSearchStateRepository
-	// 	p.webSearchStateService.SaveWebSearchTempKBState(
-	// 		ctx, chatManage.SessionID, state.TempKBID, state.SeenURLs, state.KnowledgeIDs)
-	// }
 	res := searchutil.ConvertWebSearchResults(webResults)
 	pipelineInfo(ctx, "Search", "web_hits", map[string]interface{}{
 		"hit_count": len(res),

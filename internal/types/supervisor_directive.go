@@ -71,15 +71,6 @@ func (k DirectiveTargetKind) IsAITarget() bool {
 	return k == DirectiveTargetAIAgent || k == DirectiveTargetAIAutomation
 }
 
-// IsValidDirectiveTargetKind 校验 target_kind 取值。
-func IsValidDirectiveTargetKind(k DirectiveTargetKind) bool {
-	switch k {
-	case DirectiveTargetHuman, DirectiveTargetAIAgent, DirectiveTargetAIAutomation:
-		return true
-	}
-	return false
-}
-
 // DirectiveStatus 是指令的状态（design D6 + D5 任务194）。
 //
 // 真人指令 5 态：sent → delivered → read → replied → completed
@@ -98,50 +89,9 @@ const (
 	DirectiveStatusFailed              DirectiveStatus = "failed"
 )
 
-// directiveStatusRank 给状态排序：只允许**向前**推进。
-//
-// 真人路径：sent(1) → delivered(2) → read(3) → replied(4) → completed(5)
-// AI 路径：pending_confirmation(10) → executing(11) → completed(12) / failed(13)
-// 两条路径互不跨越（rank 段不重叠），防止 AI 指令误走真人流转。
-func directiveStatusRank(s DirectiveStatus) int {
-	switch s {
-	case DirectiveStatusSent:
-		return 1
-	case DirectiveStatusDelivered:
-		return 2
-	case DirectiveStatusRead:
-		return 3
-	case DirectiveStatusReplied:
-		return 4
-	case DirectiveStatusCompleted:
-		return 5
-	case DirectiveStatusPendingConfirmation:
-		return 10
-	case DirectiveStatusExecuting:
-		return 11
-	// AI completed/failed 映射到 12/13，与真人 completed(5) 不同段。
-	// 但 IsTerminalDirectiveStatus 统一判定终态。
-	case DirectiveStatusFailed:
-		return 13
-	}
-	return 0
-}
-
-// IsValidDirectiveStatus 校验状态取值（含 AI 专用状态）。
-func IsValidDirectiveStatus(s DirectiveStatus) bool {
-	return directiveStatusRank(s) > 0
-}
-
 // IsTerminalDirectiveStatus 判断是否终态（completed 或 failed）。
 func IsTerminalDirectiveStatus(s DirectiveStatus) bool {
 	return s == DirectiveStatusCompleted || s == DirectiveStatusFailed
-}
-
-// IsAIDirectiveStatus 判断是否为 AI 指令专用状态。
-func IsAIDirectiveStatus(s DirectiveStatus) bool {
-	return s == DirectiveStatusPendingConfirmation ||
-		s == DirectiveStatusExecuting ||
-		s == DirectiveStatusFailed
 }
 
 // DirectiveChannel 是触达渠道。

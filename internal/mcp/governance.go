@@ -391,17 +391,6 @@ func EnforcePreApprovalGovernance(ctx context.Context, svc *types.MCPService, to
 	return VerifySinglePinnedTool(ctx, svc, tool)
 }
 
-// EnforceCallGovernance validates caller authorization, single-tool schema pinning, and RPM rate limit before CallTool.
-func EnforceCallGovernance(ctx context.Context, svc *types.MCPService, tool *types.MCPTool) error {
-	if err := CheckCallerAuthorization(ctx, svc); err != nil {
-		return err
-	}
-	if err := VerifySinglePinnedTool(ctx, svc, tool); err != nil {
-		return err
-	}
-	return CheckRateLimit(ctx, svc, time.Now())
-}
-
 // RecordToolInvokedAudit writes a sanitized audit log entry after an MCP tool call completes.
 func RecordToolInvokedAudit(ctx context.Context, svc *types.MCPService, toolName string, success bool) {
 	outcome := types.AuditOutcomeSuccess

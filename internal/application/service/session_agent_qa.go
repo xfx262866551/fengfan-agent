@@ -22,23 +22,6 @@ import (
 	secutils "github.com/Tencent/WeKnora/internal/utils"
 )
 
-// S4：Prompt 版本 A/B 测试 context key 类型。
-// Langfuse exporter 通过 PromptVariantFromContext 读取。
-type promptVariantLabelKey struct{}
-type promptVariantVersionKey struct{}
-
-// PromptVariantFromContext 返回 S4 A/B 测试选中的版本标签和版本号。
-// 供 Langfuse tracing exporter 在 trace metadata 中上报。
-func PromptVariantFromContext(ctx context.Context) (label string, version int) {
-	if l, ok := ctx.Value(promptVariantLabelKey{}).(string); ok {
-		label = l
-	}
-	if v, ok := ctx.Value(promptVariantVersionKey{}).(int); ok {
-		version = v
-	}
-	return
-}
-
 // modelMaxOutputTokens returns the configured or cataloged output limit of a
 // chat model, or zero when neither declares one.
 func modelMaxOutputTokens(m *types.Model) int {
@@ -730,8 +713,6 @@ func (s *sessionService) buildAgentConfig(
 		); pvErr == nil && content != "" {
 			agentConfig.UseCustomSystemPrompt = true
 			agentConfig.SystemPrompt = content
-			ctx = context.WithValue(ctx, promptVariantLabelKey{}, label)
-			ctx = context.WithValue(ctx, promptVariantVersionKey{}, vNum)
 			if tr, ok := langfuse.TraceFromContext(ctx); ok {
 				tr.AddMetadata(map[string]interface{}{
 					"prompt_variant": label,

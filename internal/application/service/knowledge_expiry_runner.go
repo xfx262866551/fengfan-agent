@@ -316,12 +316,6 @@ func NewKnowledgeExpiryRunner(
 	}
 }
 
-// WithInterval overrides the sweep interval (tests).
-func (r *KnowledgeExpiryRunner) WithInterval(interval time.Duration) *KnowledgeExpiryRunner {
-	r.interval = interval
-	return r
-}
-
 // WithClock overrides the clock (tests).
 func (r *KnowledgeExpiryRunner) WithClock(now func() time.Time) *KnowledgeExpiryRunner {
 	r.now = now
