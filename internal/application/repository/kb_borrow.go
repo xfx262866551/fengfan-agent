@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/outbox"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -291,6 +292,17 @@ func (r *KBBorrowRequestRepository) ApproveWithGrant(
 	requestID, target, reviewer, comment string,
 	grant *types.KBBorrowGrant,
 ) error {
+	return r.ApproveWithGrantAndEvents(ctx, requestID, target, reviewer, comment, grant, nil)
+}
+
+// ApproveWithGrantAndEvents is ApproveWithGrant plus transactional outbox
+// events (P3-03): the events commit or roll back together with the approval.
+func (r *KBBorrowRequestRepository) ApproveWithGrantAndEvents(
+	ctx context.Context,
+	requestID, target, reviewer, comment string,
+	grant *types.KBBorrowGrant,
+	events []*outbox.Event,
+) error {
 	if grant == nil {
 		return errors.New("kb borrow grant is required")
 	}
@@ -332,6 +344,14 @@ func (r *KBBorrowRequestRepository) ApproveWithGrant(
 			logger.Warnf(ctx, "borrow approve tx affected no rows (already reviewed?): id=%s", requestID)
 			return ErrKBBorrowGrantNotFound
 		}
-		return tx.Create(grant).Error
+		if err := tx.Create(grant).Error; err != nil {
+			return err
+		}
+		for _, evt := range events {
+			if err := outbox.Enqueue(ctx, tx, evt); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }

@@ -275,6 +275,44 @@ def main() -> int:
         if int(hit) < 1:
             raise AssertionError(f"ParadeDB BM25 query failed on BIGINT embeddings.id (hits={hit})")
 
+        # Verify P3-03 (000196) transactional outbox: poll index, CHECK constraint,
+        # JSONB payload and the relay's compare-and-set claim semantics.
+        poll_idx = runner.run_sql(
+            temp_db,
+            "SELECT count(*) FROM pg_indexes WHERE tablename='outbox_events' AND indexname='idx_outbox_events_poll';",
+        )
+        if int(poll_idx) != 1:
+            raise AssertionError("idx_outbox_events_poll missing on outbox_events")
+        runner.run_sql(
+            temp_db,
+            "INSERT INTO public.outbox_events (id, tenant_id, event_type, payload, next_retry_at) "
+            "VALUES ('evt-pg-gate', 7, 'kb_borrow.approved', '{\"request_id\":\"r1\"}'::jsonb, now() - interval '1 second');",
+        )
+        claim_sql = (
+            "WITH c AS (UPDATE public.outbox_events SET status='processing', locked_by='{owner}', "
+            "locked_until=now() + interval '2 minutes', attempts=attempts+1 "
+            "WHERE id='evt-pg-gate' AND ((status='pending' AND next_retry_at <= now()) "
+            "OR (status='processing' AND locked_until < now())) RETURNING 1) SELECT count(*) FROM c;"
+        )
+        first_claim = int(runner.run_sql(temp_db, claim_sql.format(owner="relay-a")))
+        second_claim = int(runner.run_sql(temp_db, claim_sql.format(owner="relay-b")))
+        if first_claim != 1 or second_claim != 0:
+            raise AssertionError(f"outbox CAS claim broken: first={first_claim} second={second_claim}")
+        payload_req = runner.run_sql(
+            temp_db, "SELECT payload->>'request_id' FROM public.outbox_events WHERE id='evt-pg-gate';"
+        )
+        if payload_req != "r1":
+            raise AssertionError(f"outbox JSONB payload round-trip failed: {payload_req!r}")
+        try:
+            runner.run_sql(
+                temp_db,
+                "INSERT INTO public.outbox_events (id, event_type, status) VALUES ('evt-bad', 'x', 'bogus');",
+            )
+        except Exception:
+            pass
+        else:
+            raise AssertionError("chk_outbox_events_status accepted an invalid status")
+
         # Verify latest migration down + idempotent re-up
         latest_ver, latest_up = migrations[-1]
         latest_down = latest_up.with_name(latest_up.name.replace(".up.sql", ".down.sql"))
@@ -303,6 +341,11 @@ def main() -> int:
             )
             if fn_after != "audit_logs_monthly_archive_y2026m12":
                 raise AssertionError(f"re-applying {latest_up.name} broke ensure_log_monthly_partition: {fn_after!r}")
+            outbox_after = runner.run_sql(
+                temp_db, "SELECT to_regclass('public.outbox_events') IS NOT NULL;"
+            )
+            if outbox_after != "t":
+                raise AssertionError(f"re-applying {latest_up.name} left outbox_events missing")
 
         elapsed = time.perf_counter() - t0
         print(

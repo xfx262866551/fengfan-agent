@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -38,47 +39,69 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 )
 
-// TestContainerHasZeroAnonymousInterfaceTypeAssertions 用 AST 永久锁死 container.go 不再回流
+// containerSourceFiles parses container.go plus the module_*.go files that
+// BuildContainer was split into (P3-03), so the AST contracts keep exactly
+// their original coverage of the dependency wiring code.
+func containerSourceFiles(t *testing.T) (*token.FileSet, []*ast.File) {
+	t.Helper()
+	modules, err := filepath.Glob("module_*.go")
+	require.NoError(t, err)
+	paths := append([]string{"container.go"}, modules...)
+	fset := token.NewFileSet()
+	var files []*ast.File
+	for _, p := range paths {
+		if strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, p, nil, 0)
+		require.NoError(t, err)
+		files = append(files, f)
+	}
+	require.Len(t, files, 8, "expected container.go plus 7 module_*.go sources")
+	return fset, files
+}
+
+// TestContainerHasZeroAnonymousInterfaceTypeAssertions 用 AST 永久锁死容器装配代码不再回流
 // `x.(interface{ ... })` 匿名接口类型断言（任务 174）。
 func TestContainerHasZeroAnonymousInterfaceTypeAssertions(t *testing.T) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, filepath.Join(".", "container.go"), nil, 0)
-	require.NoError(t, err)
+	fset, files := containerSourceFiles(t)
 
 	var violations []string
-	ast.Inspect(file, func(n ast.Node) bool {
-		ta, ok := n.(*ast.TypeAssertExpr)
-		if !ok || ta.Type == nil {
+	for _, file := range files {
+		ast.Inspect(file, func(n ast.Node) bool {
+			ta, ok := n.(*ast.TypeAssertExpr)
+			if !ok || ta.Type == nil {
+				return true
+			}
+			if _, isAnonIface := ta.Type.(*ast.InterfaceType); isAnonIface {
+				pos := fset.Position(ta.Pos())
+				violations = append(violations, pos.String())
+			}
 			return true
-		}
-		if _, isAnonIface := ta.Type.(*ast.InterfaceType); isAnonIface {
-			pos := fset.Position(ta.Pos())
-			violations = append(violations, pos.String())
-		}
-		return true
-	})
+		})
+	}
 
-	require.Empty(t, violations, "container.go must not use anonymous interface type assertions")
+	require.Empty(t, violations, "container sources must not use anonymous interface type assertions")
 }
 
 // TestContainerWiresMemberOrgRootResolver prevents the notifier from being
 // installed without the company scope needed to deliver its broadcast.
 func TestContainerWiresMemberOrgRootResolver(t *testing.T) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, filepath.Join(".", "container.go"), nil, 0)
-	require.NoError(t, err)
+	_, files := containerSourceFiles(t)
 	calls := 0
-	ast.Inspect(file, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
+	for _, file := range files {
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			selector, ok := call.Fun.(*ast.SelectorExpr)
+			if ok && selector.Sel.Name == "SetCompanyRootTenantResolver" {
+				calls++
+			}
 			return true
-		}
-		selector, ok := call.Fun.(*ast.SelectorExpr)
-		if ok && selector.Sel.Name == "SetCompanyRootTenantResolver" {
-			calls++
-		}
-		return true
-	})
+		})
+	}
 	require.Equal(t, 1, calls, "container must inject the member notifier's company-root resolver")
 }
 

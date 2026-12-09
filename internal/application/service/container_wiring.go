@@ -412,9 +412,9 @@ func NewKBBorrowServiceForContainer(
 	tenantRepo interfaces.TenantRepository,
 	audit interfaces.AuditLogService,
 	userSvc interfaces.UserService,
-) (interfaces.KBBorrowService, BorrowApprovalCardTarget, GrantExpirySettler) {
+) (interfaces.KBBorrowService, BorrowApprovalCardTarget, GrantExpirySettler, BorrowOutboxTarget) {
 	svc := newKBBorrowService(db, settings, memberSvc, tenantRepo, audit, userSvc)
-	return svc, svc, svc
+	return svc, svc, svc, svc
 }
 
 // NewDocumentWorkflowServiceForContainer 创建 DocumentWorkflowService 并暴露卡片及用户仓储注入目标。

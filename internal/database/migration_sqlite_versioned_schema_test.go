@@ -93,6 +93,8 @@ var versionedSQLiteTables = []string{
 	"kb_document_acl_rules",
 	// 000099 P2-05 monthly log partition policies (versioned 000195)
 	"log_partition_policies",
+	// 000100 P3-03 transactional outbox (versioned 000196)
+	"outbox_events",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -175,7 +177,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 阶段15 任务221 新增 000095_audit_20261207_schema_hardening → 94 升到 95。
 // 阶段16 任务229 新增 000096_prod_readiness_schema_and_indexes → 95 升到 96。
 // 生产上线审计 新增 000097_prod_audit_schema_fixes、P2 扩容新增 000098_p2_scale_log_indexes、P2-05 新增 000099_p2_log_monthly_partitions → 升到 99。
-const expectedSQLiteMigrationVersion = 99
+// P3-03 新增 000100_p3_transactional_outbox → 升到 100。
+const expectedSQLiteMigrationVersion = 100
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

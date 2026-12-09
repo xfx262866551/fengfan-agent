@@ -11,6 +11,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	werrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/outbox"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/google/uuid"
@@ -34,6 +35,9 @@ type kbBorrowService struct {
 	audit              interfaces.AuditLogService
 	userSvc            interfaces.UserService
 	approvalDispatcher IMApprovalCardDispatcher
+	// outboxEnabled routes approval audit/notification through the
+	// transactional outbox (P3-03); see kb_borrow_outbox.go.
+	outboxEnabled bool
 }
 
 // SetApprovalCardDispatcher 注入交互式审批卡片分发器（任务159/A85，best-effort）。
@@ -573,6 +577,29 @@ func (s *kbBorrowService) ReviewBorrowRequest(
 			return nil, werrors.NewConflictError("申请人尚未加入任何部门，无法借到部门")
 		}
 		grant.GranteeTenantID = &borrowerDept
+	}
+	if s.outboxEnabled {
+		if grant.ID == "" {
+			grant.ID = uuid.NewString()
+		}
+		evt, evtErr := s.newBorrowApprovedEvent(kbBorrowApprovedPayload{
+			TenantID: caller.TenantID, ActorUserID: caller.UserID, ActorRole: auditActorRole(ctx),
+			KBID: req.KBID, GrantID: grant.ID, RequestID: req.ID, Target: target,
+			RequesterUserID: req.RequesterUserID, Days: d, RecipientTenantID: recipientTenant,
+			ApprovedAt: time.Now().UTC(),
+		})
+		if evtErr != nil {
+			return nil, evtErr
+		}
+		if err := s.requests.ApproveWithGrantAndEvents(ctx, req.ID, target, caller.UserID, comment, grant, []*outbox.Event{evt}); err != nil {
+			if errors.Is(err, repository.ErrKBBorrowGrantNotFound) {
+				return nil, werrors.NewConflictError("该借调申请已被处理")
+			}
+			return nil, err
+		}
+		logger.Infof(ctx, "Borrow request approved (outbox): id=%s target=%s grant=%s by=%s event=%s",
+			req.ID, target, grant.ID, caller.UserID, evt.ID)
+		return s.requests.GetByID(ctx, req.ID)
 	}
 	if err := s.requests.ApproveWithGrant(ctx, req.ID, target, caller.UserID, comment, grant); err != nil {
 		if errors.Is(err, repository.ErrKBBorrowGrantNotFound) {
