@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"runtime/debug"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -174,38 +175,51 @@ func dataKeys(data map[string]interface{}) []string {
 	return keys
 }
 
-// toolDisplayNames maps internal tool names to user-friendly display labels.
-var toolDisplayNames = map[string]string{
-	agenttools.ToolDiscoverMCPTools:          "查看外部工具",
-	agenttools.ToolCallMCPTool:               "调用外部工具",
-	agenttools.ToolThinking:                  "深度思考",
-	agenttools.ToolTodoWrite:                 "制定计划",
-	agenttools.ToolSearchKnowledge:           "检索知识库",
-	agenttools.ToolReadDocument:              "阅读文档",
-	agenttools.ToolListDocuments:             "浏览文档列表",
-	agenttools.ToolQueryKnowledgeGraph:       "查询知识图谱",
-	agenttools.LegacyToolGrepChunks:          "关键词搜索",
-	agenttools.LegacyToolKnowledgeSearch:     "知识搜索",
-	agenttools.LegacyToolListKnowledgeChunks: "查看文档分块",
-	agenttools.LegacyToolGetDocumentInfo:     "获取文档信息",
-	agenttools.ToolSearchConversations:       "回顾历史对话",
-	agenttools.ToolAskUser:                   "向用户提问",
-	agenttools.ToolRequestSecureForm:         "请求登录凭据",
-	agenttools.ToolBrowserFillSecret:         "填写登录凭据",
-	agenttools.ToolSearchMemory:              "查询长期记忆",
-	agenttools.ToolDatabaseQuery:             "查询数据",
-	agenttools.ToolDataAnalysis:              "数据分析",
-	agenttools.ToolDataSchema:                "查看数据结构",
-	agenttools.ToolWebSearch:                 "搜索网页",
-	agenttools.ToolWebFetch:                  "获取网页",
-	agenttools.LegacyToolExecuteSkillScript:  "执行技能脚本",
-	agenttools.LegacyToolReadSkill:           "读取技能",
-	agenttools.ToolReadFile:                  "读取文件",
-	agenttools.ToolListSandboxFiles:          "列出沙箱文件",
-	agenttools.LegacyToolReadSandboxFile:     "读取沙箱文件",
-	agenttools.ToolWriteSandboxFile:          "写入沙箱文件",
-	agenttools.ToolEditSandboxFile:           "编辑沙箱文件",
-	agenttools.ToolShellExec:                 "执行沙箱命令",
+// toolDisplayNames maps internal tool names to bilingual display labels [zh, en].
+var toolDisplayNames = map[string][2]string{
+	agenttools.ToolDiscoverMCPTools:          {"查看外部工具", "Discover External Tools"},
+	agenttools.ToolCallMCPTool:               {"调用外部工具", "Call External Tool"},
+	agenttools.ToolThinking:                  {"深度思考", "Deep Thinking"},
+	agenttools.ToolTodoWrite:                 {"制定计划", "Make a Plan"},
+	agenttools.ToolSearchKnowledge:           {"检索知识库", "Search Knowledge Base"},
+	agenttools.ToolReadDocument:              {"阅读文档", "Read Document"},
+	agenttools.ToolListDocuments:             {"浏览文档列表", "Browse Documents"},
+	agenttools.ToolQueryKnowledgeGraph:       {"查询知识图谱", "Query Knowledge Graph"},
+	agenttools.LegacyToolGrepChunks:          {"关键词搜索", "Keyword Search"},
+	agenttools.LegacyToolKnowledgeSearch:     {"知识搜索", "Knowledge Search"},
+	agenttools.LegacyToolListKnowledgeChunks: {"查看文档分块", "View Document Chunks"},
+	agenttools.LegacyToolGetDocumentInfo:     {"获取文档信息", "Get Document Info"},
+	agenttools.ToolSearchConversations:       {"回顾历史对话", "Review Past Conversations"},
+	agenttools.ToolAskUser:                   {"向用户提问", "Ask User"},
+	agenttools.ToolRequestSecureForm:         {"请求登录凭据", "Request Credentials"},
+	agenttools.ToolBrowserFillSecret:         {"填写登录凭据", "Fill Credentials"},
+	agenttools.ToolSearchMemory:              {"查询长期记忆", "Search Long-Term Memory"},
+	agenttools.ToolDatabaseQuery:             {"查询数据", "Query Data"},
+	agenttools.ToolDataAnalysis:              {"数据分析", "Data Analysis"},
+	agenttools.ToolDataSchema:                {"查看数据结构", "View Data Schema"},
+	agenttools.ToolWebSearch:                 {"搜索网页", "Web Search"},
+	agenttools.ToolWebFetch:                  {"获取网页", "Fetch Web Page"},
+	agenttools.LegacyToolExecuteSkillScript:  {"执行技能脚本", "Execute Skill Script"},
+	agenttools.LegacyToolReadSkill:           {"读取技能", "Read Skill"},
+	agenttools.ToolReadFile:                  {"读取文件", "Read File"},
+	agenttools.ToolListSandboxFiles:          {"列出沙箱文件", "List Sandbox Files"},
+	agenttools.LegacyToolReadSandboxFile:     {"读取沙箱文件", "Read Sandbox File"},
+	agenttools.ToolWriteSandboxFile:          {"写入沙箱文件", "Write Sandbox File"},
+	agenttools.ToolEditSandboxFile:           {"编辑沙箱文件", "Edit Sandbox File"},
+	agenttools.ToolShellExec:                 {"执行沙箱命令", "Execute Sandbox Command"},
+}
+
+// resolveToolDisplayName returns the localized display name for a tool,
+// matching the [2]string{zh, en} + LanguageFromContextOrDefault idiom.
+// A nil ctx defaults to the Chinese label.
+func resolveToolDisplayName(ctx context.Context, name string) string {
+	if pair, ok := toolDisplayNames[name]; ok {
+		if ctx == nil || strings.HasPrefix(types.LanguageFromContextOrDefault(ctx), "zh") {
+			return pair[0]
+		}
+		return pair[1]
+	}
+	return name
 }
 
 // toolHintSensitiveArgs lists tools whose arguments should NOT be shown in hints
@@ -215,12 +229,9 @@ var toolHintSensitiveArgs = map[string]bool{
 }
 
 // formatToolHint returns a concise human-readable hint for a tool call, e.g. `搜索网页("query text")`.
-// Uses display names instead of internal tool names, and hides sensitive arguments.
-func formatToolHint(name string, args map[string]any) string {
-	displayName := name
-	if dn, ok := toolDisplayNames[name]; ok {
-		displayName = dn
-	}
+// Uses localized display names instead of internal tool names, and hides sensitive arguments.
+func formatToolHint(ctx context.Context, name string, args map[string]any) string {
+	displayName := resolveToolDisplayName(ctx, name)
 
 	if len(args) == 0 || toolHintSensitiveArgs[name] {
 		return displayName
@@ -583,7 +594,7 @@ func (e *AgentEngine) runToolCallAnswered(
 	toolCallStartTime := time.Now()
 
 	// Emit tool hint for UI progress display
-	toolHint := formatToolHint(executionName, executionArgs)
+	toolHint := formatToolHint(ctx, executionName, executionArgs)
 	e.eventBus.Emit(ctx, event.Event{
 		ID:        tc.ID + "-tool-hint",
 		Type:      event.EventAgentToolCall,

@@ -17,18 +17,33 @@ const (
 )
 
 // StreamingOutputSanitizer buffers a trailing []rune window across streaming
-// text or tool-argument deltas and applies agent.MaskSensitiveOutput only on
-// complete, rune-aligned prefixes. All slicing uses []rune indices (never raw
-// byte offsets) so multi-byte UTF-8 CJK characters and emoji never emit \uFFFD.
+// text or tool-argument deltas and applies agent.MaskSensitiveOutputForLocale
+// only on complete, rune-aligned prefixes. All slicing uses []rune indices
+// (never raw byte offsets) so multi-byte UTF-8 CJK characters and emoji never
+// emit \uFFFD.
 type StreamingOutputSanitizer struct {
 	enabled       bool
 	holdbackRunes int
 	buf           string
+	locale        string // "" → Chinese placeholders (backward compat)
 }
 
-// NewStreamingOutputSanitizer constructs a rune-safe sliding-window sanitizer.
+// NewStreamingOutputSanitizer constructs a rune-safe sliding-window sanitizer
+// with Chinese placeholders (backward compatible).
 func NewStreamingOutputSanitizer(enabled bool) *StreamingOutputSanitizer {
-	return NewStreamingOutputSanitizerWithWindow(enabled, DefaultStreamGuardHoldbackRunes)
+	return NewStreamingOutputSanitizerForLocale(enabled, "")
+}
+
+// NewStreamingOutputSanitizerForLocale constructs a sanitizer whose
+// MaskSensitiveOutputForLocale calls use the given locale. Empty or zh*
+// locales produce Chinese "[已脱敏:<kind>]" placeholders; everything else
+// produces English "[REDACTED:<kind>]".
+func NewStreamingOutputSanitizerForLocale(enabled bool, locale string) *StreamingOutputSanitizer {
+	return &StreamingOutputSanitizer{
+		enabled:       enabled,
+		holdbackRunes: DefaultStreamGuardHoldbackRunes,
+		locale:        locale,
+	}
 }
 
 // NewStreamingOutputSanitizerWithWindow constructs a sanitizer with a custom rune window.
@@ -68,7 +83,7 @@ func (s *StreamingOutputSanitizer) Push(delta string) string {
 
 	safePrefix := string(runes[:cut])
 	s.buf = string(runes[cut:])
-	return agent.MaskSensitiveOutput(safePrefix)
+	return agent.MaskSensitiveOutputForLocale(safePrefix, s.locale)
 }
 
 // Flush masks and returns all remaining buffered text at stream termination.
@@ -81,7 +96,7 @@ func (s *StreamingOutputSanitizer) Flush() string {
 	if !s.enabled {
 		return rem
 	}
-	return agent.MaskSensitiveOutput(rem)
+	return agent.MaskSensitiveOutputForLocale(rem, s.locale)
 }
 
 // Reset discards any buffered content without emitting it (e.g. retracted preamble).

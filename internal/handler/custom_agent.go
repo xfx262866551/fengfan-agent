@@ -1013,9 +1013,10 @@ func (h *CustomAgentHandler) GetAgentTypePresets(c *gin.Context) {
 // @Router       /agents/tools [get]
 // @Security     Bearer
 func (h *CustomAgentHandler) GetAgentTools(c *gin.Context) {
+	locale := types.ResolveLanguage(c.Request.Context(), "")
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"data":    tools.BuildAgentToolCatalog(),
+		"data":    tools.BuildAgentToolCatalogForLocale(locale),
 	})
 }
 

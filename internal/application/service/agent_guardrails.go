@@ -98,7 +98,7 @@ func ApplyAgentOutputGuardrail(
 	out := content
 	masked := false
 	if mode == "mask" {
-		out = agent.MaskSensitiveOutput(content)
+		out = agent.MaskSensitiveOutputWithContext(ctx, content)
 		masked = true
 	}
 
@@ -145,6 +145,7 @@ func WrapEventBusWithOutputGuardrail(
 	}
 	mode := ResolveAgentOutputGuardMode(ctx, settings)
 	maskEnabled := mode == "mask"
+	locale := types.LanguageFromContextOrDefault(ctx)
 
 	var (
 		mu         sync.Mutex
@@ -190,16 +191,16 @@ func WrapEventBusWithOutputGuardrail(
 					delete(sanitizers, evt.ID)
 				}
 				if data.Done {
-					out = agent.MaskSensitiveOutput(data.Content)
+					out = agent.MaskSensitiveOutputWithContext(emitCtx, data.Content)
 				} else {
-					san := NewStreamingOutputSanitizer(true)
+					san := NewStreamingOutputSanitizerForLocale(true, locale)
 					sanitizers[evt.ID] = san
 					out = san.Push(data.Content)
 				}
 			} else {
 				san := sanitizers[evt.ID]
 				if san == nil {
-					san = NewStreamingOutputSanitizer(true)
+					san = NewStreamingOutputSanitizerForLocale(true, locale)
 					sanitizers[evt.ID] = san
 				}
 				out = san.Push(data.Content)
@@ -232,7 +233,7 @@ func WrapEventBusWithOutputGuardrail(
 			mu.Unlock()
 			if alreadyAudited {
 				if maskEnabled {
-					data.FinalAnswer = agent.MaskSensitiveOutput(data.FinalAnswer)
+					data.FinalAnswer = agent.MaskSensitiveOutputWithContext(emitCtx, data.FinalAnswer)
 				}
 			} else {
 				data.FinalAnswer, _ = ApplyAgentOutputGuardrail(emitCtx, settings, audit, data.FinalAnswer, sessionID, messageID)

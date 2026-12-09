@@ -1350,7 +1350,7 @@ func (h *Handler) applyOutputGuard(ctx context.Context, msg *types.Message) {
 	}
 	masked := false
 	if mode == "mask" {
-		msg.Content = agent.MaskSensitiveOutput(msg.Content)
+		msg.Content = agent.MaskSensitiveOutputWithContext(ctx, msg.Content)
 		masked = true
 	}
 	if h.audit == nil {

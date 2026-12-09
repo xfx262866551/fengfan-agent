@@ -323,3 +323,43 @@ func TestSimpleChatService_ToolCallingHistoryS4PromptAndSlidingWindowDeltaMask(t
 	require.Len(t, streamRes.ToolCalls, 1)
 	assert.Equal(t, `{"recipient":"王小明","phone":"[已脱敏:phone]","msg":"您好"}`, streamRes.ToolCalls[0].Function.Arguments)
 }
+
+func TestStreamingOutputSanitizerForLocaleEnglish(t *testing.T) {
+	// NewStreamingOutputSanitizerForLocale(true, "en-US") must emit
+	// English "[REDACTED:<kind>]" placeholders in both Push and Flush.
+	san := NewStreamingOutputSanitizerForLocale(true, "en-US")
+	var emitted strings.Builder
+
+	chunks := []string{
+		"Secret: sk-abcdefgh", "ij12345678",
+		"90abcdEFGH and phone 138", "1234", "5678 done",
+	}
+	for _, chunk := range chunks {
+		out := san.Push(chunk)
+		assert.True(t, utf8.ValidString(out))
+		emitted.WriteString(out)
+	}
+	emitted.WriteString(san.Flush())
+
+	final := emitted.String()
+	assert.Contains(t, final, "[REDACTED:secret_key]", "must use English placeholder")
+	assert.Contains(t, final, "[REDACTED:phone]", "must use English placeholder")
+	assert.NotContains(t, final, "[已脱敏:", "Chinese placeholder must not appear")
+	assert.NotContains(t, final, "sk-abcdefghij1234567890abcdEFGH")
+	assert.NotContains(t, final, "13812345678")
+}
+
+func TestStreamingOutputSanitizerForLocaleChineseDefault(t *testing.T) {
+	// Empty locale (backward compatible) must emit Chinese placeholders.
+	san := NewStreamingOutputSanitizerForLocale(true, "")
+	san2 := NewStreamingOutputSanitizer(true) // legacy constructor
+
+	text := "密钥 sk-abcdefghij1234567890abcdEFGH 手机 13812345678 结束"
+	out1 := san.Push(text) + san.Flush()
+	out2 := san2.Push(text) + san2.Flush()
+
+	assert.Equal(t, out1, out2, "empty locale and legacy constructor must produce identical output")
+	assert.Contains(t, out1, "[已脱敏:secret_key]")
+	assert.Contains(t, out1, "[已脱敏:phone]")
+}
+

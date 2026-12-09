@@ -11,9 +11,12 @@ package agent
 //     拦截模式（enterprise.agent_output_guard_mode，runbook 记载）。
 
 import (
+	"context"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/Tencent/WeKnora/internal/types"
 )
 
 // GuardKind 敏感输出的类别标签（审计与脱敏占位符共用）。
@@ -98,31 +101,58 @@ func ScanSensitiveOutput(text string) []GuardFinding {
 
 // MaskSensitiveOutput 把文本中的敏感模式替换为脱敏占位符，返回新文本。
 // 只替换命中的片段，业务数据（销售额/订单号）不动。
+// Empty locale defaults to Chinese "[已脱敏:<kind>]" placeholders.
 func MaskSensitiveOutput(text string) string {
+	return MaskSensitiveOutputForLocale(text, "")
+}
+
+// maskPlaceholderForLocale returns the mask tag localized by locale.
+// Chinese (zh*/empty) → "[已脱敏:<kind>]"; non-Chinese → "[REDACTED:<kind>]".
+func maskPlaceholderForLocale(kind GuardKind, locale string) string {
+	locale = strings.ToLower(strings.TrimSpace(locale))
+	if locale == "" || strings.HasPrefix(locale, "zh") {
+		return "[已脱敏:" + string(kind) + "]"
+	}
+	return "[REDACTED:" + string(kind) + "]"
+}
+
+// MaskSensitiveOutputForLocale is like MaskSensitiveOutput but uses localized
+// placeholders: Chinese for zh*/empty, English for everything else.
+func MaskSensitiveOutputForLocale(text, locale string) string {
 	if strings.TrimSpace(text) == "" {
 		return text
 	}
-	out := secretKeyPattern.ReplaceAllString(text, maskPlaceholder(GuardKindSecretKey))
-	out = connectionStringPattern.ReplaceAllString(out, maskPlaceholder(GuardKindConnectionString))
+	ph := func(k GuardKind) string { return maskPlaceholderForLocale(k, locale) }
+	out := secretKeyPattern.ReplaceAllString(text, ph(GuardKindSecretKey))
+	out = connectionStringPattern.ReplaceAllString(out, ph(GuardKindConnectionString))
 	out = idCardPattern.ReplaceAllStringFunc(out, func(m string) string {
 		if idCardChecksumValid(m) {
-			return maskPlaceholder(GuardKindIDCard)
+			return ph(GuardKindIDCard)
 		}
-		return m // 校验位不过的 18 位数字串不是身份证，不碰
+		return m
 	})
-	// 手机号：保留首尾哨兵字符，只替换捕获的 11 位。
 	out = phonePattern.ReplaceAllStringFunc(out, func(m string) string {
 		lead := ""
 		if m[0] < '0' || m[0] > '9' {
-			lead = m[:1] // 首位是非数字哨兵
+			lead = m[:1]
 		}
 		body := m[len(lead):]
 		tail := ""
 		if len(body) == 12 && (body[11] < '0' || body[11] > '9') {
-			tail = body[11:] // 末位是非数字哨兵
+			tail = body[11:]
 			body = body[:11]
 		}
-		return lead + maskPlaceholder(GuardKindPhone) + tail
+		return lead + ph(GuardKindPhone) + tail
 	})
 	return out
 }
+
+// MaskSensitiveOutputWithContext resolves the locale from ctx and delegates
+// to MaskSensitiveOutputForLocale. A nil ctx defaults to Chinese placeholders.
+func MaskSensitiveOutputWithContext(ctx context.Context, text string) string {
+	if ctx == nil {
+		return MaskSensitiveOutput(text)
+	}
+	return MaskSensitiveOutputForLocale(text, types.LanguageFromContextOrDefault(ctx))
+}
+

@@ -834,7 +834,7 @@ func (h *AgentStreamHandler) handleFinalAnswer(ctx context.Context, evt event.Ev
 				delete(h.answerSanitizers, evt.ID)
 			}
 			if data.Done {
-				streamChunk = agent.MaskSensitiveOutput(data.Content)
+				streamChunk = agent.MaskSensitiveOutputWithContext(h.ctx, data.Content)
 			} else {
 				san := service.NewStreamingOutputSanitizer(true)
 				h.answerSanitizers[evt.ID] = san
@@ -1175,7 +1175,7 @@ func (h *AgentStreamHandler) handleComplete(ctx context.Context, evt event.Event
 		fallbackID := fmt.Sprintf("answer-fallback-%d", time.Now().UnixMilli())
 		fallbackContent := data.FinalAnswer
 		if h.outputMaskEnabled() {
-			fallbackContent = agent.MaskSensitiveOutput(fallbackContent)
+			fallbackContent = agent.MaskSensitiveOutputWithContext(h.ctx, fallbackContent)
 		}
 		if err := h.streamManager.AppendEvent(h.ctx, h.sessionID, h.assistantMessageID, interfaces.StreamEvent{
 			ID:        fallbackID,
@@ -1210,7 +1210,7 @@ func (h *AgentStreamHandler) handleComplete(ctx context.Context, evt event.Event
 	// that persisted output as soon as the client receives this event.
 	finalContent := h.assistantMessage.Content
 	if h.outputMaskEnabled() && finalContent != "" {
-		finalContent = agent.MaskSensitiveOutput(finalContent)
+		finalContent = agent.MaskSensitiveOutputWithContext(h.ctx, finalContent)
 	}
 	completeData := map[string]interface{}{
 		"total_steps":       data.TotalSteps,
