@@ -127,6 +127,9 @@ func registerBackgroundModule(container *dig.Container, env *buildEnv) {
 	must(container.Provide(newOutboxRelay))
 	must(container.Invoke(startOutboxRelay))
 
+	// P3-04: warn when RLS enforcement is requested but the DB role bypasses it.
+	must(container.Invoke(warnIfRLSIneffective))
+
 	must(container.Invoke(orderProductionCleanups))
 
 }

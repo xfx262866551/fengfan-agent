@@ -95,6 +95,8 @@ var versionedSQLiteTables = []string{
 	"log_partition_policies",
 	// 000100 P3-03 transactional outbox (versioned 000196)
 	"outbox_events",
+	// 000101 P3-04 RLS policy registry (versioned 000197)
+	"rls_policy_registry",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -178,7 +180,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 阶段16 任务229 新增 000096_prod_readiness_schema_and_indexes → 95 升到 96。
 // 生产上线审计 新增 000097_prod_audit_schema_fixes、P2 扩容新增 000098_p2_scale_log_indexes、P2-05 新增 000099_p2_log_monthly_partitions → 升到 99。
 // P3-03 新增 000100_p3_transactional_outbox → 升到 100。
-const expectedSQLiteMigrationVersion = 100
+// P3-04 新增 000101_p3_tenant_rls_metadata → 升到 101。
+const expectedSQLiteMigrationVersion = 101
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

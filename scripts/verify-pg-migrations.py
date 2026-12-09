@@ -155,6 +155,8 @@ def main() -> int:
         return 1
 
     temp_db = f"weknora_pg_mig_{uuid.uuid4().hex[:10]}"
+    # Roles are cluster-global: keep the RLS probe role unique per run.
+    probe_role = f"weknora_rls_probe_{temp_db.rsplit('_', 1)[-1]}"
     t0 = time.perf_counter()
     print(
         f"=== ParadeDB PG Migration Gate: replaying {len(migrations)} migrations "
@@ -313,6 +315,67 @@ def main() -> int:
         else:
             raise AssertionError("chk_outbox_events_status accepted an invalid status")
 
+        # Verify P3-04 (000197) tenant RLS with a real NOBYPASSRLS, non-superuser
+        # role (superusers ignore policies even with FORCE ROW LEVEL SECURITY).
+        rls_tables = int(
+            runner.run_sql(
+                temp_db,
+                "SELECT count(*) FROM public.rls_policy_registry r JOIN pg_class c "
+                "ON c.relname = r.table_name AND c.relnamespace = 'public'::regnamespace "
+                "WHERE c.relrowsecurity AND c.relforcerowsecurity;",
+            )
+        )
+        rls_registry = int(runner.run_sql(temp_db, "SELECT count(*) FROM public.rls_policy_registry;"))
+        if rls_tables != rls_registry or rls_registry < 10:
+            raise AssertionError(f"RLS enabled+forced on {rls_tables} tables, registry has {rls_registry}")
+        runner.run_sql(
+            temp_db,
+            f"CREATE ROLE {probe_role} NOLOGIN NOSUPERUSER NOBYPASSRLS; "
+            f"GRANT USAGE ON SCHEMA public TO {probe_role}; "
+            f"GRANT SELECT, INSERT, UPDATE ON public.audit_logs, public.budget_quotas TO {probe_role}; "
+            f"GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {probe_role}; "
+            "INSERT INTO public.audit_logs (tenant_id, action) VALUES (100, 'rls.probe'), (200, 'rls.probe'); "
+            "INSERT INTO public.budget_quotas (id, root_tenant_id, scope_type, scope_id, monthly_token_limit, over_limit_action, enabled, created_by_user_id) "
+            "VALUES ('rls-bq-100', 100, 'company', '100', 1000, 'block', true, 'probe'), "
+            "('rls-bq-200', 200, 'company', '200', 1000, 'block', true, 'probe');",
+        )
+
+        def probe(settings: str, stmt: str) -> str:
+            return runner.run_sql(
+                temp_db,
+                f"BEGIN; SET LOCAL ROLE {probe_role}; {settings} {stmt} COMMIT;",
+            )
+
+        count_sql = "SELECT count(*) FROM public.audit_logs WHERE action = 'rls.probe';"
+        bq_count_sql = "SELECT count(*) FROM public.budget_quotas WHERE id LIKE 'rls-bq-%';"
+        enforce_100 = "SET LOCAL app.rls_enforced = 'on'; SET LOCAL app.current_tenant_id = '100';"
+        not_enforced = probe("", count_sql)
+        tenant_100 = probe(enforce_100, count_sql)
+        bq_tenant_100 = probe(enforce_100, bq_count_sql)
+        no_tenant = probe("SET LOCAL app.rls_enforced = 'on';", count_sql)
+        bypass = probe("SET LOCAL app.rls_enforced = 'on'; SET LOCAL app.bypass_rls = 'on';", count_sql)
+        if (not_enforced, tenant_100, bq_tenant_100, no_tenant, bypass) != ("2", "1", "1", "0", "2"):
+            raise AssertionError(
+                f"RLS visibility wrong: off={not_enforced} tenant100={tenant_100} bq100={bq_tenant_100} "
+                f"no_tenant={no_tenant} bypass={bypass} (want 2/1/1/0/2)"
+            )
+        try:
+            probe(enforce_100, "INSERT INTO public.audit_logs (tenant_id, action) VALUES (200, 'rls.probe');")
+        except RuntimeError as exc:
+            if "row-level security" not in str(exc):
+                raise
+        else:
+            raise AssertionError("RLS allowed tenant 100 to insert a tenant 200 row")
+        probe(enforce_100, "UPDATE public.audit_logs SET action = 'rls.hijacked' WHERE tenant_id = 200;")
+        hijacked = runner.run_sql(temp_db, "SELECT count(*) FROM public.audit_logs WHERE action = 'rls.hijacked';")
+        if hijacked != "0":
+            raise AssertionError("RLS allowed tenant 100 to update a tenant 200 row")
+        runner.run_sql(
+            temp_db,
+            "DELETE FROM public.audit_logs WHERE action LIKE 'rls.%'; "
+            "DELETE FROM public.budget_quotas WHERE id LIKE 'rls-bq-%';",
+        )
+
         # Verify latest migration down + idempotent re-up
         latest_ver, latest_up = migrations[-1]
         latest_down = latest_up.with_name(latest_up.name.replace(".up.sql", ".down.sql"))
@@ -346,6 +409,15 @@ def main() -> int:
             )
             if outbox_after != "t":
                 raise AssertionError(f"re-applying {latest_up.name} left outbox_events missing")
+            rls_after = int(
+                runner.run_sql(
+                    temp_db,
+                    "SELECT count(*) FROM pg_policies WHERE schemaname = 'public' "
+                    "AND policyname = 'tenant_isolation_rls_policy';",
+                )
+            )
+            if rls_after != rls_registry:
+                raise AssertionError(f"re-applying {latest_up.name} left {rls_after} RLS policies (want {rls_registry})")
 
         elapsed = time.perf_counter() - t0
         print(
@@ -361,6 +433,10 @@ def main() -> int:
                 runner.run_sql("postgres", f"DROP DATABASE IF EXISTS {temp_db};")
             except Exception:
                 pass
+        try:
+            runner.run_sql("postgres", f"DROP ROLE IF EXISTS {probe_role};")
+        except Exception as exc:
+            print(f"[WARN] could not drop probe role {probe_role}: {exc}")
 
 
 if __name__ == "__main__":

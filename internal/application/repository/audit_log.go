@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/database/rls"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"gorm.io/gorm"
@@ -53,37 +54,45 @@ func (r *auditLogRepository) List(
 		limit = auditLogListLimitMax
 	}
 
-	tx := r.db.WithContext(ctx).
-		Where("tenant_id = ?", tenantID)
-	if q != nil {
-		if q.AfterID > 0 {
-			tx = tx.Where("id < ?", q.AfterID)
-		}
-		if q.Action != "" {
-			tx = tx.Where("action = ?", q.Action)
-		}
-		if q.Outcome != "" {
-			tx = tx.Where("outcome = ?", q.Outcome)
-		}
-		if q.ActorUserID != "" {
-			tx = tx.Where("actor_user_id = ?", q.ActorUserID)
-		}
-		if q.ScopeType != "" {
-			tx = tx.Where("scope_type = ?", q.ScopeType)
-		}
-		if q.ScopeID != "" {
-			tx = tx.Where("scope_id = ?", q.ScopeID)
-		}
-		if q.UnscopedOnly {
-			tx = tx.Where("scope_type = ''")
-		}
-	}
-
 	var entries []*types.AuditLog
-	if err := tx.Order("id DESC").Limit(limit).Find(&entries).Error; err != nil {
+	// P3-04: tenant-scoped read, so run it under row-level security when
+	// WEKNORA_DB_RLS_ENFORCED is on (no-op otherwise / on SQLite).
+	err := rls.WithTenantRLSTx(ctx, r.db, tenantID, func(db *gorm.DB) error {
+		return applyAuditLogFilters(db.Where("tenant_id = ?", tenantID), q).
+			Order("id DESC").Limit(limit).Find(&entries).Error
+	})
+	if err != nil {
 		return nil, err
 	}
 	return entries, nil
+}
+
+func applyAuditLogFilters(tx *gorm.DB, q *interfaces.AuditLogQuery) *gorm.DB {
+	if q == nil {
+		return tx
+	}
+	if q.AfterID > 0 {
+		tx = tx.Where("id < ?", q.AfterID)
+	}
+	if q.Action != "" {
+		tx = tx.Where("action = ?", q.Action)
+	}
+	if q.Outcome != "" {
+		tx = tx.Where("outcome = ?", q.Outcome)
+	}
+	if q.ActorUserID != "" {
+		tx = tx.Where("actor_user_id = ?", q.ActorUserID)
+	}
+	if q.ScopeType != "" {
+		tx = tx.Where("scope_type = ?", q.ScopeType)
+	}
+	if q.ScopeID != "" {
+		tx = tx.Where("scope_id = ?", q.ScopeID)
+	}
+	if q.UnscopedOnly {
+		tx = tx.Where("scope_type = ''")
+	}
+	return tx
 }
 
 // CountSinceForDedup powers AuditLogService.LogDenied's sliding-window
