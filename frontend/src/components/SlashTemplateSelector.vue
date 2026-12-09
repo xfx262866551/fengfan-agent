@@ -70,7 +70,7 @@ import {
 import { filterBusinessActions } from '@/utils/slashBusinessActions'
 import { useAuthStore } from '@/stores/auth'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const props = defineProps<{
   visible: boolean
@@ -109,7 +109,7 @@ const businessActions = computed(() => filterBusinessActions(
     isCompanyAdmin: authStore.isCompanyAdmin,
     isDepartmentAdmin: authStore.isDepartmentAdmin,
     hasRole: (role) => authStore.hasRole(role as 'viewer' | 'contributor' | 'admin' | 'owner'),
-  }),
+  }, locale.value),
   props.query,
   { label: actionLabel, description: actionDescription },
 ))

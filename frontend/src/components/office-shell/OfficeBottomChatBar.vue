@@ -702,7 +702,7 @@ const permittedActions = computed<BusinessAction[]>(() =>
     isCompanyAdmin: authStore.isCompanyAdmin,
     isDepartmentAdmin: authStore.isDepartmentAdmin,
     hasRole: (role) => authStore.hasRole(role),
-  }),
+  }, locale.value),
 )
 
 function actionLabel(act: BusinessAction): string {

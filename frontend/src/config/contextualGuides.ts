@@ -1,4 +1,5 @@
 import type { SpotlightGuideStep } from '@/types/spotlightGuide'
+import { getAssistantSmallCopy } from '../i18n/assistantSmallCopy.ts'
 
 export const GLOBAL_USER_GUIDE_KEY = 'weknora:new-user-guide-done:v1'
 export const ASSISTANT_ENTRY_GUIDE_KEY = 'weknora:assistant-entry-guide-done:v0.9.0'
@@ -237,4 +238,32 @@ export function isGlobalUserGuideDone(): boolean {
   // introduction finish, so upgrading users never get two spotlight overlays.
   return localStorage.getItem(GLOBAL_USER_GUIDE_KEY) === '1'
     && localStorage.getItem(ASSISTANT_ENTRY_GUIDE_KEY) === '1'
+}
+
+/** Localized view of a contextual guide tour. */
+export interface LocalizedContextualGuide {
+  tourId: ContextualGuideTourId
+  title: string
+  steps: Array<{
+    key: string
+    title: string
+    description: string
+  }>
+}
+
+/**
+ * Resolve a contextual guide with locale-aware title and step text from
+ * `assistantSmallCopy`. Titles and descriptions fall back to the guide key
+ * when no copy is registered.
+ */
+export function getContextualGuide(tourId: ContextualGuideTourId, locale?: string): LocalizedContextualGuide {
+  const copy = getAssistantSmallCopy(locale)
+  const config = CONTEXTUAL_GUIDE_TOURS[tourId]
+  const title = copy.guides[`${tourId}.title`] || tourId
+  const steps = config.steps.map((step) => ({
+    key: step.key,
+    title: copy.guides[`${tourId}.${step.key}.title`] || step.key,
+    description: copy.guides[`${tourId}.${step.key}.desc`] || '',
+  }))
+  return { tourId, title, steps }
 }

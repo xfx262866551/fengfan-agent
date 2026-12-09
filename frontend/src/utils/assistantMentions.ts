@@ -13,6 +13,8 @@
  *     不带任何任务正文、prompt、个人库名或文件路径。
  */
 
+import { getAssistantSmallCopy } from '../i18n/assistantSmallCopy.ts'
+
 /** 提及对象类型（与既有 MentionSelector 的类型集合保持一致，只增不改）。 */
 export type MentionKind =
   | 'knowledgeBase'
@@ -342,9 +344,16 @@ export function isActionVisible(action: BusinessAction, identity: ActionIdentity
   }
 }
 
-/** 过滤出当前身份可见的动作（保持目录顺序）。 */
-export function visibleBusinessActions(identity: ActionIdentity): BusinessAction[] {
-  return BUSINESS_ACTIONS.filter((action) => isActionVisible(action, identity))
+/** 过滤出当前身份可见的动作（保持目录顺序），按 locale 解析 fallback 文案。 */
+export function visibleBusinessActions(identity: ActionIdentity, locale?: string): BusinessAction[] {
+  const copy = getAssistantSmallCopy(locale)
+  return BUSINESS_ACTIONS
+    .filter((action) => isActionVisible(action, identity))
+    .map((action) => {
+      const localized = copy.actions[action.key]
+      if (!localized) return action
+      return { ...action, fallbackLabel: localized[0], fallbackPrompt: localized[1] }
+    })
 }
 
 /**

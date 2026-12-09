@@ -199,7 +199,7 @@ import type { ReferenceSourceTarget } from '@/utils/referenceSources'
 
 const ChatReferenceSourceView = defineAsyncComponent(() => import('./ChatReferenceSourceView.vue'))
 const sourceTarget = ref<ReferenceSourceTarget | null>(null)
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const commandPaletteStore = useCommandPaletteStore()
@@ -282,6 +282,7 @@ const allCommands = computed(() => {
     router,
     t,
     close: () => commandPaletteStore.closePalette(),
+    locale: locale.value,
   })
   return cmds.filter((command) => {
     if (command.id === 'open-agents') {

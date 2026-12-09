@@ -5,6 +5,7 @@ import { useAssistantStore } from '@/stores/assistant'
 import { useSettingsStore } from '@/stores/settings'
 import { consoleFeatureCards } from '@/config/officeConsoleCatalog'
 import { useAuthStore } from '@/stores/auth'
+import { getCommandKeywords } from '@/i18n/assistantSmallCopy'
 
 /**
  * A single command that can be searched and invoked from the palette.
@@ -28,6 +29,8 @@ export interface CommandContext {
   t: Composer['t']
   /** Closes the palette; typically wires to commandPaletteStore.closePalette. */
   close: () => void
+  /** Active UI locale for keyword resolution (e.g. `locale.value`). */
+  locale?: string
 }
 
 function assistantName(t: Composer['t']): string {
@@ -39,13 +42,21 @@ function assistantName(t: Composer['t']): string {
  * entities (KBs / agents / sessions) live in their own result groups.
  */
 export function buildCommands(ctx: CommandContext): CmdkCommand[] {
-  const { router, t, close } = ctx
+  const { router, t, close, locale } = ctx
+
+  /** Merge hardcoded English aliases with locale-resolved keywords (deduplicated). */
+  function kw(id: string, base: string[]): string[] {
+    const localized = getCommandKeywords(id, locale)
+    const set = new Set([...base, ...localized])
+    return [...set].filter(Boolean)
+  }
+
   return [
     {
       id: 'open-assistant',
       label: t('commandPalette.quick.assistant', { name: assistantName(t) }),
       icon: 'assistant',
-      keywords: ['assistant', 'help', 'weknora', 'kora', '助手', '帮助', 'ассистент', useAssistantStore().displayName].filter(Boolean),
+      keywords: kw('open-assistant', ['assistant', 'help', 'weknora', 'kora', useAssistantStore().displayName].filter(Boolean) as string[]),
       run: () => {
         close()
         useAssistantStore().open()
@@ -55,7 +66,7 @@ export function buildCommands(ctx: CommandContext): CmdkCommand[] {
       id: 'new-chat',
       label: t('commandPalette.quick.newChat'),
       icon: 'chat-add',
-      keywords: ['new', 'chat', 'conversation', '新建', '对话', 'создать'],
+      keywords: kw('new-chat', ['new', 'chat', 'conversation']),
       run: () => {
         close()
         // 当前已在新对话页时重复点击命令不会触发路由守卫。
@@ -67,7 +78,7 @@ export function buildCommands(ctx: CommandContext): CmdkCommand[] {
       id: 'open-kb-list',
       label: t('commandPalette.quick.knowledgeBases'),
       icon: 'folder',
-      keywords: ['kb', 'knowledge', 'base', '知识库', '文档'],
+      keywords: kw('open-kb-list', ['kb', 'knowledge', 'base']),
       run: () => {
         close()
         router.push('/platform/knowledge-bases')
@@ -77,7 +88,7 @@ export function buildCommands(ctx: CommandContext): CmdkCommand[] {
       id: 'open-agents',
       label: t('commandPalette.quick.agents'),
       icon: 'user-circle',
-      keywords: ['agent', 'bot', '智能体', '助手'],
+      keywords: kw('open-agents', ['agent', 'bot']),
       run: () => {
         close()
         router.push('/platform/agents')
@@ -87,7 +98,7 @@ export function buildCommands(ctx: CommandContext): CmdkCommand[] {
       id: 'open-organizations',
       label: t('commandPalette.quick.organizations'),
       icon: 'usergroup',
-      keywords: ['org', 'organization', 'team', 'space', '组织', '共享'],
+      keywords: kw('open-organizations', ['org', 'organization', 'team', 'space']),
       run: () => {
         close()
         router.push('/platform/organizations')
@@ -97,7 +108,7 @@ export function buildCommands(ctx: CommandContext): CmdkCommand[] {
       id: 'open-settings',
       label: t('commandPalette.quick.settings'),
       icon: 'setting',
-      keywords: ['settings', 'preferences', 'config', '设置', '配置'],
+      keywords: kw('open-settings', ['settings', 'preferences', 'config']),
       run: () => {
         close()
         router.push('/platform/settings')
@@ -107,7 +118,7 @@ export function buildCommands(ctx: CommandContext): CmdkCommand[] {
       id: 'open-product-tour',
       label: t('commandPalette.quick.productTour'),
       icon: 'help-circle',
-      keywords: ['guide', 'tour', 'onboarding', 'help', '引导', '新手', '教程'],
+      keywords: kw('open-product-tour', ['guide', 'tour', 'onboarding', 'help']),
       run: () => {
         close()
         openNewUserGuide()
@@ -118,7 +129,7 @@ export function buildCommands(ctx: CommandContext): CmdkCommand[] {
       id: 'open-office',
       label: t('commandPalette.quick.office'),
       icon: 'home',
-      keywords: ['office', 'home', 'headquarters', '办公室', '首页', 'офис'],
+      keywords: kw('open-office', ['office', 'home', 'headquarters']),
       run: () => {
         close()
         router.push('/platform/office')
@@ -128,7 +139,7 @@ export function buildCommands(ctx: CommandContext): CmdkCommand[] {
       id: 'open-console',
       label: t('commandPalette.quick.console'),
       icon: 'user-circle',
-      keywords: ['console', 'me', 'todo', '控制台', '我的', 'консоль'],
+      keywords: kw('open-console', ['console', 'me', 'todo']),
       run: () => {
         close()
         // 控制台由办公室页承载：先回办公室再展开（避免在别的页面弹空壳）。

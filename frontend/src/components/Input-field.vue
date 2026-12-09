@@ -675,7 +675,7 @@ const slashBusinessActionList = computed(() => filterBusinessActions(
     isCompanyAdmin: mentionAuth.isCompanyAdmin,
     isDepartmentAdmin: mentionAuth.isDepartmentAdmin,
     hasRole: (role) => mentionAuth.hasRole(role as 'viewer' | 'contributor' | 'admin' | 'owner'),
-  }),
+  }, locale.value),
   slashQuery.value,
   slashActionLabels,
 ));
