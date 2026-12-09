@@ -726,9 +726,10 @@ import {
   type OfficeJobCategory,
 } from '@/api/officeConfig'
 import {
-  CAMPUS_ZONE_STYLE_OPTIONS,
   OFFICE_AVATAR_CATALOG,
   resolveCampusZoneStyle,
+  getOfficeAvatarCatalog,
+  getCampusZoneStyleOptions,
 } from './officeCampusModel'
 import { aiSeatSelection, eligibleSeatEntities } from './officeConfigForm'
 import OfficeIconButton from './OfficeIconButton.vue'
@@ -766,7 +767,7 @@ const jobCategoryList = computed<ReadonlyArray<{ value: OfficeJobCategory; label
   ]
 })
 
-const ZONE_STYLE_LIST = CAMPUS_ZONE_STYLE_OPTIONS
+const ZONE_STYLE_LIST = computed(() => getCampusZoneStyleOptions(locale.value))
 
 function styleBadgeStyle(hex: string): Record<string, string> {
   const clean = hex.replace('#', '').trim()
@@ -931,11 +932,12 @@ const profileForm = reactive<{
 
 const selfAvatarVariant = ref('')
 const avatarFilter = ref<'all' | 'human' | 'pet'>('all')
-const filteredAvatarOptions = computed(() =>
-  avatarFilter.value === 'all'
-    ? OFFICE_AVATAR_CATALOG
-    : OFFICE_AVATAR_CATALOG.filter((item) => item.kind === avatarFilter.value),
-)
+const filteredAvatarOptions = computed(() => {
+  const catalog = getOfficeAvatarCatalog(locale.value)
+  return avatarFilter.value === 'all'
+    ? catalog
+    : catalog.filter((item) => item.kind === avatarFilter.value)
+})
 
 // 4. AI 数字员工派驻状态
 const aiDeptTenantId = ref(0)
@@ -1084,7 +1086,7 @@ watch(
       deptForm.capacity = 8
       deptForm.floorNo = 0
       deptForm.zoneStyle =
-        ZONE_STYLE_LIST[props.departments.length % ZONE_STYLE_LIST.length]?.value || 'tech_lab'
+        ZONE_STYLE_LIST.value[props.departments.length % ZONE_STYLE_LIST.value.length]?.value || 'tech_lab'
       deptForm.description = ''
       void loadArchivedDepartments()
     } else if (m === 'dept-edit' && props.editingDept) {

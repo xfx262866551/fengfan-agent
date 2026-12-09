@@ -201,7 +201,7 @@ import { getSessionsList, type SessionSummary } from '@/api/chat'
 // 任务191/A102 复核返工（P1-3）：用量必须来自真实接口。
 import { getMyBudgetStatus } from '@/api/budget-quota'
 import { toHistoryItems, topSessionHistory } from '@/utils/sessionHistory'
-import { CONSOLE_GROUP_META, consoleFeatureCards } from '@/config/officeConsoleCatalog'
+import { consoleFeatureCards, getConsoleFeatureCards, getConsoleGroupMeta } from '@/config/officeConsoleCatalog'
 import { openOnboardingDialogue } from '@/config/contextualGuides'
 import LocalProjectTriggerButton from '@/components/LocalProjectTriggerButton.vue'
 
@@ -286,7 +286,7 @@ const recentSessions = computed(() => topSessionHistory(toHistoryItems(sessions.
  * 并按当前身份算 allowed。无「数字员工办公室」重复卡（spec 要求）。
  */
 const featureCards = computed(() =>
-  consoleFeatureCards.map((card, idx) => ({
+  getConsoleFeatureCards(locale.value).map((card, idx) => ({
     ...card,
     toneIndex: idx % 5,
     label: te(card.labelKey) ? t(card.labelKey) : card.fallbackLabel,
@@ -302,7 +302,7 @@ const featureCards = computed(() =>
 )
 
 const groupedFeatureCards = computed(() =>
-  CONSOLE_GROUP_META.map((grp) => ({
+  getConsoleGroupMeta(locale.value).map((grp) => ({
     ...grp,
     items: featureCards.value.filter((c) => c.group === grp.key),
   })).filter((grp) => grp.items.length > 0),

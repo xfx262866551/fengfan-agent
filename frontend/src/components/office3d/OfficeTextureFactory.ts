@@ -9,6 +9,7 @@
  *   5. 几何体手捏有机微形变工具（sculptClayGeometry）：打破工业 CAD 完美对称，保留圆润体积剪影。
  */
 import * as THREE from 'three'
+import { getOfficeCatalogCopy } from '../../i18n/officeCatalogCopy.ts'
 
 export type StudioBoardTheme = 'hq' | 'tech' | 'design' | 'marketing'
 
@@ -538,7 +539,7 @@ function createClayPlaqueMap(
   ctx.font = '700 28px "Segoe UI", "PingFang SC", sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText('风帆 · 陶土工坊', 256, 81)
+  ctx.fillText(getOfficeCatalogCopy().builder.plaqueLabel, 256, 81)
 
   return wrapTexture(canvas, 1, 1, true, maxAniso, registry)
 }

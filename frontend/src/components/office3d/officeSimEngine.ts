@@ -9,6 +9,7 @@
  *      实时同步驱动左栏部门列表、顶栏/底栏统计、右栏详情面板与中间 3D 正交等距陶土舞台。
  */
 import type { OfficePresenceItem, OfficeZoneRef } from '@/api/officeCollaboration'
+import { getOfficeCatalogCopy, fmtOfficeCatalog } from '../../i18n/officeCatalogCopy.ts'
 
 export type SimEmployeeStatus = 'working' | 'break' | 'meeting' | 'offline'
 
@@ -113,35 +114,24 @@ export const MACARON_DEPT_COLORS = [
   '#8ECAE6', // 冰川苏打蓝
 ] as const
 
+export function getEmployeeStatusMeta(locale?: string): Record<
+  SimEmployeeStatus,
+  { label: string; badge: string; color: string; bg: string }
+> {
+  const copy = getOfficeCatalogCopy(locale)
+  return {
+    working: { label: copy.sim.statusLabels.working, badge: '●', color: '#2f5d62', bg: 'rgba(47, 93, 98, 0.14)' },
+    break: { label: copy.sim.statusLabels.break, badge: '●', color: '#a16207', bg: 'rgba(202, 138, 4, 0.16)' },
+    meeting: { label: copy.sim.statusLabels.meeting, badge: '●', color: '#4f5d75', bg: 'rgba(79, 93, 117, 0.16)' },
+    offline: { label: copy.sim.statusLabels.offline, badge: '○', color: '#786655', bg: 'rgba(120, 102, 85, 0.14)' },
+  }
+}
+
+/** Backward-compatible default (zh-CN in Node). */
 export const EMPLOYEE_STATUS_META: Record<
   SimEmployeeStatus,
   { label: string; badge: string; color: string; bg: string }
-> = {
-  working: {
-    label: '工作中',
-    badge: '●',
-    color: '#2f5d62',
-    bg: 'rgba(47, 93, 98, 0.14)',
-  },
-  break: {
-    label: '待命休息',
-    badge: '●',
-    color: '#a16207',
-    bg: 'rgba(202, 138, 4, 0.16)',
-  },
-  meeting: {
-    label: '协作审批',
-    badge: '●',
-    color: '#4f5d75',
-    bg: 'rgba(79, 93, 117, 0.16)',
-  },
-  offline: {
-    label: '离线',
-    badge: '○',
-    color: '#786655',
-    bg: 'rgba(120, 102, 85, 0.14)',
-  },
-}
+> = getEmployeeStatusMeta()
 
 /** 单个标准等距陶土房间参考尺寸与走廊间距（米） */
 export const SIM_ROOM_WIDTH = 12.6
@@ -195,7 +185,7 @@ function buildAisleSpots(width: number, depth: number, zs: readonly number[]): A
 const LAYOUT_SPECS: Record<string, RoomLayoutSpec> = {
   'compact-4': {
     tier: 'compact',
-    tierLabel: '4席精品间',
+    tierLabel: getOfficeCatalogCopy().sim.tierLabels['compact-4'],
     layoutKey: 'compact-4',
     deskCount: 4,
     cols: 2,
@@ -212,7 +202,7 @@ const LAYOUT_SPECS: Record<string, RoomLayoutSpec> = {
   },
   'standard-6': {
     tier: 'standard',
-    tierLabel: '6席标准间',
+    tierLabel: getOfficeCatalogCopy().sim.tierLabels['standard-6'],
     layoutKey: 'standard-6',
     deskCount: 6,
     cols: 3,
@@ -229,7 +219,7 @@ const LAYOUT_SPECS: Record<string, RoomLayoutSpec> = {
   },
   'standard-8': {
     tier: 'standard',
-    tierLabel: '8席标准间',
+    tierLabel: getOfficeCatalogCopy().sim.tierLabels['standard-8'],
     layoutKey: 'standard-8',
     deskCount: 8,
     cols: 4,
@@ -246,7 +236,7 @@ const LAYOUT_SPECS: Record<string, RoomLayoutSpec> = {
   },
   'expanded-12': {
     tier: 'expanded',
-    tierLabel: '12席扩编厅',
+    tierLabel: getOfficeCatalogCopy().sim.tierLabels['expanded-12'],
     layoutKey: 'expanded-12',
     deskCount: 12,
     cols: 4,
@@ -263,7 +253,7 @@ const LAYOUT_SPECS: Record<string, RoomLayoutSpec> = {
   },
   'hall-16': {
     tier: 'hall',
-    tierLabel: '16席旗舰厅',
+    tierLabel: getOfficeCatalogCopy().sim.tierLabels['hall-16'],
     layoutKey: 'hall-16',
     deskCount: 16,
     cols: 4,
@@ -280,7 +270,7 @@ const LAYOUT_SPECS: Record<string, RoomLayoutSpec> = {
   },
   'hall-20': {
     tier: 'hall',
-    tierLabel: '20席事业部大厅',
+    tierLabel: getOfficeCatalogCopy().sim.tierLabels['hall-20'],
     layoutKey: 'hall-20',
     deskCount: 20,
     cols: 5,
@@ -297,7 +287,7 @@ const LAYOUT_SPECS: Record<string, RoomLayoutSpec> = {
   },
   'wing-24': {
     tier: 'hall',
-    tierLabel: '24席大部门翼厅',
+    tierLabel: getOfficeCatalogCopy().sim.tierLabels['wing-24'],
     layoutKey: 'wing-24',
     deskCount: 24,
     cols: 6,
@@ -314,7 +304,7 @@ const LAYOUT_SPECS: Record<string, RoomLayoutSpec> = {
   },
   'plaza-36': {
     tier: 'hall',
-    tierLabel: '36席中心枢纽厅',
+    tierLabel: getOfficeCatalogCopy().sim.tierLabels['plaza-36'],
     layoutKey: 'plaza-36',
     deskCount: 36,
     cols: 6,
@@ -331,7 +321,7 @@ const LAYOUT_SPECS: Record<string, RoomLayoutSpec> = {
   },
   'grand-48': {
     tier: 'hall',
-    tierLabel: '48席旗舰大平层',
+    tierLabel: getOfficeCatalogCopy().sim.tierLabels['grand-48'],
     layoutKey: 'grand-48',
     deskCount: 48,
     cols: 8,
@@ -353,18 +343,25 @@ const LAYOUT_SPECS: Record<string, RoomLayoutSpec> = {
 
 /**
  * 按房间配置容量与实际在场成员数，解析出差异化的 3D 房间物理尺寸、工位阵列与灯光地毯规格（最高 48 席大平层）。
+ *
+ * `locale` 参数可选：传入时 `tierLabel` 返回对应语言；不传时默认取运行时活动语言。
  */
-export function resolveRoomLayoutSpec(capacity: number, memberCount = 0): RoomLayoutSpec {
+export function resolveRoomLayoutSpec(capacity: number, memberCount = 0, locale?: string): RoomLayoutSpec {
   const target = Math.max(1, Math.round(Number(capacity) || 8), Math.round(Number(memberCount) || 0))
-  if (target <= 4) return LAYOUT_SPECS['compact-4']!
-  if (target <= 6) return LAYOUT_SPECS['standard-6']!
-  if (target <= 8) return LAYOUT_SPECS['standard-8']!
-  if (target <= 12) return LAYOUT_SPECS['expanded-12']!
-  if (target <= 16) return LAYOUT_SPECS['hall-16']!
-  if (target <= 20) return LAYOUT_SPECS['hall-20']!
-  if (target <= 28) return LAYOUT_SPECS['wing-24']!
-  if (target <= 38) return LAYOUT_SPECS['plaza-36']!
-  return LAYOUT_SPECS['grand-48']!
+  let base: RoomLayoutSpec
+  if (target <= 4) base = LAYOUT_SPECS['compact-4']!
+  else if (target <= 6) base = LAYOUT_SPECS['standard-6']!
+  else if (target <= 8) base = LAYOUT_SPECS['standard-8']!
+  else if (target <= 12) base = LAYOUT_SPECS['expanded-12']!
+  else if (target <= 16) base = LAYOUT_SPECS['hall-16']!
+  else if (target <= 20) base = LAYOUT_SPECS['hall-20']!
+  else if (target <= 28) base = LAYOUT_SPECS['wing-24']!
+  else if (target <= 38) base = LAYOUT_SPECS['plaza-36']!
+  else base = LAYOUT_SPECS['grand-48']!
+  // Dynamically resolve tierLabel so runtime language switching works.
+  const tierLabels = getOfficeCatalogCopy(locale).sim.tierLabels
+  const dynamicLabel = tierLabels[base.layoutKey as keyof typeof tierLabels]
+  return dynamicLabel ? { ...base, tierLabel: dynamicLabel } : base
 }
 
 const ROOM_META_KEY_PREFIX = 'weknora:office-room-meta:v1:'
@@ -422,11 +419,12 @@ export function normalizeMacaronColor(raw: string | undefined, index = 0): strin
 }
 
 function defaultDeptDescription(name: string, isHq?: boolean): string {
-  if (isHq) return '统筹企业战略决策、跨部门资源协同与核心经营管理'
-  if (/研发|技术|工程|AI|算法|数据/i.test(name)) return '负责核心产品架构研发、智能体工程化与技术攻坚'
-  if (/市场|品牌|营销|增长|销售/i.test(name)) return '负责品牌视觉传播、市场增长策略与客户渠道拓展'
-  if (/设计|创意|体验|UI|美术/i.test(name)) return '负责产品交互体验设计、3D 视觉资产与品牌美学规范'
-  return '负责日常业务流转、跨团队高效协作与专项任务推进'
+  const d = getOfficeCatalogCopy().sim.deptDescriptions
+  if (isHq) return d.hq
+  if (/研发|技术|工程|AI|算法|数据/i.test(name)) return d.tech
+  if (/市场|品牌|营销|增长|销售/i.test(name)) return d.marketing
+  if (/设计|创意|体验|UI|美术/i.test(name)) return d.design
+  return d.general
 }
 
 function mapBackendStatus(item: OfficePresenceItem): SimEmployeeStatus {
@@ -633,7 +631,7 @@ export class OfficeSimEngine {
           ? [
               {
                 tenant_id: items[0]!.dept_tenant_id || 1,
-                name: items[0]!.dept_name || fallbackScopeName || '本部门办公区',
+                name: items[0]!.dept_name || fallbackScopeName || getOfficeCatalogCopy().sim.defaultDeptFallback,
                 floor_no: 1,
                 sort_order: 1,
                 zone_color: MACARON_DEPT_COLORS[0],
@@ -659,7 +657,7 @@ export class OfficeSimEngine {
             : defaultDeptDescription(z.name || '', z.is_hq)
       return {
         id,
-        name: z.name || `部门 ${idx + 1}`,
+        name: z.name || fmtOfficeCatalog(getOfficeCatalogCopy().sim.deptIndexFallback, { idx: idx + 1 }),
         color: normalizeMacaronColor(z.zone_color, idx),
         capacity: clampCapacity(backendCap ?? savedMeta?.capacity, defaultCap),
         description: resolvedDesc,
@@ -688,16 +686,17 @@ export class OfficeSimEngine {
 
       const kind = item.seat_kind ?? 'human'
       const isAI = kind !== 'human'
+      const simCopy = getOfficeCatalogCopy().sim
       const defaultRole =
         kind === 'ai_automation'
-          ? 'AI 流程自动化员工'
+          ? simCopy.roleAIAutomation
           : kind === 'ai_agent'
-            ? 'AI 智能体数字员工'
-            : '部门成员'
+            ? simCopy.roleAIAgent
+            : simCopy.roleMember
 
       nextEmployees.push({
         id: `emp-${item.user_id}`,
-        name: item.user_name || (isAI ? 'AI 数字员工' : '成员'),
+        name: item.user_name || (isAI ? simCopy.nameAIFallback : simCopy.nameMemberFallback),
         role: item.job_title?.trim() || defaultRole,
         deptId,
         status: mapBackendStatus(item),
@@ -732,7 +731,7 @@ export class OfficeSimEngine {
   /** 单测与纯内存辅助接口 */
   addDepartment(input: CreateDepartmentInput): SimDepartment {
     const name = input.name.trim()
-    if (!name) throw new Error('部门名称不能为空')
+    if (!name) throw new Error(getOfficeCatalogCopy().sim.errorDeptNameEmpty)
     const id = input.backendTenantId ? `dept-${input.backendTenantId}` : this.nextId('dept')
     const cap = clampCapacity(input.capacity, 8)
     const desc = (input.description || '').trim() || defaultDeptDescription(name, input.isHq)
@@ -789,15 +788,16 @@ export class OfficeSimEngine {
 
   addEmployee(input: CreateEmployeeInput): SimEmployee {
     const name = input.name.trim()
-    if (!name) throw new Error('员工姓名不能为空')
+    if (!name) throw new Error(getOfficeCatalogCopy().sim.errorEmpNameEmpty)
     const dept = this.departments.find((d) => d.id === input.deptId) ?? this.departments[0]
-    if (!dept) throw new Error('请先选择有效部门')
+    if (!dept) throw new Error(getOfficeCatalogCopy().sim.errorNoDept)
     const kind = input.seatKind ?? 'human'
     const id = input.backendUserId ? `emp-${input.backendUserId}` : this.nextId('emp')
+    const empCopy = getOfficeCatalogCopy().sim
     const emp: SimEmployee = {
       id,
       name,
-      role: input.role.trim() || (kind === 'human' ? '部门成员' : 'AI 数字员工'),
+      role: input.role.trim() || (kind === 'human' ? empCopy.roleMember : empCopy.nameAIFallback),
       deptId: dept.id,
       status: input.status ?? 'working',
       isAI: kind !== 'human',
@@ -868,20 +868,21 @@ export class OfficeSimEngine {
         100,
         Math.round((memberCount / Math.max(1, dept.capacity)) * 100),
       )
+      const ll = getOfficeCatalogCopy().sim.loadLabels
       let loadStatus: SimDepartmentView['loadStatus'] = 'normal'
-      let loadLabel = '运转正常'
+      let loadLabel = ll.normal
       if (memberCount === 0) {
         loadStatus = 'empty'
-        loadLabel = '待入驻'
+        loadLabel = ll.empty
       } else if (memberCount > dept.capacity || humanCount > dept.capacity) {
         loadStatus = 'full'
-        loadLabel = '超编运行'
+        loadLabel = ll.overCapacity
       } else if (memberCount >= dept.capacity) {
         loadStatus = 'full'
-        loadLabel = '满编运行'
+        loadLabel = ll.full
       } else if (loadPercent >= 75) {
         loadStatus = 'busy'
-        loadLabel = '高负荷'
+        loadLabel = ll.busy
       }
 
       if (q) {
@@ -906,7 +907,7 @@ export class OfficeSimEngine {
     for (const emp of this.employees) {
       if (!q) continue
       const statusLabel = EMPLOYEE_STATUS_META[emp.status].label.toLowerCase()
-      const aiTag = emp.isAI ? 'ai 数字员工 智能体 自动化' : ''
+      const aiTag = emp.isAI ? getOfficeCatalogCopy().sim.searchAITag : ''
       if (
         emp.name.toLowerCase().includes(q) ||
         emp.role.toLowerCase().includes(q) ||

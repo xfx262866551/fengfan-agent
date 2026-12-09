@@ -19,6 +19,7 @@ import {
   type CampusRoom,
   type CampusZoneStyle,
 } from './officeCampusModel'
+import { getOfficeCatalogCopy } from '../../i18n/officeCatalogCopy.ts'
 import {
   getContactShadowTexture,
   OVERLAY_NO_AO_LAYER,
@@ -155,7 +156,8 @@ export function drawRoomSign(
   ctx.font = '700 38px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  const initial = (room.name || '部').trim().slice(0, 1)
+  const builderCopy = getOfficeCatalogCopy().builder
+  const initial = (room.name || builderCopy.deptInitialFallback).trim().slice(0, 1)
   ctx.fillText(initial, badgeCx, badgeCy + 2)
 
   // 总部 HQ 琥珀金泥章
@@ -166,7 +168,7 @@ export function drawRoomSign(
     ctx.fill()
     ctx.fillStyle = '#ffffff'
     ctx.font = '700 23px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
-    ctx.fillText('HQ 总部', width - 81, 47)
+    ctx.fillText(builderCopy.hqBadge, width - 81, 47)
   }
 
   // 部门名称

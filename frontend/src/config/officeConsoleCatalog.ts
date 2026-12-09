@@ -11,6 +11,7 @@
  * 任务 193 会把这里扩成 13 张完整业务卡（含内嵌面板/全屏/迷你窗形态），
  * 本任务先把**骨架与权限口径**定下来。
  */
+import { getOfficeCatalogCopy } from '../i18n/officeCatalogCopy.ts'
 
 /** 卡片可用的身份快照（由组件传入，便于单测直接构造）。 */
 export interface ConsoleIdentity {
@@ -328,15 +329,39 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
   },
 ]
 
+/** Locale-aware group meta. */
+export function getConsoleGroupMeta(locale?: string): ReadonlyArray<{ key: ConsoleCardGroup; title: string; hint: string }> {
+  const copy = getOfficeCatalogCopy(locale)
+  return (['workspace', 'automation', 'governance'] as const).map((key) => ({
+    key,
+    title: copy.console.groups[key]?.title ?? key,
+    hint: copy.console.groups[key]?.hint ?? '',
+  }))
+}
+
+/** Backward-compatible default (zh-CN in Node). */
 export const CONSOLE_GROUP_META: ReadonlyArray<{
   key: ConsoleCardGroup
   title: string
   hint: string
-}> = [
-  { key: 'workspace', title: '日常办公与知识创作', hint: '查制度、写公文、回复批示与管理生成产物' },
-  { key: 'automation', title: '智能连接与流程自动化', hint: '定时自动巡检、外部业务库问数与技能扩展' },
-  { key: 'governance', title: '企业运营与系统治理', hint: '团队效能统计、知识体检、组织与系统全局设置' },
-]
+}> = getConsoleGroupMeta()
+
+/** Locale-aware console feature cards with translated fallback text. */
+export function getConsoleFeatureCards(locale?: string): ConsoleFeatureCard[] {
+  const copy = getOfficeCatalogCopy(locale)
+  return consoleFeatureCards.map((card) => {
+    const cardCopy = copy.console.cards[card.key]
+    if (!cardCopy) return card
+    return {
+      ...card,
+      fallbackLabel: cardCopy.fallbackLabel,
+      capabilityTip: cardCopy.capabilityTip,
+      detailTip: cardCopy.detailTip,
+      fallbackRoleLabel: cardCopy.fallbackRoleLabel,
+      fallbackPrompt: cardCopy.fallbackPrompt,
+    }
+  })
+}
 
 /** 目录里**不得**出现的卡（自检用：办公室自己不该再出现一次）。 */
 export const forbiddenConsoleCardPaths = ['office'] as const

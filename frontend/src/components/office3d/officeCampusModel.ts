@@ -9,6 +9,7 @@
 //   3. 0 人空部门必须单独标记，前端渲染成「整洁待入驻玻璃房」而不是消失。
 
 import type { OfficePresenceItem, OfficeZoneRef } from '@/api/officeCollaboration'
+import { getOfficeCatalogCopy } from '../../i18n/officeCatalogCopy.ts'
 
 /** 每层最多 6 个房间（design D3：每层 2×3）。 */
 export const CAMPUS_ROOMS_PER_FLOOR = 6
@@ -55,27 +56,48 @@ export interface OfficeAvatarOption {
 }
 
 /** 任务209/A115：Blender 5.3 精雕 10 款设计师手办真人形象 + 8 款治愈萌宠目录（纯元数据，零 three 依赖）。 */
-export const OFFICE_AVATAR_CATALOG: ReadonlyArray<OfficeAvatarOption> = [
-  { id: 'avatar-01-hoodie', kind: 'human', label: '极客卫衣·阿哲', subtitle: '松石绿卫衣 · 颈挂监听耳机', badge: '手办', accent: '#76B5A3', modelFile: 'avatar-01-hoodie.glb' },
-  { id: 'avatar-02-beret', kind: 'human', label: '艺廊贝雷·苏苏', subtitle: '复古红贝雷 · 焦糖针织大衣', badge: '手办', accent: '#D65A5A', modelFile: 'avatar-02-beret.glb' },
-  { id: 'avatar-03-blazer', kind: 'human', label: '领航西装·林总', subtitle: '金丝圆镜 · 藏青定制西装', badge: '手办', accent: '#2D3E56', modelFile: 'avatar-03-blazer.glb' },
-  { id: 'avatar-04-ponytail', kind: 'human', label: '活力马尾·小鹿', subtitle: '高束马尾 · 暖杏学院针织背心', badge: '手办', accent: '#E9B959', modelFile: 'avatar-04-ponytail.glb' },
-  { id: 'avatar-05-glasses', kind: 'human', label: '数据极客·陈博', subtitle: '黑框眼镜 · 蓝挂绳工牌青衫', badge: '手办', accent: '#3B7A8C', modelFile: 'avatar-05-glasses.glb' },
-  { id: 'avatar-06-twinbuns', kind: 'human', label: '甜酷丸子·桃子', subtitle: '双丸子头 · 香芋紫开衫斜挎包', badge: '手办', accent: '#A68AD9', modelFile: 'avatar-06-twinbuns.glb' },
-  { id: 'avatar-07-turtleneck', kind: 'human', label: '极简建筑·陆工', subtitle: '银灰偏分 · 橄榄绿工装高领', badge: '手办', accent: '#6B8068', modelFile: 'avatar-07-turtleneck.glb' },
-  { id: 'avatar-08-cardigan', kind: 'human', label: '温柔长发·知夏', subtitle: '珍珠发夹 · 蔷薇粉长发开衫', badge: '手办', accent: '#DDA0A8', modelFile: 'avatar-08-cardigan.glb' },
-  { id: 'avatar-09-street', kind: 'human', label: '潮流工装·凯文', subtitle: '砖红针织冷帽 · 琥珀棒球夹克', badge: '手办', accent: '#DF8A4E', modelFile: 'avatar-09-street.glb' },
-  { id: 'avatar-10-hanfu', kind: 'human', label: '新中式雅韵·清欢', subtitle: '碧玉发簪 · 青瓷立领马面裙', badge: '手办', accent: '#88BDBC', modelFile: 'avatar-10-hanfu.glb' },
-  { id: 'pet:shiba-inu', kind: 'pet', label: '元气柴犬', subtitle: '暖橘卷尾萌宠形象', badge: '萌宠', accent: '#E59B52', modelFile: 'shiba-inu.glb' },
-  { id: 'pet:orange-cat', kind: 'pet', label: '暖阳橘猫', subtitle: '圆润大橘猫咪形象', badge: '萌宠', accent: '#EA8C48', modelFile: 'orange-cat.glb' },
-  { id: 'pet:corgi', kind: 'pet', label: '短腿柯基', subtitle: '焦糖白胸立耳柯基', badge: '萌宠', accent: '#D99156', modelFile: 'corgi.glb' },
-  { id: 'pet:red-panda', kind: 'pet', label: '治愈小熊猫', subtitle: '红棕条纹大尾巴小熊猫', badge: '萌宠', accent: '#C86446', modelFile: 'red-panda.glb' },
-  { id: 'pet:panda', kind: 'pet', label: '憨态国宝熊猫', subtitle: '黑白圆滚竹林团子', badge: '萌宠', accent: '#475569', modelFile: 'panda.glb' },
-  { id: 'pet:capybara', kind: 'pet', label: '佛系卡皮巴拉', subtitle: '头顶柑橘情绪稳定水豚', badge: '萌宠', accent: '#A8825E', modelFile: 'capybara.glb' },
-  { id: 'pet:husky', kind: 'pet', label: '睿智哈士奇', subtitle: '灰白双色蓝眼二哈', badge: '萌宠', accent: '#6E7F91', modelFile: 'husky.glb' },
-  { id: 'pet:lop-rabbit', kind: 'pet', label: '垂耳奶油兔', subtitle: '软糯长垂耳小兔', badge: '萌宠', accent: '#E8C5B8', modelFile: 'lop-rabbit.glb' },
-  { id: 'pet:raccoon', kind: 'pet', label: '机灵小浣熊', subtitle: '黑眼圈干脆面君', badge: '萌宠', accent: '#7D7874', modelFile: 'raccoon.glb' },
+const AVATAR_CATALOG_BASE: ReadonlyArray<Omit<OfficeAvatarOption, 'label' | 'subtitle' | 'badge'> & { id: string; kind: 'human' | 'pet'; accent: string; modelFile: string }> = [
+  { id: 'avatar-01-hoodie', kind: 'human', accent: '#76B5A3', modelFile: 'avatar-01-hoodie.glb' },
+  { id: 'avatar-02-beret', kind: 'human', accent: '#D65A5A', modelFile: 'avatar-02-beret.glb' },
+  { id: 'avatar-03-blazer', kind: 'human', accent: '#2D3E56', modelFile: 'avatar-03-blazer.glb' },
+  { id: 'avatar-04-ponytail', kind: 'human', accent: '#E9B959', modelFile: 'avatar-04-ponytail.glb' },
+  { id: 'avatar-05-glasses', kind: 'human', accent: '#3B7A8C', modelFile: 'avatar-05-glasses.glb' },
+  { id: 'avatar-06-twinbuns', kind: 'human', accent: '#A68AD9', modelFile: 'avatar-06-twinbuns.glb' },
+  { id: 'avatar-07-turtleneck', kind: 'human', accent: '#6B8068', modelFile: 'avatar-07-turtleneck.glb' },
+  { id: 'avatar-08-cardigan', kind: 'human', accent: '#DDA0A8', modelFile: 'avatar-08-cardigan.glb' },
+  { id: 'avatar-09-street', kind: 'human', accent: '#DF8A4E', modelFile: 'avatar-09-street.glb' },
+  { id: 'avatar-10-hanfu', kind: 'human', accent: '#88BDBC', modelFile: 'avatar-10-hanfu.glb' },
+  { id: 'pet:shiba-inu', kind: 'pet', accent: '#E59B52', modelFile: 'shiba-inu.glb' },
+  { id: 'pet:orange-cat', kind: 'pet', accent: '#EA8C48', modelFile: 'orange-cat.glb' },
+  { id: 'pet:corgi', kind: 'pet', accent: '#D99156', modelFile: 'corgi.glb' },
+  { id: 'pet:red-panda', kind: 'pet', accent: '#C86446', modelFile: 'red-panda.glb' },
+  { id: 'pet:panda', kind: 'pet', accent: '#475569', modelFile: 'panda.glb' },
+  { id: 'pet:capybara', kind: 'pet', accent: '#A8825E', modelFile: 'capybara.glb' },
+  { id: 'pet:husky', kind: 'pet', accent: '#6E7F91', modelFile: 'husky.glb' },
+  { id: 'pet:lop-rabbit', kind: 'pet', accent: '#E8C5B8', modelFile: 'lop-rabbit.glb' },
+  { id: 'pet:raccoon', kind: 'pet', accent: '#7D7874', modelFile: 'raccoon.glb' },
 ]
+
+function buildAvatarCatalog(locale?: string): ReadonlyArray<OfficeAvatarOption> {
+  const copy = getOfficeCatalogCopy(locale)
+  return AVATAR_CATALOG_BASE.map((base) => {
+    const entry = copy.avatar.avatars[base.id]
+    return {
+      ...base,
+      label: entry?.label ?? base.id,
+      subtitle: entry?.subtitle ?? '',
+      badge: entry?.badge ?? '',
+    }
+  })
+}
+
+/** Locale-aware avatar catalog getter. */
+export function getOfficeAvatarCatalog(locale?: string): ReadonlyArray<OfficeAvatarOption> {
+  return buildAvatarCatalog(locale)
+}
+
+/** Backward-compatible default (zh-CN in Node). */
+export const OFFICE_AVATAR_CATALOG: ReadonlyArray<OfficeAvatarOption> = buildAvatarCatalog()
 
 const LEGACY_PET_ALIAS: Record<string, string> = {
   fox: 'pet:shiba-inu',
@@ -88,11 +110,12 @@ const LEGACY_PET_ALIAS: Record<string, string> = {
   raccoon: 'pet:raccoon',
 }
 
-export function resolveOfficeAvatarOption(variant?: string | null): OfficeAvatarOption | null {
+export function resolveOfficeAvatarOption(variant?: string | null, locale?: string): OfficeAvatarOption | null {
   const raw = (variant || '').trim()
   if (!raw) return null
   const normalized = LEGACY_PET_ALIAS[raw] || raw
-  return OFFICE_AVATAR_CATALOG.find((item) => item.id === normalized) ?? null
+  const catalog = getOfficeAvatarCatalog(locale)
+  return catalog.find((item) => item.id === normalized) ?? null
 }
 
 /** 8 大高辨识度去 AI 味部门建筑空间模板（兼容历史 ops_carpet 枚举）。 */
@@ -107,7 +130,7 @@ export type CampusZoneStyle =
   | 'hr_bookcafe'
   | 'ops_carpet'
 
-export const CAMPUS_ZONE_STYLE_OPTIONS: ReadonlyArray<{
+export interface CampusZoneStyleOption {
   value: CampusZoneStyle
   label: string
   subtitle: string
@@ -116,88 +139,34 @@ export const CAMPUS_ZONE_STYLE_OPTIONS: ReadonlyArray<{
   previewFloorHex: string
   previewWallHex: string
   previewAccentHex: string
-}> = [
-  {
-    value: 'executive_oak',
-    label: '总裁茶席决策厅',
-    subtitle: '深焙胡桃木地坪 · 中式木格栅圆月窗与朱砂功夫茶台',
-    setpieceModel: 'dept-setpiece-exec.glb',
-    archBadge: '胡桃茶阁',
-    previewFloorHex: '#7d5236',
-    previewWallHex: '#ead7be',
-    previewAccentHex: '#b84a39',
-  },
-  {
-    value: 'tech_lab',
-    label: '极客双联机柜研发舱',
-    subtitle: '深灰防静电网格地坪 · 冰青导光沟槽与双联发光算力机柜',
-    setpieceModel: 'dept-setpiece-eng.glb',
-    archBadge: '算力机房',
-    previewFloorHex: '#39485a',
-    previewWallHex: '#b9cad9',
-    previewAccentHex: '#38bdf8',
-  },
-  {
-    value: 'creative_terrazzo',
-    label: '天窗画架设计工坊',
-    subtitle: '彩石水磨石地面 · 双拱形高窗、色卡画廊与双色拼圆毯',
-    setpieceModel: 'dept-setpiece-design.glb',
-    archBadge: '水磨艺廊',
-    previewFloorHex: '#f2e5d5',
-    previewWallHex: '#eecab7',
-    previewAccentHex: '#e07a5f',
-  },
-  {
-    value: 'media_studio',
-    label: '柔光灯摄影新媒体舱',
-    subtitle: '深炭声学摄影棚 · L 型纯白无影幕布、黑桁架聚光灯与 ON AIR 灯牌',
-    setpieceModel: 'dept-setpiece-media.glb',
-    archBadge: '无影影棚',
-    previewFloorHex: '#37343d',
-    previewWallHex: '#4c4554',
-    previewAccentHex: '#ef4444',
-  },
-  {
-    value: 'finance_vault',
-    label: '复古银行灯法务财务室',
-    subtitle: '桃花心木护墙板 · 英伦墨绿金线格纹毯与黄铜绿罩银行灯',
-    setpieceModel: 'dept-setpiece-finance.glb',
-    archBadge: '英伦金库',
-    previewFloorHex: '#25523f',
-    previewWallHex: '#5c3a28',
-    previewAccentHex: '#d4a853',
-  },
-  {
-    value: 'ops_command',
-    label: '弧形大屏指挥运营中心',
-    subtitle: '深海战术雷达甲板 · 跨墙三联弧形巨幕与悬浮环形指挥光环',
-    setpieceModel: 'dept-setpiece-ops.glb',
-    archBadge: '战术巨幕',
-    previewFloorHex: '#24374e',
-    previewWallHex: '#314761',
-    previewAccentHex: '#22d3ee',
-  },
-  {
-    value: 'product_atelier',
-    label: '阶梯路演产品共创室',
-    subtitle: '北欧人字拼白桦木 · 巨幅彩色便签看板墙与双层路演阶梯看台',
-    setpieceModel: 'dept-setpiece-product.glb',
-    archBadge: '路演共创',
-    previewFloorHex: '#ebd6b7',
-    previewWallHex: '#f5e4c8',
-    previewAccentHex: '#e5a93c',
-  },
-  {
-    value: 'hr_bookcafe',
-    label: '原木书吧人力文化室',
-    subtitle: '鼠尾草棋盘花砖 · 三联拱形满墙书龛、木花架垂藤与意式咖啡岛',
-    setpieceModel: 'dept-setpiece-hr.glb',
-    archBadge: '绿植书吧',
-    previewFloorHex: '#b7cbb0',
-    previewWallHex: '#d5e4cb',
-    previewAccentHex: '#5e8c6a',
-  },
+}
+
+const ZONE_STYLE_BASE: ReadonlyArray<Omit<CampusZoneStyleOption, 'label' | 'subtitle' | 'archBadge'>> = [
+  { value: 'executive_oak', setpieceModel: 'dept-setpiece-exec.glb', previewFloorHex: '#7d5236', previewWallHex: '#ead7be', previewAccentHex: '#b84a39' },
+  { value: 'tech_lab', setpieceModel: 'dept-setpiece-eng.glb', previewFloorHex: '#39485a', previewWallHex: '#b9cad9', previewAccentHex: '#38bdf8' },
+  { value: 'creative_terrazzo', setpieceModel: 'dept-setpiece-design.glb', previewFloorHex: '#f2e5d5', previewWallHex: '#eecab7', previewAccentHex: '#e07a5f' },
+  { value: 'media_studio', setpieceModel: 'dept-setpiece-media.glb', previewFloorHex: '#37343d', previewWallHex: '#4c4554', previewAccentHex: '#ef4444' },
+  { value: 'finance_vault', setpieceModel: 'dept-setpiece-finance.glb', previewFloorHex: '#25523f', previewWallHex: '#5c3a28', previewAccentHex: '#d4a853' },
+  { value: 'ops_command', setpieceModel: 'dept-setpiece-ops.glb', previewFloorHex: '#24374e', previewWallHex: '#314761', previewAccentHex: '#22d3ee' },
+  { value: 'product_atelier', setpieceModel: 'dept-setpiece-product.glb', previewFloorHex: '#ebd6b7', previewWallHex: '#f5e4c8', previewAccentHex: '#e5a93c' },
+  { value: 'hr_bookcafe', setpieceModel: 'dept-setpiece-hr.glb', previewFloorHex: '#b7cbb0', previewWallHex: '#d5e4cb', previewAccentHex: '#5e8c6a' },
 ]
+
+function buildZoneStyleOptions(locale?: string): ReadonlyArray<CampusZoneStyleOption> {
+  const copy = getOfficeCatalogCopy(locale)
+  return ZONE_STYLE_BASE.map((base) => {
+    const entry = copy.zoneStyle.styles[base.value]
+    return { ...base, label: entry?.label ?? base.value, subtitle: entry?.subtitle ?? '', archBadge: entry?.archBadge ?? '' }
+  })
+}
+
+/** Locale-aware zone style options getter. */
+export function getCampusZoneStyleOptions(locale?: string): ReadonlyArray<CampusZoneStyleOption> {
+  return buildZoneStyleOptions(locale)
+}
+
+/** Backward-compatible default (zh-CN in Node). */
+export const CAMPUS_ZONE_STYLE_OPTIONS: ReadonlyArray<CampusZoneStyleOption> = buildZoneStyleOptions()
 
 export function resolveCampusZoneStyle(zone: {
   zone_style?: string

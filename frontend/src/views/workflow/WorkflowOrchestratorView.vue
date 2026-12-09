@@ -131,7 +131,7 @@
         </div>
         <div class="wf-palette-scroll">
           <div
-            v-for="cat in WORKFLOW_CATEGORY_META"
+            v-for="cat in localeCategoryMeta"
             :key="cat.key"
             class="wf-cat-group"
           >
@@ -427,8 +427,8 @@ import WorkflowNodeCard from '@/components/workflow/WorkflowNodeCard.vue'
 import WorkflowNodeInspector from '@/components/workflow/WorkflowNodeInspector.vue'
 import WorkflowRunDrawer from '@/components/workflow/WorkflowRunDrawer.vue'
 import {
-  WORKFLOW_CATEGORY_META,
-  WORKFLOW_NODE_SPECS,
+  getWorkflowCategoryMeta,
+  getWorkflowNodeSpecs,
   autoLayoutGraph,
   createStarterBlankGraph,
   createWorkflowNode,
@@ -534,8 +534,10 @@ const redoStack = ref<string[]>([])
 const canUndo = computed(() => undoStack.value.length > 1)
 const canRedo = computed(() => redoStack.value.length > 0)
 
+const localeCategoryMeta = computed(() => getWorkflowCategoryMeta(locale.value))
+
 function specsByCategory(cat: WorkflowNodeCategory) {
-  return WORKFLOW_NODE_SPECS.filter((s) => s.category === cat)
+  return getWorkflowNodeSpecs(locale.value).filter((s) => s.category === cat)
 }
 
 function toFlowNodes(nodes: WorkflowNode[], run?: WorkflowRun | null): Node[] {

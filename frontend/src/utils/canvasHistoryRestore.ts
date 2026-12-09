@@ -1,5 +1,6 @@
 import { useChatCanvasStore, type CanvasDataView, type CanvasPayload } from '../stores/chatCanvas'
 import type { DocumentWorkflowDetail } from '../api/document-workflow'
+import { getWorkflowModelCopy, fmtWorkflowModel } from '../i18n/workflowModelCopy.ts'
 
 export interface ExtractedCanvasHistoryItem {
   payload: Omit<CanvasPayload, 'createdAt'> & { createdAt?: number }
@@ -434,9 +435,10 @@ export function buildExternalDBPayload(
     truncated: Boolean(pickVal(candidates, 'truncated')),
   }
   const question = pickStr(candidates, 'question')
+  const cc = getWorkflowModelCopy().canvas
   const title =
     pickStr(candidates, 'title') ||
-    (question ? `数据中台查询：${question.slice(0, 28)}` : '数据中台查询')
+    (question ? fmtWorkflowModel(cc.dataPivotQueryWithQuestion, { question: question.slice(0, 28) }) : cc.dataPivotQueryDefault)
 
   let md = ''
   if (dataView.columns?.length) {
@@ -446,15 +448,15 @@ export function buildExternalDBPayload(
       md += `| ${row.join(' | ')} |\n`
     }
   }
-  const dataSource = dataView.dataSourceName ? `\n\n数据源：${dataView.dataSourceName}` : ''
-  const tables = dataView.tables?.length ? `\n\n命中白名单表：${dataView.tables.join(', ')}` : ''
-  const digest = dataView.sqlDigest ? `\n\nSQL 审计指纹：\`${dataView.sqlDigest}\`` : ''
+  const dataSource = dataView.dataSourceName ? '\n\n' + fmtWorkflowModel(cc.dataSourcePrefix, { name: dataView.dataSourceName }) : ''
+  const tables = dataView.tables?.length ? '\n\n' + fmtWorkflowModel(cc.whitelistTablesPrefix, { tables: dataView.tables.join(', ') }) : ''
+  const digest = dataView.sqlDigest ? '\n\n' + fmtWorkflowModel(cc.sqlDigestPrefix, { digest: dataView.sqlDigest }) : ''
   const provenance = `${dataSource}${tables}${digest}`
 
   return {
     kind: 'text',
     title,
-    data: (md || pickStr(candidates, 'summary') || '（空结果）') + provenance,
+    data: (md || pickStr(candidates, 'summary') || cc.emptyResult) + provenance,
     dataView,
     ...(createdAt !== undefined ? { createdAt } : {}),
   }

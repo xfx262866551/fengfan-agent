@@ -583,7 +583,7 @@
               <strong>{{ selectedEmployee.name }}</strong>
               <span>
                 {{ selectedEmployeeDept?.name || ov.campusFallback }} ·
-                {{ selectedEmployee.screenBadge || EMPLOYEE_STATUS_META[selectedEmployee.status].label }}
+                {{ selectedEmployee.screenBadge || employeeStatusMeta[selectedEmployee.status].label }}
               </span>
             </div>
           </div>
@@ -804,7 +804,7 @@
             <div class="office-detail__row">
               <span class="office-detail__key">{{ ov.keyRunStatus }}</span>
               <span class="office-detail__status-pill is-ai-pill">
-                {{ selectedEmployee.screenBadge || EMPLOYEE_STATUS_META[selectedEmployee.status].label }}
+                {{ selectedEmployee.screenBadge || employeeStatusMeta[selectedEmployee.status].label }}
               </span>
             </div>
             <div class="office-detail__row">
@@ -895,11 +895,11 @@
               <span
                 class="office-detail__status-pill"
                 :style="{
-                  color: EMPLOYEE_STATUS_META[selectedEmployee.status].color,
-                  backgroundColor: EMPLOYEE_STATUS_META[selectedEmployee.status].bg,
+                  color: employeeStatusMeta[selectedEmployee.status].color,
+                  backgroundColor: employeeStatusMeta[selectedEmployee.status].bg,
                 }"
               >
-                {{ selectedEmployee.screenBadge || EMPLOYEE_STATUS_META[selectedEmployee.status].label }}
+                {{ selectedEmployee.screenBadge || employeeStatusMeta[selectedEmployee.status].label }}
               </span>
             </div>
             <div class="office-detail__row">
@@ -1023,7 +1023,7 @@
             <div class="office-detail__row">
               <span class="office-detail__key">{{ ov.keySpaceSpec }}</span>
               <span class="office-detail__val">
-                {{ resolveRoomLayoutSpec(selectedDepartment.capacity, selectedDepartment.memberCount).tierLabel }}
+                {{ resolveRoomLayoutSpec(selectedDepartment.capacity, selectedDepartment.memberCount, locale).tierLabel }}
               </span>
             </div>
             <div class="office-detail__row">
@@ -1081,7 +1081,7 @@
                 @click="selectEmployee(emp.id)"
                 @keydown.enter.prevent="selectEmployee(emp.id)"
               >
-                <span class="office-mini-emp__badge">{{ EMPLOYEE_STATUS_META[emp.status].badge }}</span>
+                <span class="office-mini-emp__badge">{{ employeeStatusMeta[emp.status].badge }}</span>
                 <div class="office-mini-emp__info">
                   <span class="office-mini-emp__name">
                     {{ emp.name }}
@@ -1461,7 +1461,7 @@ import MemberLifecycleDialog, {
 } from '@/components/settings/MemberLifecycleDialog.vue'
 import {
   computeCompactRoomGrid,
-  EMPLOYEE_STATUS_META,
+  getEmployeeStatusMeta,
   OfficeSimEngine,
   resolveRoomLayoutSpec,
   type SimDepartmentView,
@@ -1538,6 +1538,7 @@ const localProjectStore = useLocalProjectStore()
 const uiStore = useUIStore()
 const { t, te, locale } = useI18n()
 const ov = computed(() => getOfficeWorkspaceCopy(locale.value).view)
+const employeeStatusMeta = computed(() => getEmployeeStatusMeta(locale.value))
 const router = useRouter()
 const route = useRoute()
 
@@ -2129,7 +2130,7 @@ function mentionSelectedInAssistant(emp: SimEmployee) {
           dept: deptName,
           name: emp.name,
           role: emp.role || ov.value.memberRoleFallback,
-          status: emp.screenBadge || EMPLOYEE_STATUS_META[emp.status].label,
+          status: emp.screenBadge || employeeStatusMeta.value[emp.status].label,
         }),
       },
       {
@@ -2819,7 +2820,7 @@ const simMappedMembers = computed<OfficePresenceItem[]>(() => {
       dept_tenant_id: raw?.dept_tenant_id ?? emp.backendDeptTenantId ?? dept?.backendTenantId ?? 1,
       dept_name: raw?.dept_name || dept?.name || ov.value.officeZoneFallback,
       status: raw?.status || statusMap[emp.status],
-      screen_badge: raw?.screen_badge || emp.screenBadge || EMPLOYEE_STATUS_META[emp.status].label,
+      screen_badge: raw?.screen_badge || emp.screenBadge || employeeStatusMeta.value[emp.status].label,
       topic_label: raw?.topic_label || emp.role,
       pending_directive_count: raw?.pending_directive_count ?? emp.pendingDirectiveCount ?? 0,
       seat_kind: raw?.seat_kind ?? emp.seatKind,

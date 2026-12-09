@@ -4,6 +4,7 @@ import type {
   WorkflowNode,
   WorkflowNodeType,
 } from '@/api/agentWorkflow'
+import { getWorkflowModelCopy } from '../../i18n/workflowModelCopy.ts'
 
 export type WorkflowNodeCategory = 'trigger' | 'ai' | 'data' | 'logic' | 'action'
 
@@ -26,17 +27,19 @@ export interface WorkflowNodeSpec {
   defaultConfig: () => Record<string, any>
 }
 
+/** Locale-aware category meta. */
+export function getWorkflowCategoryMeta(locale?: string): ReadonlyArray<{ key: WorkflowNodeCategory; label: string }> {
+  const copy = getWorkflowModelCopy(locale)
+  return (['trigger', 'ai', 'data', 'logic', 'action'] as const).map((key) => ({ key, label: copy.categories[key] }))
+}
+
+/** Backward-compatible default (zh-CN in Node). */
 export const WORKFLOW_CATEGORY_META: ReadonlyArray<{
   key: WorkflowNodeCategory
   label: string
-}> = [
-  { key: 'trigger', label: '入口与输出' },
-  { key: 'ai', label: 'AI 与子智能体' },
-  { key: 'data', label: '知识与数据' },
-  { key: 'logic', label: '控制与人工门禁' },
-  { key: 'action', label: '外部集成与计算' },
-]
+}> = getWorkflowCategoryMeta()
 
+/** Base node specs with structural data (icons, accents, outputKeys, geometry). Labels are zh-CN defaults. */
 export const WORKFLOW_NODE_SPECS: ReadonlyArray<WorkflowNodeSpec> = [
   {
     type: 'trigger',
@@ -46,14 +49,17 @@ export const WORKFLOW_NODE_SPECS: ReadonlyArray<WorkflowNodeSpec> = [
     icon: 'play-circle',
     accent: '#2B6CB0',
     outputKeys: ['trigger_type', 'triggered_at'],
-    defaultConfig: () => ({
-      trigger_type: 'manual',
-      cron: '0 9 * * 1-5',
-      timezone: 'Asia/Shanghai',
-      input_schema: [
-        { key: 'query', label: '输入主题', default: '请汇总本周业务重点' },
-      ],
-    }),
+    defaultConfig: () => {
+      const d = getWorkflowModelCopy().defaults
+      return {
+        trigger_type: 'manual',
+        cron: '0 9 * * 1-5',
+        timezone: 'Asia/Shanghai',
+        input_schema: [
+          { key: 'query', label: d.triggerInputLabel, default: d.triggerInputDefault },
+        ],
+      }
+    },
   },
   {
     type: 'output',
@@ -75,13 +81,16 @@ export const WORKFLOW_NODE_SPECS: ReadonlyArray<WorkflowNodeSpec> = [
     icon: 'chat',
     accent: '#6B46C1',
     outputKeys: ['text', 'parsed', 'model_id'],
-    defaultConfig: () => ({
-      model_id: '',
-      system_prompt: '你是企业级智能知识助手，请输出准确、结构化的结论。',
-      prompt: '请分析以下内容：{{input.query}}',
-      temperature: 0.3,
-      json_mode: false,
-    }),
+    defaultConfig: () => {
+      const d = getWorkflowModelCopy().defaults
+      return {
+        model_id: '',
+        system_prompt: d.llmSystemPrompt,
+        prompt: d.llmPrompt,
+        temperature: 0.3,
+        json_mode: false,
+      }
+    },
   },
   {
     type: 'sub_agent',
@@ -93,7 +102,7 @@ export const WORKFLOW_NODE_SPECS: ReadonlyArray<WorkflowNodeSpec> = [
     outputKeys: ['text', 'agent_name', 'references'],
     defaultConfig: () => ({
       agent_id: 'builtin-smart-reasoning',
-      prompt: '请从专业视角处理：{{input.query}}',
+      prompt: getWorkflowModelCopy().defaults.subAgentPrompt,
     }),
   },
   {
@@ -167,7 +176,7 @@ export const WORKFLOW_NODE_SPECS: ReadonlyArray<WorkflowNodeSpec> = [
       mode: 'for_each',
       items_expr: '{{input.items}}',
       max_iterations: 10,
-      item_template: '条目 {{vars._loop_index}}: {{vars._loop_item}}',
+      item_template: getWorkflowModelCopy().defaults.loopItemTemplate,
     }),
   },
   {
@@ -182,11 +191,14 @@ export const WORKFLOW_NODE_SPECS: ReadonlyArray<WorkflowNodeSpec> = [
       { id: 'approved', label: '批准' },
       { id: 'rejected', label: '驳回' },
     ],
-    defaultConfig: () => ({
-      title: '请审批工作流节点',
-      prompt: '请核对上游结论并选择批准或驳回。',
-      summary: '{{input.query}}',
-    }),
+    defaultConfig: () => {
+      const d = getWorkflowModelCopy().defaults
+      return {
+        title: d.approvalTitle,
+        prompt: d.approvalPrompt,
+        summary: '{{input.query}}',
+      }
+    },
   },
   {
     type: 'http_request',
@@ -225,8 +237,37 @@ export const WORKFLOW_NODE_SPEC_MAP: Readonly<Record<WorkflowNodeType, WorkflowN
     WorkflowNodeSpec
   >
 
-export function getNodeSpec(type: string): WorkflowNodeSpec {
-  return WORKFLOW_NODE_SPEC_MAP[type as WorkflowNodeType] || WORKFLOW_NODE_SPECS[0]
+export function getNodeSpec(type: string, locale?: string): WorkflowNodeSpec {
+  const base = WORKFLOW_NODE_SPEC_MAP[type as WorkflowNodeType] || WORKFLOW_NODE_SPECS[0]
+  const copy = getWorkflowModelCopy(locale)
+  const nodeCopy = copy.nodes[type]
+  const h = copy.handles
+  let patched = nodeCopy ? { ...base, label: nodeCopy.label, shortDesc: nodeCopy.shortDesc } : base
+  if (type === 'condition') {
+    patched = { ...patched, sourceHandles: [{ id: 'true', label: h.conditionTrue }, { id: 'false', label: h.conditionFalse }] }
+  }
+  if (type === 'human_approval') {
+    patched = { ...patched, sourceHandles: [{ id: 'approved', label: h.approvalApproved }, { id: 'rejected', label: h.approvalRejected }] }
+  }
+  return patched
+}
+
+/** Locale-aware node specs (resolves labels dynamically at call time). */
+export function getWorkflowNodeSpecs(locale?: string): ReadonlyArray<WorkflowNodeSpec> {
+  const copy = getWorkflowModelCopy(locale)
+  const h = copy.handles
+  return WORKFLOW_NODE_SPECS.map((spec) => {
+    const nodeCopy = copy.nodes[spec.type]
+    const patched = nodeCopy ? { ...spec, label: nodeCopy.label, shortDesc: nodeCopy.shortDesc } : spec
+    // Also patch sourceHandles for condition/approval nodes
+    if (spec.type === 'condition') {
+      return { ...patched, sourceHandles: [{ id: 'true', label: h.conditionTrue }, { id: 'false', label: h.conditionFalse }] }
+    }
+    if (spec.type === 'human_approval') {
+      return { ...patched, sourceHandles: [{ id: 'approved', label: h.approvalApproved }, { id: 'rejected', label: h.approvalRejected }] }
+    }
+    return patched
+  })
 }
 
 /**
@@ -371,9 +412,11 @@ export interface VariableChip {
 export function collectUpstreamVariableChips(
   graph: WorkflowGraph,
   targetNodeId: string,
+  locale?: string,
 ): VariableChip[] {
   const chips: VariableChip[] = []
   const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]))
+  const copy = getWorkflowModelCopy(locale)
 
   // 1. Trigger input schema fields -> {{input.<key>}}
   const trigger = graph.nodes.find((n) => n.type === 'trigger')
@@ -384,12 +427,12 @@ export function collectUpstreamVariableChips(
     if (field && typeof field.key === 'string' && field.key.trim()) {
       chips.push({
         expr: `{{input.${field.key.trim()}}}`,
-        label: `入参 · ${field.label || field.key}`,
+        label: `${copy.defaults.chipInputPrefix}${field.label || field.key}`,
       })
     }
   }
   if (chips.length === 0) {
-    chips.push({ expr: '{{input.query}}', label: '入参 · query' })
+    chips.push({ expr: '{{input.query}}', label: copy.defaults.chipInputPrefix + 'query' })
   }
 
   // 2. Walk upstream ancestors via reverse BFS
@@ -420,13 +463,13 @@ export function collectUpstreamVariableChips(
         if (a && typeof a.key === 'string' && a.key.trim()) {
           chips.push({
             expr: `{{vars.${a.key.trim()}}}`,
-            label: `变量 · ${a.key.trim()}`,
+            label: `${copy.defaults.chipVarPrefix}${a.key.trim()}`,
           })
         }
       }
       continue
     }
-    const spec = getNodeSpec(anc.type)
+    const spec = getNodeSpec(anc.type, locale)
     for (const outKey of spec.outputKeys) {
       chips.push({
         expr: `{{${anc.id}.${outKey}}}`,
@@ -438,27 +481,28 @@ export function collectUpstreamVariableChips(
   return chips
 }
 
-export function createStarterBlankGraph(): WorkflowGraph {
+export function createStarterBlankGraph(locale?: string): WorkflowGraph {
+  const d = getWorkflowModelCopy(locale).defaults
   return {
     nodes: [
       {
         id: 'trigger_1',
         type: 'trigger',
-        label: '手动触发',
+        label: d.starterTriggerLabel,
         position: { x: 80, y: 180 },
         config: getNodeSpec('trigger').defaultConfig(),
       },
       {
         id: 'llm_1',
         type: 'llm',
-        label: 'AI 智能处理',
+        label: d.starterLLMLabel,
         position: { x: 380, y: 180 },
         config: getNodeSpec('llm').defaultConfig(),
       },
       {
         id: 'output_1',
         type: 'output',
-        label: '输出结果',
+        label: d.starterOutputLabel,
         position: { x: 690, y: 180 },
         config: {
           outputs: [{ key: 'answer', value_expr: '{{llm_1.text}}' }],

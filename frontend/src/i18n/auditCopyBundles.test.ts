@@ -13,6 +13,8 @@ import {
 import { fmtOfficeUi, getOfficeUiCopy } from './officeUiCopy.ts'
 import { fmtOfficeWorkspace, getOfficeWorkspaceCopy } from './officeWorkspaceCopy.ts'
 import { fmtUiPolish, getUiPolishCopy } from './uiPolishCopy.ts'
+import { fmtOfficeCatalog, getOfficeCatalogCopy } from './officeCatalogCopy.ts'
+import { fmtWorkflowModel, getWorkflowModelCopy } from './workflowModelCopy.ts'
 
 const NON_HAN_LOCALES: readonly BrandLocale[] = ['en-US', 'ko-KR', 'ru-RU']
 const HAN_RE = /[\u4e00-\u9fff]/
@@ -53,6 +55,8 @@ const BUNDLE_GETTERS: Array<{ name: string; get: (locale: BrandLocale) => unknow
   { name: 'uiPolishCopy', get: (loc) => getUiPolishCopy(loc) },
   { name: 'officeUiCopy', get: (loc) => getOfficeUiCopy(loc) },
   { name: 'officeWorkspaceCopy', get: (loc) => getOfficeWorkspaceCopy(loc) },
+  { name: 'officeCatalogCopy', get: (loc) => getOfficeCatalogCopy(loc) },
+  { name: 'workflowModelCopy', get: (loc) => getWorkflowModelCopy(loc) },
 ]
 
 test('all 6 locales have identical leaf keys, non-empty strings, and matching placeholders', () => {
@@ -147,9 +151,11 @@ test('syncDocumentMetaForLocale updates html lang, title, and meta tags safely',
   }
 })
 
-test('copy formatters interpolate variables across all 4 modules', () => {
+test('copy formatters interpolate variables across all 6 modules', () => {
   assert.equal(fmtLocalProject('Hello {name} ({count})', { name: 'A', count: 3 }), 'Hello A (3)')
   assert.equal(fmtUiPolish('Dept {name}', { name: 'R&D' }), 'Dept R&D')
   assert.equal(fmtOfficeUi('Seat #{index}', { index: 5 }), 'Seat #5')
   assert.equal(fmtOfficeWorkspace('{floor}F Floor', { floor: 2 }), '2F Floor')
+  assert.equal(fmtOfficeCatalog('Department {idx}', { idx: 3 }), 'Department 3')
+  assert.equal(fmtWorkflowModel('Query: {question}', { question: 'test' }), 'Query: test')
 })

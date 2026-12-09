@@ -18,6 +18,7 @@
  * 工作中的人屏幕内容其实是静止的，一秒都不用重画。
  */
 import * as THREE from 'three'
+import { getOfficeCatalogCopy } from '../../i18n/officeCatalogCopy.ts'
 
 import type { OfficePresenceStatus } from '@/api/officeCollaboration'
 import {
@@ -200,10 +201,10 @@ function drawFunScreen(
     ctx.fillStyle = 'rgba(205,214,244,0.78)'
     ctx.font = '500 20px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
     ctx.textAlign = 'left'
-    ctx.fillText('正在播放 · Lo-Fi', width * 0.52, height * 0.4)
+    ctx.fillText(getOfficeCatalogCopy().monitor.rainPianoNowPlaying, width * 0.52, height * 0.4)
     ctx.fillStyle = '#ffffff'
     ctx.font = '700 34px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
-    ctx.fillText('雨声钢琴', width * 0.52, height * 0.56)
+    ctx.fillText(getOfficeCatalogCopy().monitor.rainPianoTitle, width * 0.52, height * 0.56)
 
     const barColors = ['#f472b6', '#fbbf24', '#38bdf8', '#34d399', '#a78bfa', '#fb7185', '#60a5fa']
     for (let i = 0; i < 7; i += 1) {
@@ -259,10 +260,10 @@ function drawFunScreen(
     ctx.textAlign = 'left'
     ctx.fillStyle = '#fde68a'
     ctx.font = '700 22px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
-    ctx.fillText('☕ 下午茶时光', 28, height * 0.68)
+    ctx.fillText(getOfficeCatalogCopy().monitor.pourOverTag, 28, height * 0.68)
     ctx.fillStyle = '#ffffff'
     ctx.font = '700 34px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
-    ctx.fillText('手冲拿铁', 28, height * 0.85)
+    ctx.fillText(getOfficeCatalogCopy().monitor.pourOverTitle, 28, height * 0.85)
     return
   }
 
@@ -276,10 +277,10 @@ function drawFunScreen(
   ctx.textAlign = 'left'
   ctx.fillStyle = '#ffffff'
   ctx.font = '700 34px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
-  ctx.fillText('消消乐', 28, height * 0.54)
+  ctx.fillText(getOfficeCatalogCopy().monitor.jigsawTitle, 28, height * 0.54)
   ctx.fillStyle = '#a5b4fc'
   ctx.font = '600 21px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
-  ctx.fillText('休闲三连消', 28, height * 0.72)
+  ctx.fillText(getOfficeCatalogCopy().monitor.jigsawSubtitle, 28, height * 0.72)
 
   const gemPalette = ['#f472b6', '#facc15', '#34d399', '#60a5fa', '#c084fc', '#fb923c']
   const cols = 4

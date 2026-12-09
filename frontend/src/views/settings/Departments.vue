@@ -496,7 +496,7 @@ import {
 } from '@/api/organization/departments'
 
 import { updateOfficeDepartment } from '@/api/officeConfig'
-import { CAMPUS_ZONE_STYLE_OPTIONS, resolveCampusZoneStyle } from '@/components/office3d/officeCampusModel'
+import { resolveCampusZoneStyle, getCampusZoneStyleOptions } from '@/components/office3d/officeCampusModel'
 import { fetchAllTenantMembers } from '@/api/tenant/members'
 import { departmentMembersToCompanyMembers } from './departmentMembers'
 import { fmtUiPolish, getUiPolishCopy } from '@/i18n/uiPolishCopy'
@@ -619,10 +619,10 @@ const spaceVisible = ref(false)
 const savingSpace = ref(false)
 const spaceError = ref('')
 const spaceDepartmentId = ref(0)
-const zoneStyleSelectOptions = CAMPUS_ZONE_STYLE_OPTIONS.map((item) => ({
+const zoneStyleSelectOptions = computed(() => getCampusZoneStyleOptions(locale.value).map((item) => ({
   value: item.value,
   label: `${item.label}（${item.archBadge}）`,
-}))
+})))
 const spaceForm = ref<{
   name: string
   office_config: {
