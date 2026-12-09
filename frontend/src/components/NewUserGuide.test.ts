@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
 import { reactive } from 'vue'
 import { fixture, flush } from '../test-utils/vueFixture.ts'
+import * as assistantSmallCopy from '../i18n/assistantSmallCopy.ts'
 
 function setup(t: TestContext, options: {
   newUser?: boolean
@@ -17,7 +18,9 @@ function setup(t: TestContext, options: {
     setItem: (key, value) => { saved.set(key, value) },
     removeItem: key => { saved.delete(key) },
   })
-  const guides = f.evaluate(readFileSync(new URL('../config/contextualGuides.ts', import.meta.url), 'utf8'), {})
+  const guides = f.evaluate(readFileSync(new URL('../config/contextualGuides.ts', import.meta.url), 'utf8'), {
+    '../i18n/assistantSmallCopy.ts': assistantSmallCopy,
+  })
   if (!options.newUser) saved.set(guides.GLOBAL_USER_GUIDE_KEY, '1')
   if (options.seenAssistant) saved.set(guides.ASSISTANT_ENTRY_GUIDE_KEY, '1')
   const assistant = reactive({ visible: options.visible ?? false, entry: options.entry ?? 'sidebar' })
