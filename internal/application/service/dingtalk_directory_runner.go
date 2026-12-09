@@ -6,9 +6,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/jobs"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/runtime"
-	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -109,32 +109,28 @@ func (r *DingTalkDirectorySyncRunner) runOnce() {
 	ctx, cancel := context.WithTimeout(context.Background(), directorySyncRunTimeout)
 	defer cancel()
 
-	if r.redis != nil {
-		token := uuid.NewString()
-		acquired, lockErr := r.redis.SetNX(ctx, directorySyncLockKey, token, directorySyncLockTTL).Result()
-		if lockErr != nil {
-			logger.Warnf(ctx, "[dingtalk-directory] acquire redis lock failed (skipping cycle): %v", lockErr)
-			return
-		}
-		if !acquired {
-			logger.Infof(ctx, "[dingtalk-directory] reconciliation skipped: lock held by peer replica")
-			return
-		}
-		defer func() {
-			relCtx, relCancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer relCancel()
-			_ = releaseRedisLockScript.Run(relCtx, r.redis, []string{directorySyncLockKey}, token).Err()
-		}()
-	}
-
-	res, err := r.sync.Sync(ctx)
-	if err != nil {
-		logger.Warnf(ctx, "[dingtalk-directory] reconciliation failed: %v", err)
-		return
-	}
-	logger.Infof(ctx,
-		"[dingtalk-directory] reconciliation done: tenants(+%d/~%d/-%d) users(+%d) identities(%d) members(+%d/-%d) warnings=%d",
-		res.TenantsCreated, res.TenantsUpdated, res.TenantsDeactivated,
-		res.UsersCreated, res.IdentitiesUpserted,
-		res.MembershipsAdded, res.MembershipsRemoved, len(res.Warnings))
+	_, _ = jobs.TryRunLocked(
+		ctx,
+		r.redis,
+		directorySyncLockKey,
+		directorySyncLockTTL,
+		jobs.LockOptions{
+			JobName:       "dingtalk-directory",
+			Policy:        jobs.LockFailClosed,
+			EnableRenewal: true,
+		},
+		func(lockCtx context.Context) error {
+			res, err := r.sync.Sync(lockCtx)
+			if err != nil {
+				logger.Warnf(lockCtx, "[dingtalk-directory] reconciliation failed: %v", err)
+				return err
+			}
+			logger.Infof(lockCtx,
+				"[dingtalk-directory] reconciliation done: tenants(+%d/~%d/-%d) users(+%d) identities(%d) members(+%d/-%d) warnings=%d",
+				res.TenantsCreated, res.TenantsUpdated, res.TenantsDeactivated,
+				res.UsersCreated, res.IdentitiesUpserted,
+				res.MembershipsAdded, res.MembershipsRemoved, len(res.Warnings))
+			return nil
+		},
+	)
 }

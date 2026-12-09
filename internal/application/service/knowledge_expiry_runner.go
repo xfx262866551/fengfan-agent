@@ -10,10 +10,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/jobs"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
-	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -422,94 +422,90 @@ func (r *KnowledgeExpiryRunner) sweep(
 	if r.repo == nil || r.notifier == nil {
 		return result
 	}
-	if r.rdb != nil {
-		lockKey := "weknora:knowledge_expiry:sweep_lock"
-		if len(scopeTenantIDs) > 0 {
-			lockKey = fmt.Sprintf("weknora:knowledge_expiry:sweep_lock:%v", scopeTenantIDs)
-		}
-		token := uuid.NewString()
-		lockCtx, lockCancel := context.WithTimeout(ctx, 2*time.Second)
-		acquired, lockErr := r.rdb.SetNX(lockCtx, lockKey, token, 10*time.Minute).Result()
-		lockCancel()
-		if lockErr != nil {
-			logger.Warnf(ctx, "knowledge expiry sweep: redis lock error (continuing locally): %v", lockErr)
-		} else if !acquired {
-			logger.Infof(ctx, "knowledge expiry sweep: skipped (another replica holds lock %s)", lockKey)
-			return result
-		} else {
-			defer func() {
-				relCtx, relCancel := context.WithTimeout(context.Background(), 2*time.Second)
-				_ = redisCASUnlockScript.Run(relCtx, r.rdb, []string{lockKey}, token).Err()
-				relCancel()
-			}()
-		}
-	}
-	now := r.now()
-	docs, err := r.repo.ListDueExpiry(ctx, scopeTenantIDs, now, r.upcoming, false, 500)
-	if err != nil {
-		logger.Errorf(ctx, "knowledge expiry sweep: list failed: %v", err)
-		return result
-	}
-
-	var allowedTenants map[uint64]bool
+	lockKey := "weknora:knowledge_expiry:sweep_lock"
 	if len(scopeTenantIDs) > 0 {
-		allowedTenants = make(map[uint64]bool, len(scopeTenantIDs))
-		for _, id := range scopeTenantIDs {
-			allowedTenants[id] = true
-		}
+		lockKey = fmt.Sprintf("weknora:knowledge_expiry:sweep_lock:%v", scopeTenantIDs)
 	}
-
-	byTenant := map[uint64]map[string][]*types.Knowledge{}
-	for _, doc := range docs {
-		if doc == nil {
-			continue
-		}
-		if allowedTenants != nil && !allowedTenants[doc.TenantID] {
-			continue
-		}
-		level := ExpiryClassification(doc, now, r.upcoming)
-		if level == "" {
-			continue
-		}
-		if level == ExpiryLevelExpired {
-			result.Expired++
-		} else {
-			result.Upcoming++
-		}
-		if byTenant[doc.TenantID] == nil {
-			byTenant[doc.TenantID] = map[string][]*types.Knowledge{}
-		}
-		byTenant[doc.TenantID][level] = append(byTenant[doc.TenantID][level], doc)
-	}
-
-	for tenantID, levels := range byTenant {
-		result.Tenants++
-		// levels 里已按 Expired/Upcoming 分好，逐个 level 投递。
-		for _, level := range []string{ExpiryLevelExpired, ExpiryLevelUpcoming} {
-			items := levels[level]
-			if len(items) == 0 {
-				continue
+	_, _ = jobs.TryRunLocked(
+		ctx,
+		r.rdb,
+		lockKey,
+		10*time.Minute,
+		jobs.LockOptions{
+			JobName:       "knowledge-expiry",
+			Policy:        jobs.LockFailClosed,
+			EnableRenewal: true,
+		},
+		func(lockCtx context.Context) error {
+			now := r.now()
+			docs, err := r.repo.ListDueExpiry(lockCtx, scopeTenantIDs, now, r.upcoming, false, 500)
+			if err != nil {
+				logger.Errorf(lockCtx, "knowledge expiry sweep: list failed: %v", err)
+				return err
 			}
-			if err := r.notifier.NotifyKnowledgeExpiry(ctx, tenantID, level, items); err != nil {
-				logger.Errorf(ctx,
-					"knowledge expiry notify failed (will retry): tenant=%d level=%s count=%d err=%v",
-					tenantID, level, len(items), err)
-				continue
+
+			var allowedTenants map[uint64]bool
+			if len(scopeTenantIDs) > 0 {
+				allowedTenants = make(map[uint64]bool, len(scopeTenantIDs))
+				for _, id := range scopeTenantIDs {
+					allowedTenants[id] = true
+				}
 			}
-			for _, doc := range items {
-				if markErr := r.repo.MarkExpiryNotified(ctx, doc.ID, now); markErr != nil {
-					logger.Errorf(ctx,
-						"knowledge expiry mark failed: knowledge=%s tenant=%d err=%v",
-						doc.ID, tenantID, markErr)
+
+			byTenant := map[uint64]map[string][]*types.Knowledge{}
+			for _, doc := range docs {
+				if doc == nil {
 					continue
 				}
-				result.Notified++
+				if allowedTenants != nil && !allowedTenants[doc.TenantID] {
+					continue
+				}
+				level := ExpiryClassification(doc, now, r.upcoming)
+				if level == "" {
+					continue
+				}
+				if level == ExpiryLevelExpired {
+					result.Expired++
+				} else {
+					result.Upcoming++
+				}
+				if byTenant[doc.TenantID] == nil {
+					byTenant[doc.TenantID] = map[string][]*types.Knowledge{}
+				}
+				byTenant[doc.TenantID][level] = append(byTenant[doc.TenantID][level], doc)
 			}
-		}
-	}
-	if len(docs) >= 500 {
-		result.Truncated = true
-		logger.Warnf(ctx, "knowledge expiry sweep hit the 500-document cap; remaining documents roll to the next round")
-	}
+
+			for tenantID, levels := range byTenant {
+				result.Tenants++
+				// levels 里已按 Expired/Upcoming 分好，逐个 level 投递。
+				for _, level := range []string{ExpiryLevelExpired, ExpiryLevelUpcoming} {
+					items := levels[level]
+					if len(items) == 0 {
+						continue
+					}
+					if err := r.notifier.NotifyKnowledgeExpiry(lockCtx, tenantID, level, items); err != nil {
+						logger.Errorf(lockCtx,
+							"knowledge expiry notify failed (will retry): tenant=%d level=%s count=%d err=%v",
+							tenantID, level, len(items), err)
+						continue
+					}
+					for _, doc := range items {
+						if markErr := r.repo.MarkExpiryNotified(lockCtx, doc.ID, now); markErr != nil {
+							logger.Errorf(lockCtx,
+								"knowledge expiry mark failed: knowledge=%s tenant=%d err=%v",
+								doc.ID, tenantID, markErr)
+							continue
+						}
+						result.Notified++
+					}
+				}
+			}
+			if len(docs) >= 500 {
+				result.Truncated = true
+				logger.Warnf(lockCtx, "knowledge expiry sweep hit the 500-document cap; remaining documents roll to the next round")
+			}
+			return nil
+		},
+	)
 	return result
 }

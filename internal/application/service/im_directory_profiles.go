@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/jobs"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
-	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
@@ -237,16 +237,6 @@ const (
 	imDirectorySyncStatusTTL      = 30 * 24 * time.Hour
 )
 
-// redisCASUnlockScript atomically deletes a distributed lock key only when its
-// value still matches our lease token, preventing an expired/slow holder from
-// deleting another replica's newly acquired lock.
-var redisCASUnlockScript = redis.NewScript(`
-if redis.call('GET', KEYS[1]) == ARGV[1] then
-	return redis.call('DEL', KEYS[1])
-end
-return 0
-`)
-
 type imDirectorySyncStatusSnapshot struct {
 	LastSyncAt string         `json:"last_sync_at,omitempty"`
 	LastError  string         `json:"last_error,omitempty"`
@@ -467,33 +457,26 @@ func (f *IMDirectorySyncSingleflight) TryAcquire(provider string) func() {
 		return nil
 	}
 
-	var lockKey, token string
-	redisLocked := false
+	var lease *jobs.Lease
 	if rdb != nil {
-		lockKey = imDirectorySyncLockKeyPrefix + strings.TrimSpace(strings.ToLower(provider))
-		token = uuid.NewString()
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		acquired, err := rdb.SetNX(ctx, lockKey, token, ttl).Result()
-		cancel()
-		if err != nil {
-			logger.Warnf(context.Background(),
-				"[im-directory] redis singleflight SetNX failed for %s (falling back to local lock): %v",
-				provider, err)
-		} else if !acquired {
+		lockKey := imDirectorySyncLockKeyPrefix + strings.TrimSpace(strings.ToLower(provider))
+		var acquired bool
+		lease, acquired, _ = jobs.AcquireLease(context.Background(), rdb, lockKey, ttl, jobs.LockOptions{
+			JobName:       "im-directory:" + provider,
+			Policy:        jobs.LockFailOpenLocal,
+			EnableRenewal: true,
+		})
+		if !acquired {
 			<-ch
 			return nil
-		} else {
-			redisLocked = true
 		}
 	}
 
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			if redisLocked && rdb != nil {
-				relCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				_ = redisCASUnlockScript.Run(relCtx, rdb, []string{lockKey}, token).Err()
-				cancel()
+			if lease != nil {
+				lease.Release()
 			}
 			<-ch
 		})

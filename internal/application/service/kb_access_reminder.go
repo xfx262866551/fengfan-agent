@@ -6,10 +6,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/jobs"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
-	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -166,51 +166,47 @@ func (r *KBAccssReminderRunner) Sweep(ctx context.Context) (reminded, escalated 
 	if r.sweepsDeprecatedTable(ctx) {
 		return 0, 0
 	}
-	if r.rdb != nil {
-		const lockKey = "weknora:kb_access_reminder:sweep_lock"
-		token := uuid.NewString()
-		lockCtx, lockCancel := context.WithTimeout(ctx, 2*time.Second)
-		acquired, lockErr := r.rdb.SetNX(lockCtx, lockKey, token, 5*time.Minute).Result()
-		lockCancel()
-		if lockErr != nil {
-			logger.Warnf(ctx, "kb access reminder sweep: redis lock error (continuing locally): %v", lockErr)
-		} else if !acquired {
-			logger.Infof(ctx, "kb access reminder sweep: skipped (another replica holds lock)")
-			return 0, 0
-		} else {
-			defer func() {
-				relCtx, relCancel := context.WithTimeout(context.Background(), 2*time.Second)
-				_ = redisCASUnlockScript.Run(relCtx, r.rdb, []string{lockKey}, token).Err()
-				relCancel()
-			}()
-		}
-	}
-	now := r.now()
-	rows, err := r.store.ListPendingForReminder(ctx, now, r.remindAfter, r.escalateAfter)
-	if err != nil {
-		logger.Errorf(ctx, "kb access reminder sweep: list failed: %v", err)
-		return 0, 0
-	}
-	for _, req := range rows {
-		level := reminderDecision(req, now, r.remindAfter, r.escalateAfter)
-		if level == "" {
-			continue
-		}
-		if notifyErr := r.notifier.NotifyKBAccssReminder(ctx, req, level); notifyErr != nil {
-			logger.Errorf(ctx, "kb access reminder push failed (will retry): request_id=%s level=%s err=%v",
-				req.ID, level, notifyErr)
-			continue
-		}
-		if markErr := r.store.MarkReminder(ctx, req.ID, level, now); markErr != nil {
-			logger.Errorf(ctx, "kb access reminder mark failed: request_id=%s level=%s err=%v",
-				req.ID, level, markErr)
-			continue
-		}
-		if level == ReminderLevelEscalate {
-			escalated++
-		} else {
-			reminded++
-		}
-	}
+	const lockKey = "weknora:kb_access_reminder:sweep_lock"
+	_, _ = jobs.TryRunLocked(
+		ctx,
+		r.rdb,
+		lockKey,
+		5*time.Minute,
+		jobs.LockOptions{
+			JobName:       "kb-access-reminder",
+			Policy:        jobs.LockFailClosed,
+			EnableRenewal: true,
+		},
+		func(lockCtx context.Context) error {
+			now := r.now()
+			rows, err := r.store.ListPendingForReminder(lockCtx, now, r.remindAfter, r.escalateAfter)
+			if err != nil {
+				logger.Errorf(lockCtx, "kb access reminder sweep: list failed: %v", err)
+				return err
+			}
+			for _, req := range rows {
+				level := reminderDecision(req, now, r.remindAfter, r.escalateAfter)
+				if level == "" {
+					continue
+				}
+				if notifyErr := r.notifier.NotifyKBAccssReminder(lockCtx, req, level); notifyErr != nil {
+					logger.Errorf(lockCtx, "kb access reminder push failed (will retry): request_id=%s level=%s err=%v",
+						req.ID, level, notifyErr)
+					continue
+				}
+				if markErr := r.store.MarkReminder(lockCtx, req.ID, level, now); markErr != nil {
+					logger.Errorf(lockCtx, "kb access reminder mark failed: request_id=%s level=%s err=%v",
+						req.ID, level, markErr)
+					continue
+				}
+				if level == ReminderLevelEscalate {
+					escalated++
+				} else {
+					reminded++
+				}
+			}
+			return nil
+		},
+	)
 	return reminded, escalated
 }

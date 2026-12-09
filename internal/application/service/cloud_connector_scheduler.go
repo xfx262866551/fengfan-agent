@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"errors"
+	"runtime/debug"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -9,10 +11,10 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/common/redislock"
+	"github.com/Tencent/WeKnora/internal/jobs"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/runtime"
 	"github.com/Tencent/WeKnora/internal/types"
-	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -63,11 +65,10 @@ type CloudConnectorScheduler struct {
 	repo       *repository.CloudConnectorRepository
 	syncer     CloudConnectorScheduledSyncer
 	redis      *redis.Client
-	interval   time.Duration
-	nowFn      func() time.Time
-	instanceID string
+	interval time.Duration
+	nowFn    func() time.Time
 
-	inFlightMu     sync.Mutex
+	inFlightMu sync.Mutex
 	inFlight       map[string]struct{}
 	backoffMu      sync.Mutex
 	backoff        map[string]cloudConnectorBackoffState
@@ -94,7 +95,6 @@ func NewCloudConnectorScheduler(
 		redis:          redisClient,
 		interval:       defaultCloudConnectorPollInterval,
 		nowFn:          time.Now,
-		instanceID:     uuid.NewString(),
 		inFlight:       make(map[string]struct{}),
 		backoff:        make(map[string]cloudConnectorBackoffState),
 		maxConcurrency: cloudConnectorMaxConcurrency,
@@ -236,19 +236,29 @@ func (s *CloudConnectorScheduler) RunOnce(ctx context.Context) int {
 			<-sem
 			break
 		}
-		release, acquired := s.acquireConnectorLock(ctx, conn.ID)
+		leaseCtx, release, acquired := s.acquireConnectorLock(ctx, conn.ID)
 		if !acquired {
 			<-sem
 			continue
 		}
 		wg.Add(1)
-		go func(c *types.CloudKnowledgeConnector, rel func()) {
+		go func(c *types.CloudKnowledgeConnector, lctx context.Context, rel func()) {
 			defer wg.Done()
 			defer func() { <-sem }()
 			defer rel()
-			runCtx, cancel := context.WithTimeout(ctx, cloudConnectorSyncRunTimeout)
+			defer func() {
+				if rec := recover(); rec != nil {
+					logger.Errorf(ctx, "[cloud-connector-scheduler] panic syncing connector %s (%s): %v\n%s",
+						c.ID, c.Provider, rec, string(debug.Stack()))
+				}
+			}()
+			runCtx, cancel := context.WithTimeout(lctx, cloudConnectorSyncRunTimeout)
+			defer cancel()
 			syncErr := s.syncer.SyncConnectorScheduled(runCtx, c)
-			cancel()
+			if errors.Is(context.Cause(lctx), redislock.ErrLockOwnershipLost) || ctx.Err() != nil {
+				logger.Warnf(ctx, "[cloud-connector-scheduler] sync connector %s aborted due to lock loss or shutdown (skipping shared backoff update)", c.ID)
+				return
+			}
 			if syncErr != nil {
 				s.recordFailureBackoff(ctx, c.ID, s.now())
 				logger.Warnf(ctx, "[cloud-connector-scheduler] sync connector %s (%s) failed: %v",
@@ -257,7 +267,7 @@ func (s *CloudConnectorScheduler) RunOnce(ctx context.Context) int {
 			}
 			s.clearFailureBackoff(ctx, c.ID)
 			ran.Add(1)
-		}(conn, release)
+		}(conn, leaseCtx, release)
 	}
 	wg.Wait()
 	return int(ran.Load())
@@ -389,11 +399,11 @@ func (s *CloudConnectorScheduler) clearFailureBackoff(ctx context.Context, id st
 	}
 }
 
-func (s *CloudConnectorScheduler) acquireConnectorLock(ctx context.Context, id string) (func(), bool) {
+func (s *CloudConnectorScheduler) acquireConnectorLock(ctx context.Context, id string) (context.Context, func(), bool) {
 	s.inFlightMu.Lock()
 	if _, busy := s.inFlight[id]; busy {
 		s.inFlightMu.Unlock()
-		return nil, false
+		return nil, nil, false
 	}
 	s.inFlight[id] = struct{}{}
 	s.inFlightMu.Unlock()
@@ -406,25 +416,21 @@ func (s *CloudConnectorScheduler) acquireConnectorLock(ctx context.Context, id s
 
 	if s.redis != nil {
 		lockKey := cloudConnectorLockKeyPrefix + id
-		token := s.instanceID + ":" + uuid.NewString()
-		lctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
-		ok, err := redislock.TryAcquire(lctx, s.redis, lockKey, token, cloudConnectorSyncRunTimeout)
-		cancel()
-		if err != nil {
-			logger.Warnf(ctx, "[cloud-connector-scheduler] redis lock error (fail-closed) for %s: %v", id, err)
+		lease, ok, err := jobs.AcquireLease(ctx, s.redis, lockKey, cloudConnectorSyncRunTimeout, jobs.LockOptions{
+			JobName:        "cloud-connector:" + id,
+			Policy:         jobs.LockFailClosed,
+			AcquireTimeout: cloudConnectorRedisOpTimeout,
+			ReleaseTimeout: cloudConnectorRedisOpTimeout,
+			EnableRenewal:  true,
+		})
+		if err != nil || !ok {
 			releaseLocal()
-			return nil, false
+			return nil, nil, false
 		}
-		if !ok {
-			releaseLocal()
-			return nil, false
-		}
-		return func() {
-			rctx, rcancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
-			_, _ = redislock.Release(rctx, s.redis, lockKey, token)
-			rcancel()
+		return lease.Context(), func() {
+			lease.Release()
 			releaseLocal()
 		}, true
 	}
-	return releaseLocal, true
+	return ctx, releaseLocal, true
 }

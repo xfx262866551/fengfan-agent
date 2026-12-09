@@ -10,6 +10,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/automation"
+	"github.com/Tencent/WeKnora/internal/jobs"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/redis/go-redis/v9"
@@ -183,18 +184,18 @@ func (s *AgentWorkflowScheduler) Tick(ctx context.Context, now time.Time) int {
 		}
 
 		// Multi-replica Redis distributed slot lock (slot = workflow_id + nextDue).
-		// Fail closed on Redis errors so transient blips do not cause every replica to double-fire.
+		// Fail closed on Redis errors and keep slot key until expiry so peer replicas never double-fire.
 		if s.redisClient != nil {
 			lockKey := fmt.Sprintf("weknora:workflow:cron:%s:%d", def.ID, nextDue.Unix())
-			ok, lockErr := s.redisClient.SetNX(ctx, lockKey, "1", workflowCronLockTTL).Result()
-			if lockErr != nil {
-				logger.Warnf(ctx, "[AgentWorkflowScheduler] acquire redis cron lock failed (fail-closed): workflow=%s err=%v",
-					def.ID, lockErr)
+			lease, ok, lockErr := jobs.AcquireLease(ctx, s.redisClient, lockKey, workflowCronLockTTL, jobs.LockOptions{
+				JobName:         "agent-workflow-cron",
+				Policy:          jobs.LockFailClosed,
+				KeepUntilExpiry: true,
+			})
+			if lockErr != nil || !ok {
 				continue
 			}
-			if !ok {
-				continue
-			}
+			lease.Release() // KeepUntilExpiry retains slot key in Redis while freeing local cancel resources.
 		}
 
 		actorID := def.EffectivePublisher()

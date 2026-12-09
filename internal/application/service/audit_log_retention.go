@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/config"
+	"github.com/Tencent/WeKnora/internal/jobs"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/runtime"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
-	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -60,13 +60,6 @@ const (
 	auditLogPurgeLockKey      = "weknora:audit_retention:lock"
 	auditLogPurgeLockTTL      = 5 * time.Minute
 )
-
-var releaseRedisLockScript = redis.NewScript(`
-if redis.call("GET", KEYS[1]) == ARGV[1] then
-	return redis.call("DEL", KEYS[1])
-end
-return 0
-`)
 
 // WithRedisClient attaches an optional Redis client so multi-replica deployments
 // coordinate daily retention sweeps via a distributed lease lock.
@@ -186,40 +179,36 @@ func (r *AuditLogRetentionRunner) runOnce() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	if r.redis != nil {
-		token := uuid.NewString()
-		acquired, lockErr := r.redis.SetNX(ctx, auditLogPurgeLockKey, token, auditLogPurgeLockTTL).Result()
-		if lockErr != nil {
-			logger.Warnf(ctx, "[audit-retention] acquire redis lock failed (skipping sweep): %v", lockErr)
-			return
-		}
-		if !acquired {
-			logger.Debugf(ctx, "[audit-retention] sweep skipped: lock held by peer replica")
-			return
-		}
-		defer func() {
-			relCtx, relCancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer relCancel()
-			_ = releaseRedisLockScript.Run(relCtx, r.redis, []string{auditLogPurgeLockKey}, token).Err()
-		}()
-	}
-
-	deleted, err := r.svc.Purge(ctx, r.retentionDays)
-	if err != nil {
-		logger.Warnf(ctx,
-			"[audit-retention] sweep failed: retention_days=%d err=%v",
-			r.retentionDays, err)
-		return
-	}
-	if deleted > 0 {
-		logger.Infof(ctx,
-			"[audit-retention] sweep complete: deleted=%d retention_days=%d",
-			deleted, r.retentionDays)
-	} else {
-		logger.Debugf(ctx,
-			"[audit-retention] sweep complete: deleted=0 retention_days=%d",
-			r.retentionDays)
-	}
+	_, _ = jobs.TryRunLocked(
+		ctx,
+		r.redis,
+		auditLogPurgeLockKey,
+		auditLogPurgeLockTTL,
+		jobs.LockOptions{
+			JobName:       "audit-retention",
+			Policy:        jobs.LockFailClosed,
+			EnableRenewal: true,
+		},
+		func(lockCtx context.Context) error {
+			deleted, err := r.svc.Purge(lockCtx, r.retentionDays)
+			if err != nil {
+				logger.Warnf(lockCtx,
+					"[audit-retention] sweep failed: retention_days=%d err=%v",
+					r.retentionDays, err)
+				return err
+			}
+			if deleted > 0 {
+				logger.Infof(lockCtx,
+					"[audit-retention] sweep complete: deleted=%d retention_days=%d",
+					deleted, r.retentionDays)
+			} else {
+				logger.Debugf(lockCtx,
+					"[audit-retention] sweep complete: deleted=0 retention_days=%d",
+					r.retentionDays)
+			}
+			return nil
+		},
+	)
 }
 
 // RetentionDays returns the configured audit retention period in days.

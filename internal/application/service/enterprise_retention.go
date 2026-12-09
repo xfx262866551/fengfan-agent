@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Tencent/WeKnora/internal/common/redislock"
+	"github.com/Tencent/WeKnora/internal/jobs"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/runtime"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -164,86 +164,77 @@ const enterpriseRetentionLockKey = "weknora:enterprise_retention:sweep_lock"
 // runOnce performs one sweep of all retention stores. Errors are WARN, not ERROR:
 // the rows simply wait one more day.
 func (r *EnterpriseRetentionRunner) runOnce() {
-	if r.rdb != nil {
-		lockToken, tokErr := redislock.NewToken()
-		if tokErr != nil {
-			logger.Warnf(context.Background(), "[enterprise-retention] redis lock token error (fail-closed): %v", tokErr)
-			return
-		}
-		lockCtx, lockCancel := context.WithTimeout(context.Background(), 2*time.Second)
-		ok, err := redislock.TryAcquire(lockCtx, r.rdb, enterpriseRetentionLockKey, lockToken, 10*time.Minute)
-		lockCancel()
-		if err != nil {
-			logger.Warnf(context.Background(), "[enterprise-retention] redis lock error (fail-closed): %v", err)
-			return
-		}
-		if !ok {
-			return
-		}
-		defer func() {
-			relCtx, relCancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_, _ = redislock.Release(relCtx, r.rdb, enterpriseRetentionLockKey, lockToken)
-			relCancel()
-		}()
-	}
-
-	runPhase := func(fn func(ctx context.Context)) {
-		ctx, cancel := context.WithTimeout(context.Background(), enterpriseRetentionRunTimeout)
-		defer cancel()
-		fn(ctx)
-	}
-
-	runPhase(func(ctx context.Context) {
-		if deleted, err := r.sessions.RetentionSweep(ctx, SessionHistoryRetentionDays); err != nil {
-			logger.Warnf(ctx,
-				"[enterprise-retention] session history sweep failed: days=%d err=%v",
-				SessionHistoryRetentionDays, err)
-		} else {
-			logger.Infof(ctx,
-				"[enterprise-retention] session history sweep done: days=%d deleted=%d",
-				SessionHistoryRetentionDays, deleted)
-		}
-	})
-
-	if r.ephemeral != nil {
-		runPhase(func(ctx context.Context) {
-			if deleted, err := r.ephemeral.SweepExpired(ctx); err != nil {
-				logger.Warnf(ctx, "[enterprise-retention] ephemeral files sweep failed: err=%v", err)
-			} else if deleted > 0 {
-				logger.Infof(ctx, "[enterprise-retention] ephemeral files sweep done: deleted=%d", deleted)
+	_, _ = jobs.TryRunLocked(
+		context.Background(),
+		r.rdb,
+		enterpriseRetentionLockKey,
+		10*time.Minute,
+		jobs.LockOptions{
+			JobName:       "enterprise-retention",
+			Policy:        jobs.LockFailClosed,
+			EnableRenewal: true,
+		},
+		func(lockCtx context.Context) error {
+			runPhase := func(fn func(ctx context.Context)) {
+				ctx, cancel := context.WithTimeout(lockCtx, enterpriseRetentionRunTimeout)
+				defer cancel()
+				fn(ctx)
 			}
-		})
-	}
 
-	if r.requests != nil {
-		runPhase(func(ctx context.Context) {
-			if expired, err := r.requests.ExpireSweep(ctx, time.Now()); err != nil {
-				logger.Warnf(ctx, "[enterprise-retention] access grant expiry sweep failed: err=%v", err)
-			} else if expired > 0 {
-				logger.Infof(ctx, "[enterprise-retention] access grant expiry sweep done: expired=%d", expired)
-			}
-		})
-	}
+			runPhase(func(ctx context.Context) {
+				if deleted, err := r.sessions.RetentionSweep(ctx, SessionHistoryRetentionDays); err != nil {
+					logger.Warnf(ctx,
+						"[enterprise-retention] session history sweep failed: days=%d err=%v",
+						SessionHistoryRetentionDays, err)
+				} else {
+					logger.Infof(ctx,
+						"[enterprise-retention] session history sweep done: days=%d deleted=%d",
+						SessionHistoryRetentionDays, deleted)
+				}
+			})
 
-	// 借调/分享授权到期主动结算（任务165/A56）。
-	if r.grants != nil {
-		runPhase(func(ctx context.Context) {
-			if expired, err := r.grants.SettleExpiredGrants(ctx); err != nil {
-				logger.Warnf(ctx, "[enterprise-retention] borrow grant expiry sweep failed: err=%v", err)
-			} else if expired > 0 {
-				logger.Infof(ctx, "[enterprise-retention] borrow grant expiry sweep done: expired=%d", expired)
+			if r.ephemeral != nil {
+				runPhase(func(ctx context.Context) {
+					if deleted, err := r.ephemeral.SweepExpired(ctx); err != nil {
+						logger.Warnf(ctx, "[enterprise-retention] ephemeral files sweep failed: err=%v", err)
+					} else if deleted > 0 {
+						logger.Infof(ctx, "[enterprise-retention] ephemeral files sweep done: deleted=%d", deleted)
+					}
+				})
 			}
-		})
-	}
 
-	// 工单 #29：每日清理已吊销或已过期超过 7 天的认证令牌。
-	if r.authTokens != nil {
-		runPhase(func(ctx context.Context) {
-			if deleted, err := r.authTokens.CleanupExpiredAuthTokens(ctx); err != nil {
-				logger.Warnf(ctx, "[enterprise-retention] auth token cleanup failed: err=%v", err)
-			} else if deleted > 0 {
-				logger.Infof(ctx, "[enterprise-retention] auth token cleanup done: deleted=%d", deleted)
+			if r.requests != nil {
+				runPhase(func(ctx context.Context) {
+					if expired, err := r.requests.ExpireSweep(ctx, time.Now()); err != nil {
+						logger.Warnf(ctx, "[enterprise-retention] access grant expiry sweep failed: err=%v", err)
+					} else if expired > 0 {
+						logger.Infof(ctx, "[enterprise-retention] access grant expiry sweep done: expired=%d", expired)
+					}
+				})
 			}
-		})
-	}
+
+			// 借调/分享授权到期主动结算（任务165/A56）。
+			if r.grants != nil {
+				runPhase(func(ctx context.Context) {
+					if expired, err := r.grants.SettleExpiredGrants(ctx); err != nil {
+						logger.Warnf(ctx, "[enterprise-retention] borrow grant expiry sweep failed: err=%v", err)
+					} else if expired > 0 {
+						logger.Infof(ctx, "[enterprise-retention] borrow grant expiry sweep done: expired=%d", expired)
+					}
+				})
+			}
+
+			// 工单 #29：每日清理已吊销或已过期超过 7 天的认证令牌。
+			if r.authTokens != nil {
+				runPhase(func(ctx context.Context) {
+					if deleted, err := r.authTokens.CleanupExpiredAuthTokens(ctx); err != nil {
+						logger.Warnf(ctx, "[enterprise-retention] auth token cleanup failed: err=%v", err)
+					} else if deleted > 0 {
+						logger.Infof(ctx, "[enterprise-retention] auth token cleanup done: deleted=%d", deleted)
+					}
+				})
+			}
+			return nil
+		},
+	)
 }
