@@ -45,7 +45,9 @@ type EnterpriseRetentionRunner struct {
 	grants grantExpirySettler
 	// authTokens 是工单 #29 新增的过期/吊销令牌清理可选装配项。
 	authTokens AuthTokenExpiryCleaner
-	rdb        *redis.Client
+	// logPartitions 是 P2-05 的月度日志归档分区预建与过期清理器。
+	logPartitions *LogPartitionManager
+	rdb           *redis.Client
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -95,6 +97,14 @@ func (r *EnterpriseRetentionRunner) SetAuthTokenCleaner(c AuthTokenExpiryCleaner
 		return
 	}
 	r.authTokens = c
+}
+
+// SetLogPartitionManager wires monthly log partition pre-creation and expiry drops (P2-05).
+func (r *EnterpriseRetentionRunner) SetLogPartitionManager(m *LogPartitionManager) {
+	if r == nil {
+		return
+	}
+	r.logPartitions = m
 }
 
 // WithRedisClient injects an optional Redis client to serialize sweeps across replicas.
@@ -231,6 +241,17 @@ func (r *EnterpriseRetentionRunner) runOnce() {
 						logger.Warnf(ctx, "[enterprise-retention] auth token cleanup failed: err=%v", err)
 					} else if deleted > 0 {
 						logger.Infof(ctx, "[enterprise-retention] auth token cleanup done: deleted=%d", deleted)
+					}
+				})
+			}
+
+			// P2-05：每日预建当月/下月日志归档分区并按保留月数 O(1) 清理过期分区。
+			if r.logPartitions != nil {
+				runPhase(func(ctx context.Context) {
+					if ensured, err := r.logPartitions.EnsureUpcomingPartitions(ctx); err != nil {
+						logger.Warnf(ctx, "[enterprise-retention] log partition maintenance failed: err=%v", err)
+					} else if len(ensured) > 0 {
+						logger.Infof(ctx, "[enterprise-retention] log partitions ensured: count=%d", len(ensured))
 					}
 				})
 			}

@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/common"
 	"github.com/Tencent/WeKnora/internal/types"
 	"gorm.io/gorm"
 )
@@ -68,7 +68,7 @@ func (r *EvalS2Repository) RecoverInterruptedRuns(ctx context.Context) error {
 	now := time.Now().UTC()
 	q := r.db.WithContext(ctx).Model(&types.EvalDeepRun{}).
 		Where("status = ?", types.EvalRunRunning)
-	if strings.TrimSpace(os.Getenv("REDIS_ADDR")) != "" {
+	if common.ParseRedisClientConfigFromEnv().Enabled() {
 		q = q.Where("created_at < ?", now.Add(-15*time.Minute))
 	}
 	return q.Updates(map[string]any{

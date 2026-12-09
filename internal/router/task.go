@@ -72,27 +72,33 @@ func readRedisOpTimeoutMs() int {
 	return defaultRedisOpTimeoutMs
 }
 
-func getAsynqRedisClientOpt() *asynq.RedisClientOpt {
-	db := 0
-	if dbStr := os.Getenv("REDIS_DB"); dbStr != "" {
-		if parsed, err := strconv.Atoi(dbStr); err == nil {
-			db = parsed
+func getAsynqRedisClientOpt() asynq.RedisConnOpt {
+	cfg := common.ParseRedisClientConfigFromEnv()
+	timeoutMs := readRedisOpTimeoutMs()
+	if cfg.IsSentinel() {
+		return &asynq.RedisFailoverClientOpt{
+			MasterName:       cfg.MasterName,
+			SentinelAddrs:    cfg.SentinelAddrs,
+			SentinelUsername: cfg.SentinelUsername,
+			SentinelPassword: cfg.SentinelPassword,
+			Username:         cfg.Username,
+			Password:         cfg.Password,
+			DB:               cfg.DB,
+			TLSConfig:        cfg.TLSConfig,
 		}
 	}
-	timeoutMs := readRedisOpTimeoutMs()
-	opt := &asynq.RedisClientOpt{
-		Addr:        os.Getenv("REDIS_ADDR"),
-		Username:    os.Getenv("REDIS_USERNAME"),
-		Password:    os.Getenv("REDIS_PASSWORD"),
+	return &asynq.RedisClientOpt{
+		Addr:        cfg.Addr,
+		Username:    cfg.Username,
+		Password:    cfg.Password,
 		ReadTimeout: time.Duration(timeoutMs) * time.Millisecond,
 		// Writes are typically more sensitive to congestion than reads
 		// (RESP pipelining, BRPOPLPUSH on Asynq dequeue), so we keep
 		// WriteTimeout slightly larger to absorb head-of-line stalls.
 		WriteTimeout: time.Duration(timeoutMs*2) * time.Millisecond,
-		DB:           db,
-		TLSConfig:    common.RedisTLSConfig(),
+		DB:           cfg.DB,
+		TLSConfig:    cfg.TLSConfig,
 	}
-	return opt
 }
 
 func NewAsyncqClient() (*asynq.Client, error) {

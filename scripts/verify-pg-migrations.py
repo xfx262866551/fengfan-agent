@@ -212,6 +212,56 @@ def main() -> int:
         if brin_count != 5:
             raise AssertionError(f"expected 5 P2 BRIN indexes, found {brin_count}")
 
+        # Verify P2-05 (000195) monthly log partitioning policies & timezone-invariant PL/pgSQL helpers
+        pol_count = int(
+            runner.run_sql(
+                temp_db,
+                "SELECT count(*) FROM public.log_partition_policies;",
+            )
+        )
+        if pol_count != 5:
+            raise AssertionError(f"expected 5 log_partition_policies rows, found {pol_count}")
+
+        for tz_name, target_date, exp_suffix, exp_start, exp_end in (
+            ("Asia/Shanghai", "2026-10-15", "y2026m10", "2026-10-01 00:00:00+00", "2026-11-01 00:00:00+00"),
+            ("America/New_York", "2026-11-15", "y2026m11", "2026-11-01 00:00:00+00", "2026-12-01 00:00:00+00"),
+            ("UTC", "2026-12-15", "y2026m12", "2026-12-01 00:00:00+00", "2027-01-01 00:00:00+00"),
+        ):
+            expected_part = f"audit_logs_monthly_archive_{exp_suffix}"
+            part_name = runner.run_sql(
+                temp_db,
+                f"SET TIME ZONE '{tz_name}'; "
+                f"SELECT public.ensure_log_monthly_partition('audit_logs_monthly_archive', DATE '{target_date}');",
+            )
+            if part_name != expected_part:
+                raise AssertionError(f"unexpected monthly partition name under TZ={tz_name}: {part_name!r}")
+
+            part_bound = runner.run_sql(
+                temp_db,
+                "SET TIME ZONE 'UTC'; "
+                "SELECT pg_get_expr(c.relpartbound, c.oid) FROM pg_inherits i "
+                "JOIN pg_class p ON p.oid = i.inhparent "
+                "JOIN pg_class c ON c.oid = i.inhrelid "
+                "WHERE p.relname = 'audit_logs_monthly_archive' "
+                f"AND c.relname = '{expected_part}';",
+            )
+            if exp_start not in part_bound or exp_end not in part_bound:
+                raise AssertionError(f"monthly partition {expected_part} bounds drifted under TZ={tz_name}: {part_bound!r}")
+
+        # Verify expired monthly partition O(1) drop helper
+        runner.run_sql(
+            temp_db,
+            "SELECT public.ensure_log_monthly_partition('audit_logs_monthly_archive', DATE '2020-01-01');",
+        )
+        dropped_cnt = int(
+            runner.run_sql(
+                temp_db,
+                "SELECT public.drop_expired_log_monthly_partitions('audit_logs_monthly_archive', 24);",
+            )
+        )
+        if dropped_cnt < 1:
+            raise AssertionError(f"expected expired 2020-01 partition to be dropped, got {dropped_cnt}")
+
         # Verify BM25 index works on BIGINT embeddings.id
         runner.run_sql(
             temp_db,
@@ -239,6 +289,20 @@ def main() -> int:
             )
             if brin_after < 5:
                 raise AssertionError(f"re-applying {latest_up.name} left only {brin_after} BRIN indexes")
+            pol_after = int(
+                runner.run_sql(
+                    temp_db,
+                    "SELECT count(*) FROM public.log_partition_policies;",
+                )
+            )
+            if pol_after != 5:
+                raise AssertionError(f"re-applying {latest_up.name} left {pol_after} log_partition_policies")
+            fn_after = runner.run_sql(
+                temp_db,
+                "SELECT public.ensure_log_monthly_partition('audit_logs_monthly_archive', DATE '2026-12-01');",
+            )
+            if fn_after != "audit_logs_monthly_archive_y2026m12":
+                raise AssertionError(f"re-applying {latest_up.name} broke ensure_log_monthly_partition: {fn_after!r}")
 
         elapsed = time.perf_counter() - t0
         print(

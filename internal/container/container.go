@@ -167,8 +167,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(docparser.NewImageResolver))
 	must(container.Provide(initOllamaService))
 	must(container.Provide(initNeo4jClient))
-	must(container.Provide(func(cleaner interfaces.ResourceCleaner) (interfaces.StreamManager, error) {
-		mgr, err := stream.NewStreamManager()
+	must(container.Provide(func(cleaner interfaces.ResourceCleaner, rdb *redis.Client) (interfaces.StreamManager, error) {
+		mgr, err := stream.NewStreamManagerWithRedis(rdb)
 		if err != nil {
 			return nil, err
 		}
@@ -638,7 +638,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewSandboxDesktopService))
 
 	logger.Debugf(ctx, "[Container] Registering task enqueuer...")
-	redisAvailable := os.Getenv("REDIS_ADDR") != ""
+	redisAvailable := common.ParseRedisClientConfigFromEnv().Enabled()
 	if redisAvailable {
 		must(container.Provide(func(cleaner interfaces.ResourceCleaner) (*asynq.Client, error) {
 			client, err := router.NewAsyncqClient()
@@ -2298,31 +2298,19 @@ func registerLiteModelConcurrencyLimiter(ss interfaces.SystemSettingService) {
 }
 
 func initRedisClient(cleaner interfaces.ResourceCleaner) (*redis.Client, error) {
-	redisAddr := os.Getenv("REDIS_ADDR")
-	if redisAddr == "" {
-		logger.Infof(context.Background(), "[Redis] No REDIS_ADDR configured, Redis disabled (Lite mode)")
+	cfg := common.ParseRedisClientConfigFromEnv()
+	if !cfg.Enabled() {
+		logger.Infof(context.Background(), "[Redis] No REDIS_ADDR or REDIS_SENTINEL_ADDRS configured, Redis disabled (Lite mode)")
 		return nil, nil
 	}
-	db, err := strconv.Atoi(os.Getenv("REDIS_DB"))
+	client, err := common.NewRedisClientFromEnv(context.Background())
 	if err != nil {
-		db = 0
-	}
-
-	client := redis.NewClient(&redis.Options{
-		Addr:      redisAddr,
-		Username:  os.Getenv("REDIS_USERNAME"),
-		Password:  os.Getenv("REDIS_PASSWORD"),
-		DB:        db,
-		TLSConfig: common.RedisTLSConfig(),
-	})
-
-	_, err = client.Ping(context.Background()).Result()
-	if err != nil {
-		_ = client.Close()
 		return nil, fmt.Errorf("连接Redis失败: %w", err)
 	}
+	if cfg.IsSentinel() {
+		logger.Infof(context.Background(), "[Redis] Connected via Sentinel HA (master=%s, sentinels=%d)", cfg.MasterName, len(cfg.SentinelAddrs))
+	}
 	registerFinalStageCleanup(cleaner, "Redis", client.Close)
-
 	return client, nil
 }
 
@@ -3880,8 +3868,9 @@ func startEnterpriseRetention(
 	rdb *redis.Client,
 	cleaner interfaces.ResourceCleaner,
 ) {
-	// #29：挂载已吊销/过期认证令牌每日清理器，并注入 Redis 分布式锁防多副本并发清扫。
+	// #29 + P2-05：挂载已吊销/过期认证令牌每日清理器、月度日志归档分区维护器与 Redis 分布式锁。
 	runner.SetAuthTokenCleaner(service.NewAuthTokenCleaner(db))
+	runner.SetLogPartitionManager(service.NewLogPartitionManager(db))
 	runner.WithRedisClient(rdb)
 	if !appruntime.ActiveProcessRole().RunSchedulers() {
 		return

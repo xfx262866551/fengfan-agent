@@ -28,6 +28,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/authrevocation"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/logger"
+	appruntime "github.com/Tencent/WeKnora/internal/runtime"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
@@ -156,6 +157,22 @@ func ValidateProductionSecrets(ginMode, rawJWTSecret, rawAESKey string) error {
 	); err != nil {
 		return err
 	}
+	activeRole := appruntime.ActiveProcessRole()
+	effectiveRole := string(activeRole)
+	if activeRole == "" || activeRole == appruntime.RoleAll {
+		if envRole := strings.TrimSpace(os.Getenv("WEKNORA_ROLE")); envRole != "" {
+			effectiveRole = envRole
+		}
+	}
+	if err := ValidateProductionMultiReplicaStorage(
+		ginMode,
+		os.Getenv("STORAGE_TYPE"),
+		effectiveRole,
+		os.Getenv("WEKNORA_MULTI_REPLICA"),
+		os.Getenv("WEKNORA_ALLOW_LOCAL_STORAGE_MULTI_REPLICA"),
+	); err != nil {
+		return err
+	}
 	return ValidateProductionInternalServiceAuth(
 		ginMode,
 		os.Getenv("GRPC_AUTH_TOKEN"),
@@ -238,6 +255,37 @@ func isWeakOrDefaultMinIOCredential(raw string) bool {
 	}
 	lower := strings.ToLower(trimmed)
 	return lower == "minioadmin" || strings.Contains(lower, "changeme") || strings.Contains(lower, "your-minio")
+}
+
+// ValidateProductionMultiReplicaStorage blocks STORAGE_TYPE=local (or unset) when running in
+// production release mode under multi-replica or split-role topologies (WEKNORA_MULTI_REPLICA=true
+// or WEKNORA_ROLE in api/worker/scheduler), unless explicitly overridden via
+// WEKNORA_ALLOW_LOCAL_STORAGE_MULTI_REPLICA=true (e.g., ReadWriteMany NFS/CephFS PVC).
+func ValidateProductionMultiReplicaStorage(
+	ginMode, storageType, role, multiReplica, allowLocalOverride string,
+) error {
+	if !strings.EqualFold(strings.TrimSpace(ginMode), "release") {
+		return nil
+	}
+	if strings.EqualFold(strings.TrimSpace(allowLocalOverride), "true") {
+		return nil
+	}
+	normRole := strings.ToLower(strings.TrimSpace(role))
+	isSplitRole := normRole == "api" || normRole == "worker" || normRole == "scheduler"
+	isMultiReplica := strings.EqualFold(strings.TrimSpace(multiReplica), "true") || isSplitRole
+	if !isMultiReplica {
+		return nil
+	}
+	normStorage := strings.ToLower(strings.TrimSpace(storageType))
+	if normStorage == "" || normStorage == "local" {
+		return fmt.Errorf(
+			"STORAGE_TYPE=local is forbidden in multi-replica/split-role production mode "+
+				"(WEKNORA_ROLE=%q, WEKNORA_MULTI_REPLICA=%q): configure shared object storage "+
+				"(s3/minio/cos/oss/tos) or set WEKNORA_ALLOW_LOCAL_STORAGE_MULTI_REPLICA=true for RWX volumes",
+			role, multiReplica,
+		)
+	}
+	return nil
 }
 
 // resolveJwtSecretFromEnv 解析当前 JWT 签名密钥：

@@ -91,6 +91,8 @@ var versionedSQLiteTables = []string{
 	// 000094 Stage C cloud connectors & document ACL (versioned 000190, 任务218)
 	"cloud_knowledge_connectors",
 	"kb_document_acl_rules",
+	// 000099 P2-05 monthly log partition policies (versioned 000195)
+	"log_partition_policies",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -172,8 +174,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 阶段14 任务218-219 新增 000094_cloud_connectors_and_mcp_governance → 93 升到 94。
 // 阶段15 任务221 新增 000095_audit_20261207_schema_hardening → 94 升到 95。
 // 阶段16 任务229 新增 000096_prod_readiness_schema_and_indexes → 95 升到 96。
-// 生产上线审计 新增 000097_prod_audit_schema_fixes、P2 扩容新增 000098_p2_scale_log_indexes → 升到 98。
-const expectedSQLiteMigrationVersion = 98
+// 生产上线审计 新增 000097_prod_audit_schema_fixes、P2 扩容新增 000098_p2_scale_log_indexes、P2-05 新增 000099_p2_log_monthly_partitions → 升到 99。
+const expectedSQLiteMigrationVersion = 99
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

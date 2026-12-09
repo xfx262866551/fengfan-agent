@@ -18,12 +18,35 @@ var ErrLiveRunExists = errors.New("session already has a live run")
 
 // RedisStreamManager implements StreamManager using Redis Lists for append-only event streaming
 type RedisStreamManager struct {
-	client *redis.Client
-	ttl    time.Duration // TTL for stream data in Redis
-	prefix string        // Redis key prefix
+	client     *redis.Client
+	ownsClient bool
+	ttl        time.Duration // TTL for stream data in Redis
+	prefix     string        // Redis key prefix
 }
 
-// NewRedisStreamManager creates a new Redis-based stream manager
+// NewRedisStreamManagerWithClient builds a RedisStreamManager reusing a shared
+// process-wide *redis.Client connection pool (Close will NOT close the shared client).
+func NewRedisStreamManagerWithClient(
+	client *redis.Client, prefix string, ttl time.Duration,
+) (*RedisStreamManager, error) {
+	if client == nil {
+		return nil, errors.New("redis client is required")
+	}
+	if ttl == 0 {
+		ttl = 24 * time.Hour
+	}
+	if prefix == "" {
+		prefix = "stream:events"
+	}
+	return &RedisStreamManager{
+		client:     client,
+		ownsClient: false,
+		ttl:        ttl,
+		prefix:     prefix,
+	}, nil
+}
+
+// NewRedisStreamManager creates a new Redis-based stream manager with its own connection pool.
 func NewRedisStreamManager(redisAddr, redisUsername, redisPassword string,
 	redisDB int, prefix string, ttl time.Duration,
 ) (*RedisStreamManager, error) {
@@ -42,19 +65,13 @@ func NewRedisStreamManager(redisAddr, redisUsername, redisPassword string,
 		return nil, fmt.Errorf("failed to connect to Redis: %w", err)
 	}
 
-	if ttl == 0 {
-		ttl = 24 * time.Hour // Default TTL: 24 hours
+	mgr, err := NewRedisStreamManagerWithClient(client, prefix, ttl)
+	if err != nil {
+		_ = client.Close()
+		return nil, err
 	}
-
-	if prefix == "" {
-		prefix = "stream:events" // Default prefix
-	}
-
-	return &RedisStreamManager{
-		client: client,
-		ttl:    ttl,
-		prefix: prefix,
-	}, nil
+	mgr.ownsClient = true
+	return mgr, nil
 }
 
 // buildKey builds the Redis key for event list
@@ -592,8 +609,12 @@ func (r *RedisStreamManager) DropMessageStreams(
 	return nil
 }
 
-// Close closes the Redis connection
+// Close closes the underlying Redis client only when owned by this manager.
+// Shared clients injected via NewRedisStreamManagerWithClient are closed by the DI container.
 func (r *RedisStreamManager) Close() error {
+	if r == nil || !r.ownsClient || r.client == nil {
+		return nil
+	}
 	return r.client.Close()
 }
 
