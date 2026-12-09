@@ -84,6 +84,7 @@ function fixture(
     referencesDrawer: { close() {} },
     fullContent: ref(''),
     recoverPollTimer: null,
+    suggestedDebounceTimer: null,
     isImRecovering: ref(false),
     window: { removeEventListener() {} },
     SESSION_MUTATION_EVENT: 'mutation',
