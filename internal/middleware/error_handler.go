@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/i18n"
 )
 
 // ErrorHandler 是一个处理应用错误的中间件
@@ -21,12 +22,15 @@ func ErrorHandler() gin.HandlerFunc {
 
 			// 检查是否为应用错误
 			if appErr, ok := errors.IsAppError(err); ok {
-				// 返回应用错误
+				// Localise without mutating the original *AppError.
+				localMsg := i18n.LocalizeErrorMessage(
+					c.Request.Context(), appErr.Code, appErr.Message,
+				)
 				c.JSON(appErr.HTTPCode, gin.H{
 					"success": false,
 					"error": gin.H{
 						"code":    appErr.Code,
-						"message": appErr.Message,
+						"message": localMsg,
 						"details": appErr.Details,
 					},
 				})
