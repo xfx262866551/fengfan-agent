@@ -10,6 +10,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser/anydoc"
 	"github.com/Tencent/WeKnora/internal/logger"
+	appruntime "github.com/Tencent/WeKnora/internal/runtime"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -41,8 +42,14 @@ func NewAnydocReader(overrides map[string]string, fallback interfaces.DocReader)
 
 // Read converts the document carried by the request.
 func (r *AnydocReader) Read(ctx context.Context, req *types.ReadRequest) (*types.ReadResult, error) {
+	if req == nil {
+		return nil, fmt.Errorf("anydoc: nil read request")
+	}
 	if req.URL != "" && len(req.FileContent) == 0 {
 		return nil, fmt.Errorf("anydoc engine reads uploaded documents, not URLs")
+	}
+	if !appruntime.ActiveProcessRole().AllowInProcessFFIParser() {
+		return r.readAPIIsolatedFallback(ctx, req)
 	}
 
 	format, ok := anydoc.FormatForFile(req.FileType, req.FileName)
@@ -87,6 +94,34 @@ func (r *AnydocReader) Read(ctx context.Context, req *types.ReadRequest) (*types
 			"source_format":  format,
 		},
 	}, nil
+}
+
+func (r *AnydocReader) readAPIIsolatedFallback(ctx context.Context, req *types.ReadRequest) (*types.ReadResult, error) {
+	if req == nil {
+		return nil, fmt.Errorf("anydoc: nil read request")
+	}
+	if !r.canFallback() {
+		return nil, fmt.Errorf("in-process anydoc FFI parser is isolated off api role for %q and no remote docreader fallback is configured", req.FileName)
+	}
+	fallbackReq := *req
+	if strings.EqualFold(strings.TrimSpace(fallbackReq.ParserEngine), AnydocEngineName) {
+		fallbackReq.ParserEngine = BuiltinEngineName
+	}
+	result, err := r.fallback.Read(ctx, &fallbackReq)
+	if err != nil {
+		return nil, fmt.Errorf("api-role isolated docreader fallback failed for %q: %w", req.FileName, err)
+	}
+	if result == nil {
+		return nil, fmt.Errorf("api-role isolated docreader fallback returned no result for %q", req.FileName)
+	}
+	if result.Metadata == nil {
+		result.Metadata = map[string]string{}
+	}
+	if result.Metadata["parser"] == "" {
+		result.Metadata["parser"] = BuiltinEngineName
+	}
+	result.Metadata["anydoc_fallback"] = "api_role_isolation"
+	return result, nil
 }
 
 // Inspect only the ZIP directory: no media decompression or filesystem writes

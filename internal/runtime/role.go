@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
+
+	"github.com/Tencent/WeKnora/internal/utils"
 )
 
 // ProcessRole controls which subsystems a single fengfan-server binary runs.
@@ -35,6 +37,9 @@ var activeProcessRole atomic.Value // stores ProcessRole
 
 func init() {
 	activeProcessRole.Store(RoleAll)
+	utils.RegisterLocalSubprocessPolicy(func() bool {
+		return ActiveProcessRole().AllowLocalSubprocess()
+	})
 }
 
 // ParseProcessRole validates and normalizes a role string ("", "all", "api",
@@ -105,4 +110,27 @@ func (r ProcessRole) RunIMGateway() bool {
 // RunAPIRealtimeBridges reports whether this process subscribes to UI/SSE Redis Pub/Sub bridges.
 func (r ProcessRole) RunAPIRealtimeBridges() bool {
 	return r == "" || r == RoleAll || r == RoleAPI
+}
+
+// AllowInProcessFFIParser reports whether this process may invoke in-process cgo/FFI
+// heavy document converters (e.g. Rust anydoc). Stateless RoleAPI pods disable in-process
+// FFI parsing by default to isolate online HTTP/SSE availability from malformed-document
+// crashes or memory spikes, delegating to the remote DocReader service instead unless
+// WEKNORA_API_ALLOW_INPROC_ANYDOC=true is explicitly opted in.
+func (r ProcessRole) AllowInProcessFFIParser() bool {
+	if r == RoleAPI {
+		return strings.EqualFold(strings.TrimSpace(os.Getenv("WEKNORA_API_ALLOW_INPROC_ANYDOC")), "true")
+	}
+	return true
+}
+
+// AllowLocalSubprocess reports whether this process may spawn local child subprocesses
+// (such as stdio MCP launchers or a local BrowserSkill daemon). Stateless RoleAPI pods
+// deny local subprocess spawning by default to minimize blast radius unless explicitly
+// overridden via WEKNORA_API_ALLOW_LOCAL_SUBPROCESS=true.
+func (r ProcessRole) AllowLocalSubprocess() bool {
+	if r == RoleAPI {
+		return strings.EqualFold(strings.TrimSpace(os.Getenv("WEKNORA_API_ALLOW_LOCAL_SUBPROCESS")), "true")
+	}
+	return true
 }

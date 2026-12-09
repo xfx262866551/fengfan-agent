@@ -570,9 +570,37 @@ var DangerousEnvVarPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)^(HTTP|HTTPS|ALL)_PROXY$`),  // Outbound proxy hijack
 }
 
-// ValidateStdioCommand validates the command for MCP stdio transport
-// Returns an error if the command is not in the whitelist or contains dangerous patterns
+var localSubprocessPolicyFn atomic.Value // stores func() bool
+
+// RegisterLocalSubprocessPolicy registers a process-role callback (wired by internal/runtime
+// init) so leaf security checks honor CLI --role flags without creating a package cycle.
+func RegisterLocalSubprocessPolicy(fn func() bool) {
+	if fn != nil {
+		localSubprocessPolicyFn.Store(fn)
+	}
+}
+
+func isLocalSubprocessAllowed() bool {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("WEKNORA_API_ALLOW_STDIO_MCP")), "true") {
+		return true
+	}
+	if v := localSubprocessPolicyFn.Load(); v != nil {
+		if fn, ok := v.(func() bool); ok && fn != nil {
+			return fn()
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("WEKNORA_ROLE")), "api") {
+		return strings.EqualFold(strings.TrimSpace(os.Getenv("WEKNORA_API_ALLOW_LOCAL_SUBPROCESS")), "true")
+	}
+	return true
+}
+
+// ValidateStdioCommand validates the command for MCP stdio transport.
+// Returns an error if blocked by API-role isolation, not in the allowlist, or using a path.
 func ValidateStdioCommand(command string) error {
+	if !isLocalSubprocessAllowed() {
+		return fmt.Errorf("stdio MCP subprocess execution is disabled on api role; use SSE/HTTP Streamable MCP or set WEKNORA_API_ALLOW_STDIO_MCP=true")
+	}
 	command = strings.TrimSpace(command)
 	if command == "" {
 		return fmt.Errorf("command cannot be empty")

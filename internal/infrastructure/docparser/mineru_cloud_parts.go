@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Tencent/WeKnora/internal/logger"
+	appruntime "github.com/Tencent/WeKnora/internal/runtime"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -100,13 +101,21 @@ func (c *MinerUCloudReader) readCloudPart(ctx context.Context, req *types.ReadRe
 	}, nil
 }
 
+func canUseLocalQPDF() bool {
+	if !appruntime.ActiveProcessRole().AllowLocalSubprocess() {
+		return false
+	}
+	_, err := exec.LookPath("qpdf")
+	return err == nil
+}
+
 func (c *MinerUCloudReader) readSplitPDF(ctx context.Context, req *types.ReadRequest) (*types.ReadResult, error) {
 	// Standalone/desktop deployments can still parse small PDFs without qpdf.
-	// Docker includes qpdf; other deployments need it for automatic splitting.
-	if _, err := exec.LookPath("qpdf"); err != nil {
+	// Docker includes qpdf; stateless RoleAPI pods skip local qpdf subprocesses by default.
+	if !canUseLocalQPDF() {
 		result, readErr := c.readCloudPart(ctx, req)
 		if readErr != nil && strings.Contains(strings.ToLower(readErr.Error()), "exceeds limit") {
-			return nil, fmt.Errorf("install qpdf to automatically split this large PDF: %w", readErr)
+			return nil, fmt.Errorf("install qpdf (or run on worker role) to automatically split this large PDF: %w", readErr)
 		}
 		return result, readErr
 	}

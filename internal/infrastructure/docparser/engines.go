@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser/anydoc"
+	appruntime "github.com/Tencent/WeKnora/internal/runtime"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -53,6 +54,11 @@ func init() {
 // individually and routes scanned ones through OCR/VLM, so it is the better
 // default for the one type anydoc cannot model.
 func preferAnydocWhenAvailable(fileType string) string {
+	// Arch #1b: On stateless RoleAPI pods, keep heavy office parsing out-of-process
+	// on remote DocReader rather than executing Rust anydoc cgo FFI in the API process.
+	if !appruntime.ActiveProcessRole().AllowInProcessFFIParser() {
+		return ""
+	}
 	ft := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(fileType), "."))
 	if IsSimpleFormat(ft) || ft == "pdf" {
 		return ""
@@ -141,7 +147,26 @@ func (e *anydocEngine) Description() string {
 
 func (e *anydocEngine) FileTypes(_ bool) []string { return anydoc.SupportedFileTypes() }
 
-func (e *anydocEngine) CheckAvailable(_ bool, _ map[string]string) (bool, string) {
+func isRemoteDocReaderConnected(remote interfaces.DocReader) bool {
+	if remote == nil {
+		return false
+	}
+	if conn, ok := remote.(interface{ IsConnected() bool }); ok {
+		return conn.IsConnected()
+	}
+	return true
+}
+
+func (e *anydocEngine) CheckAvailable(docreaderConnected bool, _ map[string]string) (bool, string) {
+	if !appruntime.ActiveProcessRole().AllowInProcessFFIParser() {
+		if !anydoc.Available() {
+			return false, anydoc.UnavailableReason()
+		}
+		if docreaderConnected {
+			return true, ""
+		}
+		return false, "in-process anydoc FFI is disabled on api role; connect remote DocReader service or set WEKNORA_API_ALLOW_INPROC_ANYDOC=true"
+	}
 	if anydoc.Available() {
 		return true, ""
 	}
@@ -149,6 +174,12 @@ func (e *anydocEngine) CheckAvailable(_ bool, _ map[string]string) (bool, string
 }
 
 func (e *anydocEngine) NewReader(_ context.Context, deps ReaderDeps) (interfaces.DocReader, error) {
+	if !appruntime.ActiveProcessRole().AllowInProcessFFIParser() {
+		if !isRemoteDocReaderConnected(deps.Remote) {
+			return nil, errEngineUnavailable(AnydocEngineName, "in-process anydoc FFI is disabled on api role and remote DocReader is not connected")
+		}
+		return NewAnydocReader(deps.Overrides, deps.Remote), nil
+	}
 	if !anydoc.Available() {
 		return nil, errEngineUnavailable(AnydocEngineName, anydoc.UnavailableReason())
 	}
