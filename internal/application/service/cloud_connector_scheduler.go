@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,10 +20,33 @@ const (
 	defaultCloudConnectorPollInterval = 1 * time.Minute
 	cloudConnectorSyncRunTimeout      = 5 * time.Minute
 	cloudConnectorLockKeyPrefix       = "weknora:cloud_connector:sync_lock:"
+	cloudConnectorBackoffKeyPrefix    = "weknora:cloud_connector:backoff:"
 	cloudConnectorMaxConcurrency      = 4
 	cloudConnectorBaseBackoff         = 2 * time.Minute
 	cloudConnectorMaxBackoff          = 60 * time.Minute
+	cloudConnectorBackoffTTL          = 2 * cloudConnectorMaxBackoff
+	cloudConnectorRedisOpTimeout      = 250 * time.Millisecond
+	cloudConnectorMaxLocalBackoffKeys = 1024
 )
+
+// cloudConnectorBackoffScript atomically increments consecutive failures and computes
+// exponential backoff in Unix milliseconds (well within Lua 5.1's exact 2^53 integer range).
+var cloudConnectorBackoffScript = redis.NewScript(`
+local failures = tonumber(redis.call('HINCRBY', KEYS[1], 'failures', 1))
+local nowMs = tonumber(ARGV[1])
+local baseMs = tonumber(ARGV[2])
+local maxMs = tonumber(ARGV[3])
+local ttlMs = tonumber(ARGV[4])
+local shift = failures - 1
+if shift < 0 then shift = 0 end
+if shift > 6 then shift = 6 end
+local delayMs = baseMs * (2 ^ shift)
+if delayMs > maxMs then delayMs = maxMs end
+local nextMs = nowMs + delayMs
+redis.call('HSET', KEYS[1], 'next_retry_ms', string.format('%.0f', math.floor(nextMs)))
+redis.call('PEXPIRE', KEYS[1], ttlMs)
+return {failures, math.floor(nextMs)}
+`)
 
 type cloudConnectorBackoffState struct {
 	consecutiveFailures int
@@ -185,7 +209,7 @@ func (s *CloudConnectorScheduler) RunOnce(ctx context.Context) int {
 		if !IsConnectorDue(conn, now) {
 			continue
 		}
-		if s.isInBackoff(conn.ID, now) {
+		if s.isInBackoff(ctx, conn.ID, now) {
 			continue
 		}
 		due = append(due, conn)
@@ -226,12 +250,12 @@ func (s *CloudConnectorScheduler) RunOnce(ctx context.Context) int {
 			syncErr := s.syncer.SyncConnectorScheduled(runCtx, c)
 			cancel()
 			if syncErr != nil {
-				s.recordFailureBackoff(c.ID, s.now())
+				s.recordFailureBackoff(ctx, c.ID, s.now())
 				logger.Warnf(ctx, "[cloud-connector-scheduler] sync connector %s (%s) failed: %v",
 					c.ID, c.Provider, syncErr)
 				return
 			}
-			s.clearFailureBackoff(c.ID)
+			s.clearFailureBackoff(ctx, c.ID)
 			ran.Add(1)
 		}(conn, release)
 	}
@@ -239,7 +263,66 @@ func (s *CloudConnectorScheduler) RunOnce(ctx context.Context) int {
 	return int(ran.Load())
 }
 
-func (s *CloudConnectorScheduler) isInBackoff(id string, now time.Time) bool {
+func (s *CloudConnectorScheduler) setLocalBackoffLocked(id string, st cloudConnectorBackoffState, now time.Time) {
+	if s.backoff == nil {
+		s.backoff = make(map[string]cloudConnectorBackoffState)
+	}
+	if _, exists := s.backoff[id]; !exists && len(s.backoff) >= cloudConnectorMaxLocalBackoffKeys {
+		for k, v := range s.backoff {
+			if k != id && !now.Before(v.nextRetryAt) {
+				delete(s.backoff, k)
+			}
+		}
+		if len(s.backoff) >= cloudConnectorMaxLocalBackoffKeys {
+			for k := range s.backoff {
+				if k != id {
+					delete(s.backoff, k)
+					break
+				}
+			}
+		}
+	}
+	s.backoff[id] = st
+}
+
+func (s *CloudConnectorScheduler) isInBackoff(ctx context.Context, id string, now time.Time) bool {
+	if s.redis != nil {
+		bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cloudConnectorRedisOpTimeout)
+		vals, err := s.redis.HMGet(bctx, cloudConnectorBackoffKeyPrefix+id, "failures", "next_retry_ms").Result()
+		cancel()
+		if err == nil && len(vals) == 2 {
+			if vals[0] == nil && vals[1] == nil {
+				s.backoffMu.Lock()
+				delete(s.backoff, id)
+				s.backoffMu.Unlock()
+				return false
+			}
+			if rawNext, ok := vals[1].(string); ok {
+				if nextMs, pErr := strconv.ParseInt(rawNext, 10, 64); pErr == nil {
+					var failures int
+					if rawFail, okF := vals[0].(string); okF {
+						if fVal, fErr := strconv.Atoi(rawFail); fErr == nil && fVal > 0 {
+							failures = fVal
+						}
+					}
+					s.backoffMu.Lock()
+					s.setLocalBackoffLocked(id, cloudConnectorBackoffState{
+						consecutiveFailures: failures,
+						nextRetryAt:         time.UnixMilli(nextMs),
+					}, now)
+					s.backoffMu.Unlock()
+					return now.UnixMilli() < nextMs
+				}
+			}
+		} else if err == redis.Nil {
+			s.backoffMu.Lock()
+			delete(s.backoff, id)
+			s.backoffMu.Unlock()
+			return false
+		} else if err != nil {
+			logger.Warnf(ctx, "[cloud-connector-scheduler] redis backoff read failed for %s (falling back to local): %v", id, err)
+		}
+	}
 	s.backoffMu.Lock()
 	defer s.backoffMu.Unlock()
 	if st, ok := s.backoff[id]; ok && now.Before(st.nextRetryAt) {
@@ -248,12 +331,8 @@ func (s *CloudConnectorScheduler) isInBackoff(id string, now time.Time) bool {
 	return false
 }
 
-func (s *CloudConnectorScheduler) recordFailureBackoff(id string, now time.Time) {
+func (s *CloudConnectorScheduler) recordFailureBackoff(ctx context.Context, id string, now time.Time) {
 	s.backoffMu.Lock()
-	defer s.backoffMu.Unlock()
-	if s.backoff == nil {
-		s.backoff = make(map[string]cloudConnectorBackoffState)
-	}
 	st := s.backoff[id]
 	st.consecutiveFailures++
 	shift := st.consecutiveFailures - 1
@@ -265,13 +344,49 @@ func (s *CloudConnectorScheduler) recordFailureBackoff(id string, now time.Time)
 		delay = cloudConnectorMaxBackoff
 	}
 	st.nextRetryAt = now.Add(delay)
-	s.backoff[id] = st
+	s.setLocalBackoffLocked(id, st, now)
+	s.backoffMu.Unlock()
+
+	if s.redis != nil {
+		bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cloudConnectorRedisOpTimeout)
+		res, err := cloudConnectorBackoffScript.Run(
+			bctx,
+			s.redis,
+			[]string{cloudConnectorBackoffKeyPrefix + id},
+			now.UnixMilli(),
+			cloudConnectorBaseBackoff.Milliseconds(),
+			cloudConnectorMaxBackoff.Milliseconds(),
+			cloudConnectorBackoffTTL.Milliseconds(),
+		).Int64Slice()
+		cancel()
+		if err != nil {
+			logger.Warnf(ctx, "[cloud-connector-scheduler] redis backoff write failed for %s: %v", id, err)
+			return
+		}
+		if len(res) == 2 {
+			s.backoffMu.Lock()
+			s.setLocalBackoffLocked(id, cloudConnectorBackoffState{
+				consecutiveFailures: int(res[0]),
+				nextRetryAt:         time.UnixMilli(res[1]),
+			}, now)
+			s.backoffMu.Unlock()
+		}
+	}
 }
 
-func (s *CloudConnectorScheduler) clearFailureBackoff(id string) {
+func (s *CloudConnectorScheduler) clearFailureBackoff(ctx context.Context, id string) {
 	s.backoffMu.Lock()
-	defer s.backoffMu.Unlock()
 	delete(s.backoff, id)
+	s.backoffMu.Unlock()
+
+	if s.redis != nil {
+		bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cloudConnectorRedisOpTimeout)
+		err := s.redis.Del(bctx, cloudConnectorBackoffKeyPrefix+id).Err()
+		cancel()
+		if err != nil {
+			logger.Warnf(ctx, "[cloud-connector-scheduler] redis backoff clear failed for %s: %v", id, err)
+		}
+	}
 }
 
 func (s *CloudConnectorScheduler) acquireConnectorLock(ctx context.Context, id string) (func(), bool) {

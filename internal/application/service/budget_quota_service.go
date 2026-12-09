@@ -27,6 +27,8 @@ const (
 	defaultBudgetWarnPct         = 80
 	budgetWarningHeaderCap       = 512
 	budgetInflightKeyPrefix      = "weknora:budget:inflight:"
+	budgetCacheKeyPrefix         = "weknora:budget:"
+	budgetRedisCacheOpTimeout    = 250 * time.Millisecond
 	defaultBudgetPredeductTokens = int64(4000)
 	budgetInflightTTLSec         = 600
 )
@@ -59,6 +61,49 @@ end
 redis.call('SET', KEYS[1], nextVal, 'KEEPTTL')
 return nextVal
 `)
+
+// budgetUsageSeedScript atomically seeds a scope's monthly usage into the shared
+// per-(rootID, monthKey) Redis Hash only when absent or expired, preventing stale DB
+// reads from overwriting concurrent RecordUsageDelta increments on sibling replicas.
+var budgetUsageSeedScript = redis.NewScript(`
+local curExp = tonumber(redis.call('HGET', KEYS[1], ARGV[3])) or 0
+local nowMs = tonumber(ARGV[6]) or 0
+if curExp <= nowMs then
+	redis.call('HSET', KEYS[1], ARGV[1], ARGV[4], ARGV[2], ARGV[5], ARGV[3], ARGV[7])
+	redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[8]))
+	return 1
+end
+return 0
+`)
+
+// budgetUsageDeltaScript atomically increments active (unexpired) scope entries inside
+// the shared per-(rootID, monthKey) Redis Hash in a single round-trip. Unseeded or
+// expired scopes are skipped so historical monthly DB totals are never masked.
+var budgetUsageDeltaScript = redis.NewScript(`
+local nowMs = tonumber(ARGV[1]) or 0
+local updated = 0
+local i = 2
+while i <= #ARGV do
+	local tokField = ARGV[i]
+	local costField = ARGV[i+1]
+	local expField = ARGV[i+2]
+	local dTok = ARGV[i+3]
+	local dCost = ARGV[i+4]
+	local curExp = tonumber(redis.call('HGET', KEYS[1], expField)) or 0
+	if curExp > nowMs then
+		redis.call('HINCRBY', KEYS[1], tokField, dTok)
+		redis.call('HINCRBY', KEYS[1], costField, dCost)
+		updated = updated + 1
+	end
+	i = i + 5
+end
+return updated
+`)
+
+type redisCachedQuotasEnvelope struct {
+	ExpiresAtMs int64                `json:"expires_at_ms"`
+	Rows        []*types.BudgetQuota `json:"rows"`
+}
 
 type budgetQuotaStore interface {
 	Create(ctx context.Context, row *types.BudgetQuota) error
@@ -657,6 +702,26 @@ func uintSliceContains(list []uint64, target uint64) bool {
 	return false
 }
 
+func budgetQuotasCacheKey(rootID uint64) string {
+	return budgetCacheKeyPrefix + "{" + strconv.FormatUint(rootID, 10) + "}:quotas"
+}
+
+func budgetUsageHashKey(rootID uint64, monthKey string) string {
+	return budgetCacheKeyPrefix + "{" + strconv.FormatUint(rootID, 10) + "}:usage:" + monthKey
+}
+
+func budgetUsageFields(scopeType types.BudgetScopeType, scopeID string) (tokField, costField, expField string) {
+	base := string(scopeType) + ":" + scopeID
+	return base + ":tokens", base + ":cost", base + ":exp_ms"
+}
+
+func (s *BudgetQuotaService) effectiveCacheTTL() time.Duration {
+	if s != nil && s.cacheTTL > 0 {
+		return s.cacheTTL
+	}
+	return defaultBudgetCacheTTL
+}
+
 func (s *BudgetQuotaService) invalidateRootCache(rootID uint64) {
 	if s == nil {
 		return
@@ -668,7 +733,18 @@ func (s *BudgetQuotaService) invalidateRootCache(rootID uint64) {
 			delete(s.usageCache, k)
 		}
 	}
+	rdb := s.redis
 	s.cacheMu.Unlock()
+
+	if rdb != nil && rootID != 0 {
+		monthKey, _, _ := monthWindowFor(s.now())
+		rctx, cancel := context.WithTimeout(context.Background(), budgetRedisCacheOpTimeout)
+		err := rdb.Del(rctx, budgetQuotasCacheKey(rootID), budgetUsageHashKey(rootID, monthKey)).Err()
+		cancel()
+		if err != nil {
+			logger.Warnf(context.Background(), "[budget] redis cache invalidation failed for root=%d: %v", rootID, err)
+		}
+	}
 }
 
 func (s *BudgetQuotaService) invalidateScopeAlertCache(scopeType, scopeID string) {
@@ -1110,32 +1186,108 @@ func (s *BudgetQuotaService) Delete(ctx context.Context, caller types.Caller, id
 	return nil
 }
 
+func cloneBudgetQuotas(rows []*types.BudgetQuota) []*types.BudgetQuota {
+	if len(rows) == 0 {
+		return []*types.BudgetQuota{}
+	}
+	out := make([]*types.BudgetQuota, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, cloneBudgetQuota(r))
+	}
+	return out
+}
+
 func (s *BudgetQuotaService) getEnabledQuotas(ctx context.Context, rootID uint64) ([]*types.BudgetQuota, error) {
 	if s.repo == nil || rootID == 0 {
 		return nil, nil
 	}
 	now := s.now()
+	ttl := s.effectiveCacheTTL()
 	s.cacheMu.RLock()
-	cached, ok := s.quotasCache[rootID]
+	rdb := s.redis
 	s.cacheMu.RUnlock()
-	if ok && now.Before(cached.expiresAt) {
-		return cached.rows, nil
+
+	if rdb != nil {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budgetRedisCacheOpTimeout)
+		raw, rErr := rdb.Get(rctx, budgetQuotasCacheKey(rootID)).Bytes()
+		cancel()
+		if rErr == nil {
+			var env redisCachedQuotasEnvelope
+			if jErr := json.Unmarshal(raw, &env); jErr == nil && now.UnixMilli() < env.ExpiresAtMs {
+				localCopy := cloneBudgetQuotas(env.Rows)
+				out := cloneBudgetQuotas(env.Rows)
+				s.cacheMu.Lock()
+				s.quotasCache[rootID] = cachedBudgetQuotas{
+					rows:      localCopy,
+					expiresAt: time.UnixMilli(env.ExpiresAtMs),
+				}
+				s.cacheMu.Unlock()
+				return out, nil
+			}
+			// Authoritative Redis entry expired or unreadable -> evict stale local mirror before DB reload.
+			s.cacheMu.Lock()
+			delete(s.quotasCache, rootID)
+			s.cacheMu.Unlock()
+		} else if rErr == redis.Nil {
+			// Authoritative Redis miss (e.g. peer replica invalidated) -> evict stale local mirror.
+			s.cacheMu.Lock()
+			delete(s.quotasCache, rootID)
+			s.cacheMu.Unlock()
+		} else {
+			// Transient Redis error: re-read freshest local fallback AFTER Redis fails.
+			s.cacheMu.RLock()
+			cached, ok := s.quotasCache[rootID]
+			var fallback []*types.BudgetQuota
+			if ok && now.Before(cached.expiresAt) {
+				fallback = cloneBudgetQuotas(cached.rows)
+			}
+			s.cacheMu.RUnlock()
+			if fallback != nil {
+				return fallback, nil
+			}
+		}
+	} else {
+		s.cacheMu.RLock()
+		cached, ok := s.quotasCache[rootID]
+		var hit []*types.BudgetQuota
+		if ok && now.Before(cached.expiresAt) {
+			hit = cloneBudgetQuotas(cached.rows)
+		}
+		s.cacheMu.RUnlock()
+		if hit != nil {
+			return hit, nil
+		}
 	}
+
 	rows, err := s.repo.ListEnabledByRoot(ctx, rootID)
 	if err != nil {
 		return nil, err
 	}
-	snapshot := make([]*types.BudgetQuota, 0, len(rows))
-	for _, r := range rows {
-		snapshot = append(snapshot, cloneBudgetQuota(r))
+	localCopy := cloneBudgetQuotas(rows)
+	out := cloneBudgetQuotas(rows)
+	expAt := now.Add(ttl)
+
+	var payload []byte
+	var mErr error
+	if rdb != nil {
+		payload, mErr = json.Marshal(redisCachedQuotasEnvelope{
+			ExpiresAtMs: expAt.UnixMilli(),
+			Rows:        localCopy,
+		})
 	}
 	s.cacheMu.Lock()
 	s.quotasCache[rootID] = cachedBudgetQuotas{
-		rows:      snapshot,
-		expiresAt: now.Add(s.cacheTTL),
+		rows:      localCopy,
+		expiresAt: expAt,
 	}
 	s.cacheMu.Unlock()
-	return snapshot, nil
+
+	if rdb != nil && mErr == nil {
+		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budgetRedisCacheOpTimeout)
+		_ = rdb.Set(wctx, budgetQuotasCacheKey(rootID), payload, ttl).Err()
+		cancel()
+	}
+	return out, nil
 }
 
 func (s *BudgetQuotaService) getMonthlyUsageCached(
@@ -1148,14 +1300,65 @@ func (s *BudgetQuotaService) getMonthlyUsageCached(
 		return 0, 0, nil
 	}
 	now := s.now()
+	ttl := s.effectiveCacheTTL()
 	monthKey, monthStart, monthEnd := monthWindowFor(now)
 	key := usageCacheKey{rootID: rootID, monthKey: monthKey, scopeType: scopeType, scopeID: scopeID}
 
 	s.cacheMu.RLock()
-	cached, ok := s.usageCache[key]
+	rdb := s.redis
 	s.cacheMu.RUnlock()
-	if ok && now.Before(cached.expiresAt) {
-		return cached.tokens, cached.costMicros, nil
+
+	tokField, costField, expField := budgetUsageFields(scopeType, scopeID)
+	hashKey := budgetUsageHashKey(rootID, monthKey)
+	if rdb != nil {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budgetRedisCacheOpTimeout)
+		vals, rErr := rdb.HMGet(rctx, hashKey, tokField, costField, expField).Result()
+		cancel()
+		if rErr == nil {
+			if len(vals) == 3 && vals[0] != nil && vals[1] != nil && vals[2] != nil {
+				tokStr, ok1 := vals[0].(string)
+				costStr, ok2 := vals[1].(string)
+				expStr, ok3 := vals[2].(string)
+				if ok1 && ok2 && ok3 {
+					tVal, e1 := strconv.ParseInt(tokStr, 10, 64)
+					cVal, e2 := strconv.ParseInt(costStr, 10, 64)
+					expMs, e3 := strconv.ParseInt(expStr, 10, 64)
+					if e1 == nil && e2 == nil && e3 == nil && now.UnixMilli() < expMs {
+						s.cacheMu.Lock()
+						s.usageCache[key] = cachedMonthlyUsage{
+							tokens:     tVal,
+							costMicros: cVal,
+							expiresAt:  time.UnixMilli(expMs),
+						}
+						s.cacheMu.Unlock()
+						return tVal, cVal, nil
+					}
+				}
+			}
+			// Authoritative Redis miss or expired scope -> evict stale local entry before DB reload.
+			s.cacheMu.Lock()
+			delete(s.usageCache, key)
+			s.cacheMu.Unlock()
+		} else if rErr == redis.Nil {
+			s.cacheMu.Lock()
+			delete(s.usageCache, key)
+			s.cacheMu.Unlock()
+		} else {
+			// Transient Redis error: re-read freshest local fallback AFTER Redis fails.
+			s.cacheMu.RLock()
+			cached, ok := s.usageCache[key]
+			s.cacheMu.RUnlock()
+			if ok && now.Before(cached.expiresAt) {
+				return cached.tokens, cached.costMicros, nil
+			}
+		}
+	} else {
+		s.cacheMu.RLock()
+		cached, ok := s.usageCache[key]
+		s.cacheMu.RUnlock()
+		if ok && now.Before(cached.expiresAt) {
+			return cached.tokens, cached.costMicros, nil
+		}
 	}
 
 	switch scopeType {
@@ -1182,13 +1385,32 @@ func (s *BudgetQuotaService) getMonthlyUsageCached(
 		return 0, 0, err
 	}
 
+	expAt := now.Add(ttl)
 	s.cacheMu.Lock()
 	s.usageCache[key] = cachedMonthlyUsage{
 		tokens:     tokens,
 		costMicros: costMicros,
-		expiresAt:  now.Add(s.cacheTTL),
+		expiresAt:  expAt,
 	}
 	s.cacheMu.Unlock()
+
+	if rdb != nil {
+		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budgetRedisCacheOpTimeout)
+		_ = budgetUsageSeedScript.Run(
+			wctx,
+			rdb,
+			[]string{hashKey},
+			tokField,
+			costField,
+			expField,
+			strconv.FormatInt(tokens, 10),
+			strconv.FormatInt(costMicros, 10),
+			now.UnixMilli(),
+			strconv.FormatInt(expAt.UnixMilli(), 10),
+			(2 * ttl).Milliseconds(),
+		).Err()
+		cancel()
+	}
 	return tokens, costMicros, nil
 }
 
@@ -1260,6 +1482,20 @@ func (s *BudgetQuotaService) RecordUsageDelta(row *types.LLMUsage) {
 	}
 	rdb := s.redis
 	s.cacheMu.Unlock()
+
+	if rdb != nil && (deltaTokens > 0 || deltaCost > 0) {
+		argv := make([]interface{}, 0, 1+len(targets)*5)
+		argv = append(argv, now.UnixMilli())
+		tokStr := strconv.FormatInt(deltaTokens, 10)
+		costStr := strconv.FormatInt(deltaCost, 10)
+		for _, t := range targets {
+			tf, cf, ef := budgetUsageFields(t.scopeType, t.scopeID)
+			argv = append(argv, tf, cf, ef, tokStr, costStr)
+		}
+		dctx, cancel := context.WithTimeout(context.Background(), budgetRedisCacheOpTimeout)
+		_ = budgetUsageDeltaScript.Run(dctx, rdb, []string{budgetUsageHashKey(rootID, monthKey)}, argv...).Err()
+		cancel()
+	}
 
 	if reqID != "" {
 		if reqReservation != nil {
