@@ -249,3 +249,70 @@ func TestP2Redis_CloudConnectorLocalBackoffCapNoSelfEviction(t *testing.T) {
 	assert.Equal(t, later.Add(4*time.Minute), st.nextRetryAt)
 	assert.LessOrEqual(t, size, cloudConnectorMaxLocalBackoffKeys)
 }
+
+type blockingConnectorSyncer struct {
+	started chan string
+	release chan struct{}
+}
+
+func (b *blockingConnectorSyncer) SyncConnectorScheduled(ctx context.Context, conn *types.CloudKnowledgeConnector) error {
+	select {
+	case b.started <- conn.ID:
+	default:
+	}
+	select {
+	case <-b.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestP2Redis_CloudConnectorCancelDuringInFlightBatchDoesNotDeadlock(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: gormlogger.Discard})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&types.CloudKnowledgeConnector{}))
+
+	for _, id := range []string{"conn-cancel-1", "conn-cancel-2", "conn-cancel-3"} {
+		require.NoError(t, db.Create(&types.CloudKnowledgeConnector{
+			ID:               id,
+			TenantID:         1,
+			KnowledgeBaseID:  "kb-1",
+			Provider:         types.CloudProviderFeishuDocs,
+			Name:             id,
+			Enabled:          true,
+			SyncIntervalMins: 1,
+			EncryptedConfig:  "{}",
+		}).Error)
+	}
+
+	syncer := &blockingConnectorSyncer{
+		started: make(chan string, 3),
+		release: make(chan struct{}),
+	}
+	sched := NewCloudConnectorScheduler(repository.NewCloudConnectorRepository(db), syncer, nil)
+	sched.maxConcurrency = 1
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() {
+		done <- sched.RunOnce(ctx)
+	}()
+
+	// Wait until connector 1 holds the single semaphore slot and RunOnce is blocked waiting for slot 2.
+	select {
+	case <-syncer.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first connector never started")
+	}
+	time.Sleep(25 * time.Millisecond)
+
+	// Cancel while blocked on sem: previously `break` exited only select and `<-sem` deadlocked forever.
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		close(syncer.release)
+		t.Fatal("RunOnce deadlocked on cancellation while waiting for semaphore")
+	}
+}

@@ -26,6 +26,10 @@ CREATE TABLE IF NOT EXISTS public.outbox_events (
 CREATE INDEX IF NOT EXISTS idx_outbox_events_poll
     ON public.outbox_events (status, next_retry_at);
 
+CREATE INDEX IF NOT EXISTS idx_outbox_events_processing_lease
+    ON public.outbox_events (locked_until)
+    WHERE status = 'processing';
+
 CREATE INDEX IF NOT EXISTS idx_outbox_events_aggregate
     ON public.outbox_events (aggregate_type, aggregate_id);
 

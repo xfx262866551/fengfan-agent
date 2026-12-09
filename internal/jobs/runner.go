@@ -252,6 +252,7 @@ func runLeaseRenewal(
 	defer close(done)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	lastConfirmed := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
@@ -264,8 +265,14 @@ func runLeaseRenewal(
 				if ctx.Err() != nil {
 					return
 				}
+				// Tolerate a brief transient Redis error while sufficient confirmed lease
+				// headroom remains; cancel strictly before the confirmed lease could expire.
+				if time.Since(lastConfirmed)+interval < lease {
+					logger.Warnf(context.Background(), "[jobs:%s] transient lock renewal error for %q (retrying while lease headroom remains): %v", jobName, key, err)
+					continue
+				}
 				cause := fmt.Errorf("%w: %w", redislock.ErrLockOwnershipLost, err)
-				logger.Warnf(context.Background(), "[jobs:%s] lock renewal failed for %q (canceling work): %v", jobName, key, err)
+				logger.Warnf(context.Background(), "[jobs:%s] lock renewal failed for %q near lease expiry (canceling work): %v", jobName, key, err)
 				cancelWork(cause)
 				return
 			}
@@ -275,6 +282,7 @@ func runLeaseRenewal(
 				cancelWork(cause)
 				return
 			}
+			lastConfirmed = time.Now()
 		}
 	}
 }
@@ -340,6 +348,13 @@ type PeriodicRunner struct {
 func NewPeriodicRunner(cfg PeriodicConfig) *PeriodicRunner {
 	if cfg.LockOptions.JobName == "" {
 		cfg.LockOptions.JobName = cfg.Name
+	}
+	if !isNilRedisClient(cfg.Redis) && cfg.LockKey != "" && cfg.LockLease <= 0 {
+		lease := cfg.Interval * 2
+		if lease < 30*time.Second {
+			lease = 30 * time.Second
+		}
+		cfg.LockLease = lease
 	}
 	return &PeriodicRunner{
 		cfg: cfg,

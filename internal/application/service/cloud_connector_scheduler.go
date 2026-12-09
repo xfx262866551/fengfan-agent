@@ -62,13 +62,13 @@ type CloudConnectorScheduledSyncer interface {
 
 // CloudConnectorScheduler polls enabled cloud connectors and triggers incremental sync when due.
 type CloudConnectorScheduler struct {
-	repo       *repository.CloudConnectorRepository
-	syncer     CloudConnectorScheduledSyncer
-	redis      *redis.Client
+	repo     *repository.CloudConnectorRepository
+	syncer   CloudConnectorScheduledSyncer
+	redis    *redis.Client
 	interval time.Duration
 	nowFn    func() time.Time
 
-	inFlightMu sync.Mutex
+	inFlightMu     sync.Mutex
 	inFlight       map[string]struct{}
 	backoffMu      sync.Mutex
 	backoff        map[string]cloudConnectorBackoffState
@@ -226,11 +226,15 @@ func (s *CloudConnectorScheduler) RunOnce(ctx context.Context) int {
 		wg  sync.WaitGroup
 		ran atomic.Int64
 	)
+dispatchLoop:
 	for _, conn := range due {
+		if ctx.Err() != nil {
+			break
+		}
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
-			break
+			break dispatchLoop
 		}
 		if ctx.Err() != nil {
 			<-sem

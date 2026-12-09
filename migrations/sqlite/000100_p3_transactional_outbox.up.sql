@@ -20,5 +20,6 @@ CREATE TABLE IF NOT EXISTS outbox_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_outbox_events_poll ON outbox_events (status, next_retry_at);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_processing_lease ON outbox_events (locked_until) WHERE status = 'processing';
 CREATE INDEX IF NOT EXISTS idx_outbox_events_aggregate ON outbox_events (aggregate_type, aggregate_id);
 CREATE INDEX IF NOT EXISTS idx_outbox_events_tenant_created ON outbox_events (tenant_id, created_at DESC);

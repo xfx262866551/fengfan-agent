@@ -83,6 +83,9 @@ func getAsynqRedisClientOpt() asynq.RedisConnOpt {
 			SentinelPassword: cfg.SentinelPassword,
 			Username:         cfg.Username,
 			Password:         cfg.Password,
+			ReadTimeout:      time.Duration(timeoutMs) * time.Millisecond,
+			WriteTimeout:     time.Duration(timeoutMs*2) * time.Millisecond,
+			PoolSize:         cfg.PoolSize,
 			DB:               cfg.DB,
 			TLSConfig:        cfg.TLSConfig,
 		}
@@ -96,6 +99,7 @@ func getAsynqRedisClientOpt() asynq.RedisConnOpt {
 		// (RESP pipelining, BRPOPLPUSH on Asynq dequeue), so we keep
 		// WriteTimeout slightly larger to absorb head-of-line stalls.
 		WriteTimeout: time.Duration(timeoutMs*2) * time.Millisecond,
+		PoolSize:     cfg.PoolSize,
 		DB:           cfg.DB,
 		TLSConfig:    cfg.TLSConfig,
 	}

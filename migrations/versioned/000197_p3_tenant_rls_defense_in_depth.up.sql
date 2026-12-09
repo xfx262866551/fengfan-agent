@@ -41,6 +41,15 @@ BEGIN
             RAISE NOTICE 'rls: table % does not exist, skipping', r.table_name;
             CONTINUE;
         END IF;
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_attribute
+            WHERE attrelid = to_regclass('public.' || quote_ident(r.table_name))
+              AND attname = r.tenant_column
+              AND NOT attisdropped
+        ) THEN
+            RAISE NOTICE 'rls: column %.% does not exist, skipping', r.table_name, r.tenant_column;
+            CONTINUE;
+        END IF;
         EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', r.policy_name, r.table_name);
         EXECUTE format(
             'CREATE POLICY %I ON public.%I AS PERMISSIVE FOR ALL '

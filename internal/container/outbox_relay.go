@@ -67,6 +67,8 @@ func startOutboxRelay(
 				relay.StopWithin(cleanupStepTimeout)
 				return nil
 			})
+		} else {
+			logger.Warnf(ctx, "[Outbox] Relay started without ResourceCleaner; graceful shutdown stop hook is not registered")
 		}
 		logger.Infof(ctx, "[Outbox] Relay started (role=%s)", role)
 	} else {

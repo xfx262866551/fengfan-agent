@@ -7,7 +7,9 @@ WeKnora Backend API Server Deployment and Service.
 {{- if .Values.app.enabled }}
 {{- $roleSplit := .Values.roleSplit | default dict }}
 {{- $roleSplitEnabled := $roleSplit.enabled | default false }}
-{{- $accessModes := ((.Values.dataFiles | default dict).persistence | default dict).accessModes | default (list "ReadWriteOnce") }}
+{{- $dataFilesPersistence := (.Values.dataFiles | default dict).persistence | default dict }}
+{{- $dataFilesPersistenceEnabled := $dataFilesPersistence.enabled | default false }}
+{{- $accessModes := $dataFilesPersistence.accessModes | default (list "ReadWriteOnce") }}
 {{- include "weknora.roleSplit.validateStorage" . }}
 apiVersion: apps/v1
 kind: Deployment
@@ -24,7 +26,7 @@ spec:
   strategy:
     {{- $strategy := .Values.app.strategy | default dict }}
     {{- $defaultStrategyType := "RollingUpdate" }}
-    {{- if and .Values.dataFiles.persistence.enabled (not (has "ReadWriteMany" $accessModes)) }}
+    {{- if and $dataFilesPersistenceEnabled (not (has "ReadWriteMany" $accessModes)) }}
     {{- $defaultStrategyType = "Recreate" }}
     {{- end }}
     {{- $strategyType := $strategy.type | default $defaultStrategyType }}
@@ -92,9 +94,9 @@ spec:
           {{- end }}
       volumes:
         - name: data-files
-          {{- if .Values.dataFiles.persistence.enabled }}
+          {{- if $dataFilesPersistenceEnabled }}
           persistentVolumeClaim:
-            claimName: {{ .Values.dataFiles.persistence.existingClaim | default (printf "%s-data-files" (include "weknora.fullname" .)) }}
+            claimName: {{ $dataFilesPersistence.existingClaim | default (printf "%s-data-files" (include "weknora.fullname" .)) }}
           {{- else }}
           emptyDir: {}
           {{- end }}

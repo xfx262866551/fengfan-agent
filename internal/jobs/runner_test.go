@@ -228,3 +228,26 @@ func TestPeriodicRunner_LifecycleAndGracefulStop(t *testing.T) {
 	time.Sleep(40 * time.Millisecond)
 	assert.Equal(t, afterStop, count.Load(), "runner must not execute after StopWithin")
 }
+
+func TestPeriodicRunner_DefaultsLockLeaseWhenOmitted(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	var ran atomic.Bool
+	runner := NewPeriodicRunner(PeriodicConfig{
+		Name:     "default-lease-test",
+		Interval: 20 * time.Millisecond,
+		Redis:    rdb,
+		LockKey:  "test:jobs:default-lease",
+		Run: func(ctx context.Context) error {
+			ran.Store(true)
+			return nil
+		},
+	})
+	assert.Equal(t, 30*time.Second, runner.cfg.LockLease)
+	ok, err := runner.RunOnce(context.Background())
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.True(t, ran.Load())
+}
