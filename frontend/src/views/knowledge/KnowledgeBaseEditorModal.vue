@@ -163,7 +163,7 @@
                  公司管理者=公司库/个人库；部门管理者=部门库/个人库；
                  普通员工=仅个人库。后端 CreateKnowledgeBase 独立校验（前端不是安全边界）。 -->
             <div v-if="editorMode === 'create' && hierarchyOptions.length > 1" class="form-item" data-guide="kb-create-hierarchy">
-              <label class="form-label">知识库层级</label>
+              <label class="form-label">{{ uiCommon.kbHierarchyLabel }}</label>
               <t-radio-group v-model="formData.hierarchy" variant="default-filled">
                 <t-radio-button v-for="opt in hierarchyOptions" :key="opt.value" :value="opt.value">
                   {{ opt.label }}
@@ -722,6 +722,7 @@ import ExpiryPolicySettings from './ExpiryPolicySettings.vue'
 import PortalSettings from './PortalSettings.vue'
 import ImagePipelineSettings from './ImagePipelineSettings.vue'
 import { useI18n } from 'vue-i18n'
+import { getUiPolishCopy } from '@/i18n/uiPolishCopy'
 import AssistantActionButton from '@/components/assistant/AssistantActionButton.vue'
 
 const uiStore = useUIStore()
@@ -729,7 +730,8 @@ const authStore = useAuthStore()
 const orgStore = useOrganizationStore()
 const chatResources = useChatResourcesStore()
 const editorResources = useEditorResourcesStore()
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
+const uiCommon = computed(() => getUiPolishCopy(locale.value).common)
 
 // The attribute panel and the OCR conditions are both rendered from the
 // registry, in the operator's language: the registry supplies the wording and

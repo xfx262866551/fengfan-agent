@@ -15,6 +15,7 @@
  * 排间距 2.9m、列间距 3.1m，两排之间留出过道。
  */
 import * as THREE from 'three'
+import { fmtOfficeUi, getOfficeUiCopy } from '../../i18n/officeUiCopy.ts'
 
 import { workstationSlot, type AvatarSkin } from './officeSceneModel'
 import { buildOfficeAvatar, type OfficeAvatar } from './AvatarBuilder'
@@ -327,31 +328,32 @@ interface BubbleVisual {
 
 function bubbleVisualOf(member: MonitorScreenState): BubbleVisual {
   const isAI = (member.seatKind ?? 'human') !== 'human'
+  const ws = getOfficeUiCopy().workstation
   if (member.onlineState === 'offline') {
-    return { badge: '💤 休眠中', accent: '#94a3b8', bg: 'rgba(248,250,252,0.94)', textColor: '#475569' }
+    return { badge: ws.sleeping, accent: '#94a3b8', bg: 'rgba(248,250,252,0.94)', textColor: '#475569' }
   }
   if (member.pendingDirectiveCount > 0) {
     return {
-      badge: `❗ 待批示 ×${member.pendingDirectiveCount}`,
+      badge: fmtOfficeUi(ws.pendingDirective, { count: member.pendingDirectiveCount }),
       accent: '#f59e0b',
       bg: '#fffbeb',
       textColor: '#92400e',
     }
   }
   if (member.status === 'error') {
-    return { badge: '⚠️ 需协助', accent: '#ef4444', bg: '#fef2f2', textColor: '#991b1b' }
+    return { badge: ws.needHelp, accent: '#ef4444', bg: '#fef2f2', textColor: '#991b1b' }
   }
   if (member.status === 'waiting_approval') {
-    return { badge: '📋 待验收', accent: '#f59e0b', bg: '#fffbeb', textColor: '#92400e' }
+    return { badge: ws.waitingApproval, accent: '#f59e0b', bg: '#fffbeb', textColor: '#92400e' }
   }
   if (member.status !== 'idle') {
     return isAI
-      ? { badge: '⚡ AI 执行中', accent: '#0ea5e9', bg: '#f0f9ff', textColor: '#0369a1' }
-      : { badge: `💡 ${member.screenBadge || '工作中'}`, accent: '#10b981', bg: '#ecfdf5', textColor: '#065f46' }
+      ? { badge: ws.aiRunning, accent: '#0ea5e9', bg: '#f0f9ff', textColor: '#0369a1' }
+      : { badge: `💡 ${member.screenBadge || ws.workingFallback}`, accent: '#10b981', bg: '#ecfdf5', textColor: '#065f46' }
   }
   return isAI
-    ? { badge: '🤖 AI 待命', accent: '#38bdf8', bg: '#f0f9ff', textColor: '#0369a1' }
-    : { badge: '☕ 小憩待命', accent: '#8b96a5', bg: 'rgba(255,252,246,0.95)', textColor: '#334155' }
+    ? { badge: ws.aiStandby, accent: '#38bdf8', bg: '#f0f9ff', textColor: '#0369a1' }
+    : { badge: ws.idleRest, accent: '#8b96a5', bg: 'rgba(255,252,246,0.95)', textColor: '#334155' }
 }
 
 function drawStatusBubble(canvas: HTMLCanvasElement, member: MonitorScreenState): void {
@@ -1084,7 +1086,7 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
     const ambientRenderer = createMonitorScreen(
       {
         userId: `__hotdesk_${idx}`,
-        userName: `共享工位 #${idx + 1}`,
+        userName: fmtOfficeUi(getOfficeUiCopy().workstation.sharedSeatName, { index: idx + 1 }),
         status: 'idle',
         screenBadge: '',
         topicLabel: '',

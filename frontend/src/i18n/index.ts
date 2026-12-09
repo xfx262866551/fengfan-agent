@@ -1,9 +1,11 @@
+import { watch } from 'vue'
 import { createI18n } from 'vue-i18n'
 import zhCN from './locales/zh-CN.ts'
 import { BUILT_IN_DEFAULT, resolveDefaultLocale } from './resolveDefaultLocale.ts'
 import { pluralRules } from './pluralizationRules.ts'
 import { applyBrandOverrides } from './brand.ts'
 import { applyEnterpriseOverrides } from './enterpriseOverrides.ts'
+import { syncDocumentMetaForLocale } from './localProjectCopy.ts'
 
 // 任务214/A120：首屏仅同步打包默认主语种 zh-CN，其余 5 国语言按需异步分块加载（减少 ~1.35 MB 首屏 JS），
 // 加载后同样经过 applyEnterpriseOverrides + applyBrandOverrides 双层覆盖。
@@ -69,5 +71,14 @@ export async function ensureLocaleLoaded(targetLocale: string): Promise<void> {
 if (savedLocale !== 'zh-CN') {
   void ensureLocaleLoaded(savedLocale)
 }
+
+// Keep HTML lang, document.title, and meta keywords/description aligned with active locale.
+watch(
+  () => String(i18n.global.locale.value || BUILT_IN_DEFAULT),
+  (nextLocale) => {
+    syncDocumentMetaForLocale(nextLocale)
+  },
+  { immediate: true },
+)
 
 export default i18n

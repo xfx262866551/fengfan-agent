@@ -11,30 +11,30 @@
         class="office-modal-card is-wide"
         role="dialog"
         aria-modal="true"
-        :aria-label="mode === 'dept-create' ? '新增部门空间' : '编辑部门信息'"
+        :aria-label="mode === 'dept-create' ? mc.ariaDeptCreate : mc.ariaDeptEdit"
       >
         <header class="office-modal__head">
           <h3 class="office-modal__title">
-            {{ mode === 'dept-create' ? '新增真实部门空间' : '编辑部门空间信息' }}
+            {{ mode === 'dept-create' ? mc.titleDeptCreate : mc.titleDeptEdit }}
           </h3>
-          <OfficeIconButton icon="close" label="关闭弹窗" shortcut="Esc" size="sm" variant="ghost" @click="emit('close')" />
+          <OfficeIconButton icon="close" :label="mc.closeModal" shortcut="Esc" size="sm" variant="ghost" @click="emit('close')" />
         </header>
 
         <div class="office-modal__body">
           <label class="office-field">
-            <span class="office-field__label">部门名称</span>
+            <span class="office-field__label">{{ mc.deptNameLabel }}</span>
             <input
               v-model="deptForm.name"
               type="text"
               class="office-field__input"
               maxlength="40"
-              placeholder="例如：AI 研发中心 / 产品设计部"
+              :placeholder="mc.deptNamePlaceholder"
               @keydown.enter.prevent="submitDept"
             />
           </label>
 
           <div class="office-field">
-            <span class="office-field__label">房间马卡龙配色</span>
+            <span class="office-field__label">{{ mc.colorLabel }}</span>
             <div class="office-swatch-row">
               <button
                 v-for="hex in MACARON_DEPT_COLORS"
@@ -43,7 +43,7 @@
                 class="office-swatch-dot"
                 :class="{ 'is-selected': deptForm.color.toUpperCase() === hex.toUpperCase() }"
                 :style="{ backgroundColor: hex }"
-                :aria-label="`选择颜色 ${hex}`"
+                :aria-label="fmtOfficeWorkspace(mc.pickColorAria, { hex })"
                 @click="deptForm.color = hex"
               ></button>
             </div>
@@ -51,7 +51,7 @@
 
           <div class="office-field-grid">
             <label class="office-field">
-              <span class="office-field__label">空间人数上限（支持 12 / 24 / 48 席动态扩房）</span>
+              <span class="office-field__label">{{ mc.capacityLabel }}</span>
               <input
                 v-model.number="deptForm.capacity"
                 type="number"
@@ -68,16 +68,16 @@
                   :class="{ 'is-active': deptForm.capacity === capOpt }"
                   @click="deptForm.capacity = capOpt"
                 >
-                  {{ capOpt }}席
+                  {{ fmtOfficeWorkspace(mc.seatUnit, { count: capOpt }) }}
                 </button>
               </div>
             </label>
 
             <label class="office-field">
-              <span class="office-field__label">所在楼层</span>
+              <span class="office-field__label">{{ mc.floorLabel }}</span>
               <select v-model.number="deptForm.floorNo" class="office-field__select">
-                <option v-if="mode === 'dept-create'" :value="0">自动顺延楼层（每层 6 间）</option>
-                <option v-for="fl in selectableFloorOptions" :key="fl" :value="fl">{{ fl }}F 楼层</option>
+                <option v-if="mode === 'dept-create'" :value="0">{{ mc.floorAuto }}</option>
+                <option v-for="fl in selectableFloorOptions" :key="fl" :value="fl">{{ fmtOfficeWorkspace(mc.floorOption, { floor: fl }) }}</option>
               </select>
             </label>
           </div>
@@ -87,8 +87,8 @@
           </p>
 
           <div class="office-field">
-            <span class="office-field__label">建筑空间原型（8 套差异化 Blender 主景置景）</span>
-            <div class="office-style-grid" role="radiogroup" aria-label="建筑空间原型">
+            <span class="office-field__label">{{ mc.archStyleLabel }}</span>
+            <div class="office-style-grid" role="radiogroup" :aria-label="mc.archStyleAria">
               <button
                 v-for="st in ZONE_STYLE_LIST"
                 :key="st.value"
@@ -99,9 +99,9 @@
               >
                 <div class="office-style-card__top">
                   <div class="office-style-card__swatches" aria-hidden="true">
-                    <i :style="{ backgroundColor: st.previewFloorHex }" title="地面主色" />
-                    <i :style="{ backgroundColor: st.previewWallHex }" title="立面墙色" />
-                    <i :style="{ backgroundColor: st.previewAccentHex }" title="点缀灯色" />
+                    <i :style="{ backgroundColor: st.previewFloorHex }" :title="mc.previewFloorTitle" />
+                    <i :style="{ backgroundColor: st.previewWallHex }" :title="mc.previewWallTitle" />
+                    <i :style="{ backgroundColor: st.previewAccentHex }" :title="mc.previewAccentTitle" />
                   </div>
                   <em class="office-style-card__badge" :style="styleBadgeStyle(st.previewFloorHex)">
                     {{ st.archBadge }}
@@ -114,31 +114,31 @@
           </div>
 
           <label class="office-field">
-            <span class="office-field__label">职能简介</span>
+            <span class="office-field__label">{{ mc.descLabel }}</span>
             <input
               v-model="deptForm.description"
               type="text"
               class="office-field__input"
               maxlength="80"
-              placeholder="简述该部门的核心职责与协作方向"
+              :placeholder="mc.descPlaceholder"
               @keydown.enter.prevent="submitDept"
             />
           </label>
 
           <div v-if="mode === 'dept-create' && companyAdmin && archivedDepts.length" class="office-sublist-box">
             <div class="office-field__row">
-              <span class="office-field__label">已封存部门空间（可一键恢复启用）</span>
-              <span class="office-field__status-preview">{{ archivedDepts.length }} 间</span>
+              <span class="office-field__label">{{ mc.archivedDeptsLabel }}</span>
+              <span class="office-field__status-preview">{{ fmtOfficeWorkspace(mc.roomCount, { count: archivedDepts.length }) }}</span>
             </div>
             <div class="office-sublist">
               <div v-for="ad in archivedDepts" :key="ad.id" class="office-sublist__row">
                 <div class="office-sublist__info">
                   <strong>{{ ad.name }}</strong>
-                  <span>原成员 {{ ad.member_count }} 人 · 已封存冻结</span>
+                  <span>{{ fmtOfficeWorkspace(mc.archivedDeptMeta, { count: ad.member_count }) }}</span>
                 </div>
                 <OfficeIconButton
                   icon="restore"
-                  :label="`恢复启用部门「${ad.name}」`"
+                  :label="fmtOfficeWorkspace(mc.restoreDeptLabel, { name: ad.name })"
                   size="sm"
                   variant="primary"
                   :disabled="restoringDeptId === ad.id"
@@ -150,10 +150,10 @@
         </div>
 
         <footer class="office-modal__foot">
-          <OfficeIconButton icon="close" label="取消" shortcut="Esc" :disabled="submitting" @click="emit('close')" />
+          <OfficeIconButton icon="close" :label="mc.cancel" shortcut="Esc" :disabled="submitting" @click="emit('close')" />
           <OfficeIconButton
             icon="check"
-            :label="mode === 'dept-create' ? '确认创建部门' : '保存部门修改'"
+            :label="mode === 'dept-create' ? mc.confirmCreateDept : mc.saveDeptChanges"
             shortcut="Enter"
             variant="primary"
             :disabled="submitting || !deptForm.name.trim()"
@@ -168,15 +168,15 @@
         class="office-modal-card"
         role="dialog"
         aria-modal="true"
-        aria-label="添加真实员工账号"
+        :aria-label="mc.ariaAddHuman"
       >
         <header class="office-modal__head">
           <h3 class="office-modal__title">
-            {{ createdCredentials ? '账号已创建并入驻部门' : '添加真实员工账号入驻部门' }}
+            {{ createdCredentials ? mc.titleHumanCreated : mc.titleHumanAdd }}
           </h3>
           <OfficeIconButton
             icon="close"
-            label="关闭弹窗"
+            :label="mc.closeModal"
             shortcut="Esc"
             size="sm"
             variant="ghost"
@@ -189,18 +189,18 @@
         <template v-if="createdCredentials">
           <div class="office-cred-box">
             <p class="office-modal__desc">
-              请复制并妥善交予员工本人首次登录使用（关闭后不再明文展示初始密码）：
+              {{ mc.credentialsNotice }}
             </p>
             <div class="office-cred-row">
-              <span>姓名</span>
+              <span>{{ mc.credName }}</span>
               <strong>{{ createdCredentials.username }}</strong>
             </div>
             <div class="office-cred-row">
-              <span>登录邮箱</span>
+              <span>{{ mc.credEmail }}</span>
               <strong>{{ createdCredentials.email }}</strong>
             </div>
             <div v-if="createdCredentials.password" class="office-cred-row">
-              <span>初始密码</span>
+              <span>{{ mc.credPassword }}</span>
               <code class="office-cred-code">{{ createdCredentials.password }}</code>
             </div>
           </div>
@@ -208,12 +208,12 @@
             <OfficeIconButton
               v-if="createdCredentials.password"
               icon="copy"
-              label="复制登录账号与初始密码"
+              :label="mc.copyCredentialsLabel"
               @click="copyCredentials"
             />
             <OfficeIconButton
               icon="check"
-              label="我已保存，完成关闭"
+              :label="mc.savedAndCloseLabel"
               variant="primary"
               @click="closeHumanModal"
             />
@@ -225,19 +225,19 @@
             <!-- 待审批无部门员工入部申请闭环队列（公司管理员专属） -->
             <div v-if="companyAdmin && pendingJoinRequests.length" class="office-sublist-box is-join">
               <div class="office-field__row">
-                <span class="office-field__label">待审批入部申请</span>
-                <span class="office-field__status-preview">{{ pendingJoinRequests.length }} 条待办</span>
+                <span class="office-field__label">{{ mc.pendingJoinLabel }}</span>
+                <span class="office-field__status-preview">{{ fmtOfficeWorkspace(mc.pendingJoinCount, { count: pendingJoinRequests.length }) }}</span>
               </div>
               <div class="office-sublist">
                 <div v-for="jr in pendingJoinRequests" :key="jr.id" class="office-sublist__row">
                   <div class="office-sublist__info">
                     <strong>{{ jr.username && jr.email ? `${jr.username}（${jr.email}）` : (jr.username || jr.email || jr.user_id) }} → {{ deptNameById(jr.dept_tenant_id) }}</strong>
-                    <span>{{ jr.reason || '申请加入部门协同办公' }}</span>
+                    <span>{{ jr.reason || mc.defaultJoinReason }}</span>
                   </div>
                   <div class="office-status-icons">
                     <OfficeIconButton
                       icon="check"
-                      label="批准入驻并自动创建部门个人库"
+                      :label="mc.approveJoinLabel"
                       size="sm"
                       variant="primary"
                       :disabled="reviewingRequestId === jr.id"
@@ -245,7 +245,7 @@
                     />
                     <OfficeIconButton
                       icon="close"
-                      label="驳回该入驻申请"
+                      :label="mc.rejectJoinLabel"
                       size="sm"
                       variant="danger"
                       :disabled="reviewingRequestId === jr.id"
@@ -257,18 +257,18 @@
             </div>
 
             <div v-if="canCreateSystemUser" class="office-mode-bar">
-              <span class="office-field__label">入驻方式：{{ humanAddMode === 'create' ? '新建系统账号并入驻' : '邀请已有注册账号' }}</span>
+              <span class="office-field__label">{{ fmtOfficeWorkspace(mc.addModeLabel, { mode: humanAddMode === 'create' ? mc.addModeCreate : mc.addModeInvite }) }}</span>
               <div class="office-status-icons">
                 <OfficeIconButton
                   icon="user-plus"
-                  label="直接新建系统员工账号并入驻部门"
+                  :label="mc.switchCreateModeLabel"
                   size="sm"
                   :variant="humanAddMode === 'create' ? 'primary' : 'default'"
                   @click="humanAddMode = 'create'"
                 />
                 <OfficeIconButton
                   icon="directive"
-                  label="按邮箱拉入已注册系统账号"
+                  :label="mc.switchInviteModeLabel"
                   size="sm"
                   :variant="humanAddMode === 'invite' ? 'primary' : 'default'"
                   @click="humanAddMode = 'invite'"
@@ -277,7 +277,7 @@
             </div>
 
             <label class="office-field">
-              <span class="office-field__label">入驻目标部门</span>
+              <span class="office-field__label">{{ mc.targetDeptLabel }}</span>
               <select
                 v-model.number="humanForm.deptTenantId"
                 class="office-field__select"
@@ -288,7 +288,7 @@
                   :key="d.backendTenantId"
                   :value="d.backendTenantId"
                 >
-                  {{ d.name }}（真人 {{ d.humanCount }} / 上限 {{ d.capacity }}）
+                  {{ fmtOfficeWorkspace(mc.deptCapacityOption, { name: d.name, humans: d.humanCount, cap: d.capacity }) }}
                 </option>
               </select>
             </label>
@@ -298,66 +298,66 @@
             </p>
 
             <label v-if="humanAddMode === 'create' && canCreateSystemUser" class="office-field">
-              <span class="office-field__label">员工真实姓名（账号用户名）</span>
+              <span class="office-field__label">{{ mc.realNameLabel }}</span>
               <input
                 v-model="humanForm.username"
                 type="text"
                 class="office-field__input"
                 maxlength="32"
-                placeholder="例如：周子墨"
+                :placeholder="mc.realNamePlaceholder"
               />
             </label>
 
             <label class="office-field">
-              <span class="office-field__label">企业登录邮箱</span>
+              <span class="office-field__label">{{ mc.emailLabel }}</span>
               <input
                 v-model="humanForm.email"
                 type="email"
                 class="office-field__input"
                 maxlength="80"
-                placeholder="例如：zhouzimo@fengfan.local"
+                :placeholder="mc.emailPlaceholder"
               />
             </label>
 
             <label v-if="humanAddMode === 'create' && canCreateSystemUser" class="office-field">
-              <span class="office-field__label">初始登录密码（留空则由系统自动生成安全密码）</span>
+              <span class="office-field__label">{{ mc.passwordLabel }}</span>
               <input
                 v-model="humanForm.password"
                 type="password"
                 autocomplete="new-password"
                 class="office-field__input"
-                placeholder="留空自动生成一次性初始密码，或输入至少 8 位密码"
+                :placeholder="mc.passwordPlaceholder"
               />
             </label>
 
             <div class="office-field-grid">
               <label class="office-field">
-                <span class="office-field__label">部门角色权限</span>
+                <span class="office-field__label">{{ mc.roleLabel }}</span>
                 <select v-model="humanForm.role" class="office-field__select">
-                  <option value="contributor">部门成员（可协作/起草）</option>
-                  <option value="viewer">只读成员</option>
-                  <option v-if="companyAdmin" value="admin">部门管理员</option>
+                  <option value="contributor">{{ mc.roleContributor }}</option>
+                  <option value="viewer">{{ mc.roleViewer }}</option>
+                  <option v-if="companyAdmin" value="admin">{{ mc.roleAdmin }}</option>
                 </select>
               </label>
 
               <label class="office-field">
-                <span class="office-field__label">岗位头衔</span>
+                <span class="office-field__label">{{ mc.jobTitleLabel }}</span>
                 <input
                   v-model="humanForm.jobTitle"
                   type="text"
                   class="office-field__input"
                   maxlength="40"
-                  placeholder="如：高级研发工程师"
+                  :placeholder="mc.jobTitlePlaceholder"
                 />
               </label>
             </div>
           </div>
 
           <footer class="office-modal__foot">
-            <OfficeIconButton icon="close" label="取消" shortcut="Esc" :disabled="submitting" @click="closeHumanModal" />
+            <OfficeIconButton icon="close" :label="mc.cancel" shortcut="Esc" :disabled="submitting" @click="closeHumanModal" />
             <OfficeIconButton
               icon="check"
-              :label="humanAddMode === 'create' ? '创建真实账号并入驻部门' : '确认拉入该部门'"
+              :label="humanAddMode === 'create' ? mc.confirmCreateHuman : mc.confirmInviteHuman"
               shortcut="Enter"
               variant="primary"
               :disabled="submitting || !canSubmitHumanAdd"
@@ -373,55 +373,51 @@
         class="office-modal-card"
         role="dialog"
         aria-modal="true"
-        aria-label="编辑员工岗位档案"
+        :aria-label="mc.ariaEditHuman"
       >
         <header class="office-modal__head">
-          <h3 class="office-modal__title">编辑岗位与工位档案 · {{ editingEmp.name }}</h3>
-          <OfficeIconButton icon="close" label="关闭弹窗" shortcut="Esc" size="sm" variant="ghost" @click="emit('close')" />
+          <h3 class="office-modal__title">{{ fmtOfficeWorkspace(mc.titleEditHuman, { name: editingEmp.name }) }}</h3>
+          <OfficeIconButton icon="close" :label="mc.closeModal" shortcut="Esc" size="sm" variant="ghost" @click="emit('close')" />
         </header>
 
         <div class="office-modal__body">
           <div v-if="companyAdmin && canToggleEditingEmpManager" class="office-mode-bar">
             <span class="office-field__label">
-              组织权限：{{ isEditingEmpManager ? '本部门管理员' : '普通部门成员' }}
+              {{ fmtOfficeWorkspace(mc.orgPermissionLabel, { role: isEditingEmpManager ? mc.orgPermissionAdmin : mc.orgPermissionMember }) }}
             </span>
             <OfficeIconButton
               icon="shield"
               size="sm"
               :variant="isEditingEmpManager ? 'active' : 'primary'"
               :disabled="togglingManager"
-              :label="
-                isEditingEmpManager
-                  ? '取消该员工的部门管理员权限（降为普通成员）'
-                  : '任命该员工为本部门管理员（立即生效）'
-              "
+              :label="isEditingEmpManager ? mc.demoteManagerLabel : mc.promoteManagerLabel"
               @click="toggleEditingEmpManager"
             />
           </div>
 
           <label class="office-field">
-            <span class="office-field__label">岗位头衔</span>
+            <span class="office-field__label">{{ mc.jobTitleLabel }}</span>
             <input
               v-model="profileForm.jobTitle"
               type="text"
               class="office-field__input"
               maxlength="64"
-              placeholder="例如：架构师 / 产品负责人"
+              :placeholder="mc.jobTitleEditPlaceholder"
               @keydown.enter.prevent="submitHumanProfile"
             />
           </label>
 
           <label class="office-field">
-            <span class="office-field__label">职业分类（联动 3D 工位专属职业道具）</span>
+            <span class="office-field__label">{{ mc.jobCategoryLabel }}</span>
             <select v-model="profileForm.jobCategory" class="office-field__select">
-              <option v-for="opt in JOB_CATEGORY_LIST" :key="opt.value" :value="opt.value">
+              <option v-for="opt in jobCategoryList" :key="opt.value" :value="opt.value">
                 {{ opt.label }}
               </option>
             </select>
           </label>
 
           <label class="office-field">
-            <span class="office-field__label">固定工位序号（0 为自动分配空位）</span>
+            <span class="office-field__label">{{ mc.seatIndexLabel }}</span>
             <input
               v-model.number="profileForm.seatIndex"
               type="number"
@@ -432,15 +428,15 @@
           </label>
 
           <p class="office-modal__hint">
-            个人 3D 角色形象仅限员工本人自助更换；为便于每位成员在园区中快速识别自己，视角中其他真人同事统一展示和谐 Q 版办公形象。
+            {{ mc.avatarSelfOnlyNote }}
           </p>
         </div>
 
         <footer class="office-modal__foot">
-          <OfficeIconButton icon="close" label="取消" shortcut="Esc" :disabled="submitting" @click="emit('close')" />
+          <OfficeIconButton icon="close" :label="mc.cancel" shortcut="Esc" :disabled="submitting" @click="emit('close')" />
           <OfficeIconButton
             icon="check"
-            label="保存岗位与工位设置"
+            :label="mc.saveProfileLabel"
             shortcut="Enter"
             variant="primary"
             :disabled="submitting"
@@ -455,28 +451,28 @@
         class="office-modal-card is-wide"
         role="dialog"
         aria-modal="true"
-        aria-label="派驻部门共享 AI 数字员工"
+        :aria-label="mc.ariaManageAI"
       >
         <header class="office-modal__head">
-          <h3 class="office-modal__title">派驻部门共享 AI 数字员工</h3>
+          <h3 class="office-modal__title">{{ mc.titleManageAI }}</h3>
           <div class="office-status-icons">
             <OfficeIconButton
               icon="sparkles"
-              label="前往智能体中心创建或共享智能体"
+              :label="mc.goAgentCenterLabel"
               size="sm"
               @click="emit('go-agents')"
             />
-            <OfficeIconButton icon="close" label="关闭弹窗" shortcut="Esc" size="sm" variant="ghost" @click="emit('close')" />
+            <OfficeIconButton icon="close" :label="mc.closeModal" shortcut="Esc" size="sm" variant="ghost" @click="emit('close')" />
           </div>
         </header>
 
         <div class="office-modal__body">
           <p class="office-modal__hint">
-            仅展示空间内<strong>共享可见</strong>的智能体与已启用的流程自动化（私人智能体物理隔离不入驻），每部门最多派驻 {{ OFFICE_AI_SEAT_LIMIT }} 名 AI 数字员工。
+            {{ mc.aiScopeNoticePrefix }}<strong>{{ mc.aiScopeNoticeStrong }}</strong>{{ fmtOfficeWorkspace(mc.aiScopeNoticeSuffix, { limit: OFFICE_AI_SEAT_LIMIT }) }}
           </p>
 
           <label v-if="companyAdmin" class="office-field">
-            <span class="office-field__label">选择派驻部门</span>
+            <span class="office-field__label">{{ mc.selectAIDeptLabel }}</span>
             <select
               v-model.number="aiDeptTenantId"
               class="office-field__select"
@@ -487,33 +483,33 @@
                 :key="d.backendTenantId"
                 :value="d.backendTenantId"
               >
-                {{ d.name }}（当前已派驻 {{ d.aiCount }} 名 AI）
+                {{ fmtOfficeWorkspace(mc.aiDeptOption, { name: d.name, count: d.aiCount }) }}
               </option>
             </select>
           </label>
 
           <!-- 快速在当前部门创建真实组织共享智能体并自动勾选派驻 -->
           <div class="office-ai-quick-create">
-            <span class="office-field__label">新建本部门共享智能体并直接派驻</span>
+            <span class="office-field__label">{{ mc.quickAgentLabel }}</span>
             <div class="office-ai-quick-row">
               <input
                 v-model="quickAgent.name"
                 type="text"
                 class="office-field__input"
                 maxlength="40"
-                placeholder="智能体名称，如：研发代码助手 / 公文智撰官"
+                :placeholder="mc.quickAgentNamePlaceholder"
               />
               <input
                 v-model="quickAgent.description"
                 type="text"
                 class="office-field__input"
                 maxlength="80"
-                placeholder="职责描述（选填）"
+                :placeholder="mc.quickAgentDescPlaceholder"
                 @keydown.enter.prevent="createAndDeploySharedAgent"
               />
               <OfficeIconButton
                 icon="plus"
-                label="创建真实共享智能体并上架工位"
+                :label="mc.quickAgentCreateLabel"
                 variant="primary"
                 :disabled="creatingSharedAgent || !quickAgent.name.trim() || !aiDeptTenantId"
                 @click="createAndDeploySharedAgent"
@@ -523,12 +519,12 @@
 
           <div class="office-ai-sec">
             <div class="office-field__row">
-              <span class="office-field__label">共享智能体数字员工</span>
+              <span class="office-field__label">{{ mc.sharedAgentsLabel }}</span>
               <span class="office-field__status-preview">
-                已选 {{ selectedAgentIds.length + selectedAutomationIds.length }} / {{ OFFICE_AI_SEAT_LIMIT }}
+                {{ fmtOfficeWorkspace(mc.aiSelectedCount, { selected: selectedAgentIds.length + selectedAutomationIds.length, limit: OFFICE_AI_SEAT_LIMIT }) }}
               </span>
             </div>
-            <div v-if="loadingAI" class="office-ai-empty">正在读取该部门可用 AI 数字员工…</div>
+            <div v-if="loadingAI" class="office-ai-empty">{{ mc.loadingAILabel }}</div>
             <div v-else-if="eligibleAI.agents.length" class="office-ai-list">
               <label
                 v-for="ag in eligibleAI.agents"
@@ -544,17 +540,17 @@
                 <span class="office-ai-option__badge">AI</span>
                 <div class="office-ai-option__info">
                   <strong>{{ ag.name }}</strong>
-                  <span>共享智能体 · 入驻后全部门成员可点名协同与确认派单</span>
+                  <span>{{ mc.sharedAgentSub }}</span>
                 </div>
               </label>
             </div>
             <div v-else class="office-ai-empty">
-              该部门暂无共享智能体（可在上方直接新建并派驻，或前往「智能体」将可见范围设为组织共享）。
+              {{ mc.noSharedAgents }}
             </div>
           </div>
 
           <div class="office-ai-sec">
-            <span class="office-field__label">流程自动化数字员工</span>
+            <span class="office-field__label">{{ mc.automationWorkersLabel }}</span>
             <div v-if="!loadingAI && eligibleAI.automations.length" class="office-ai-list">
               <label
                 v-for="au in eligibleAI.automations"
@@ -567,24 +563,24 @@
                   :value="au.id"
                   :disabled="!selectedAutomationIds.includes(au.id) && totalPickedAI >= OFFICE_AI_SEAT_LIMIT"
                 />
-                <span class="office-ai-option__badge">自动</span>
+                <span class="office-ai-option__badge">{{ mc.autoBadge }}</span>
                 <div class="office-ai-option__info">
                   <strong>{{ au.name }}</strong>
-                  <span>流程自动化 · 定时或触发执行时在 3D 房间亮起运行态</span>
+                  <span>{{ mc.automationSub }}</span>
                 </div>
               </label>
             </div>
             <div v-else-if="!loadingAI" class="office-ai-empty">
-              该部门暂无已启用的共享流程自动化任务。
+              {{ mc.noAutomations }}
             </div>
           </div>
         </div>
 
         <footer class="office-modal__foot">
-          <OfficeIconButton icon="close" label="取消" shortcut="Esc" :disabled="submitting" @click="emit('close')" />
+          <OfficeIconButton icon="close" :label="mc.cancel" shortcut="Esc" :disabled="submitting" @click="emit('close')" />
           <OfficeIconButton
             icon="check"
-            label="保存 AI 数字员工派驻配置"
+            :label="mc.saveAILabel"
             shortcut="Enter"
             variant="primary"
             :disabled="submitting || loadingAI || !aiDeptTenantId"
@@ -599,18 +595,18 @@
         class="office-modal-card is-confirm"
         role="alertdialog"
         aria-modal="true"
-        aria-label="操作确认"
+        :aria-label="mc.ariaConfirm"
       >
         <header class="office-modal__head">
           <h3 class="office-modal__title is-danger">{{ confirmTitle }}</h3>
-          <OfficeIconButton icon="close" label="取消关闭" shortcut="Esc" size="sm" variant="ghost" @click="emit('close')" />
+          <OfficeIconButton icon="close" :label="mc.cancelCloseLabel" shortcut="Esc" size="sm" variant="ghost" @click="emit('close')" />
         </header>
         <p class="office-modal__desc">{{ confirmMessage }}</p>
         <footer class="office-modal__foot">
-          <OfficeIconButton icon="close" label="取消保留" shortcut="Esc" :disabled="submitting" @click="emit('close')" />
+          <OfficeIconButton icon="close" :label="mc.cancelKeepLabel" shortcut="Esc" :disabled="submitting" @click="emit('close')" />
           <OfficeIconButton
             icon="trash"
-            label="确认执行移除"
+            :label="mc.confirmRemoveLabel"
             variant="danger"
             :disabled="submitting"
             @click="emit('confirm-delete')"
@@ -624,15 +620,15 @@
         class="office-modal-card is-wide"
         role="dialog"
         aria-modal="true"
-        aria-label="更换我的 3D 数字形象"
+        :aria-label="mc.ariaAvatar"
       >
         <header class="office-modal__head">
-          <h3 class="office-modal__title">更换我的 3D 角色形象（Blender 精雕手办库）</h3>
-          <OfficeIconButton icon="close" label="关闭弹窗" shortcut="Esc" size="sm" variant="ghost" @click="emit('close')" />
+          <h3 class="office-modal__title">{{ mc.titleAvatar }}</h3>
+          <OfficeIconButton icon="close" :label="mc.closeModal" shortcut="Esc" size="sm" variant="ghost" @click="emit('close')" />
         </header>
         <div class="office-modal__body">
           <p class="office-modal__hint">
-            个人 3D 形象仅限本人更换（可选 <strong>10 款设计师手办真人模型</strong> 或 <strong>9 款治愈萌宠模型</strong>）；为方便在园区中快速锁定自己，你的专属形象仅在本人视角呈现并配「我」字金环标识，其他真人同事统一展示和谐 Q 版中性形象。
+            {{ mc.avatarIntroPrefix }}<strong>{{ mc.avatarIntroHumanStrong }}</strong>{{ mc.avatarIntroMid }}<strong>{{ mc.avatarIntroPetStrong }}</strong>{{ mc.avatarIntroSuffix }}
           </p>
           <div class="office-cap-presets">
             <button
@@ -641,7 +637,7 @@
               :class="{ 'is-active': avatarFilter === 'all' }"
               @click="avatarFilter = 'all'"
             >
-              全部（19 款）
+              {{ mc.filterAll }}
             </button>
             <button
               type="button"
@@ -649,7 +645,7 @@
               :class="{ 'is-active': avatarFilter === 'human' }"
               @click="avatarFilter = 'human'"
             >
-              真人设计师手办（10 款）
+              {{ mc.filterHuman }}
             </button>
             <button
               type="button"
@@ -657,7 +653,7 @@
               :class="{ 'is-active': avatarFilter === 'pet' }"
               @click="avatarFilter = 'pet'"
             >
-              治愈萌宠（9 款）
+              {{ mc.filterPet }}
             </button>
             <button
               type="button"
@@ -665,7 +661,7 @@
               :class="{ 'is-active': selfAvatarVariant === '' }"
               @click="selfAvatarVariant = ''"
             >
-              跟随全局自动分配
+              {{ mc.followGlobalAssign }}
             </button>
           </div>
           <div class="office-avatar-grid is-tall">
@@ -686,10 +682,10 @@
           </div>
         </div>
         <footer class="office-modal__foot">
-          <OfficeIconButton icon="close" label="取消" shortcut="Esc" :disabled="submitting" @click="emit('close')" />
+          <OfficeIconButton icon="close" :label="mc.cancel" shortcut="Esc" :disabled="submitting" @click="emit('close')" />
           <OfficeIconButton
             icon="check"
-            label="保存我的 3D 形象"
+            :label="mc.saveAvatarLabel"
             shortcut="Enter"
             variant="primary"
             :disabled="submitting"
@@ -703,7 +699,9 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
+import { fmtOfficeWorkspace, getOfficeWorkspaceCopy } from '@/i18n/officeWorkspaceCopy'
 
 import type { TenantRole } from '@/api/tenant/members'
 import {
@@ -751,16 +749,22 @@ export type OfficeModalMode =
   | 'confirm-delete'
   | 'avatar-self'
 
-const JOB_CATEGORY_LIST: ReadonlyArray<{ value: OfficeJobCategory; label: string }> = [
-  { value: 'engineering', label: '研发工程 · 代码终端' },
-  { value: 'product', label: '产品规划 · 原型画板' },
-  { value: 'design', label: '创意设计 · 数位屏色卡' },
-  { value: 'ops', label: '运营增长 · 监控看板' },
-  { value: 'sales', label: '市场销售 · 客户礼盒' },
-  { value: 'finance_hr', label: '财务人事 · 印章档案' },
-  { value: 'executive', label: '经营管理 · 领航奖杯' },
-  { value: 'general', label: '综合职能 · 治愈绿植' },
-]
+const { locale } = useI18n()
+const mc = computed(() => getOfficeWorkspaceCopy(locale.value).crud)
+
+const jobCategoryList = computed<ReadonlyArray<{ value: OfficeJobCategory; label: string }>>(() => {
+  const jc = mc.value.jobCategories
+  return [
+    { value: 'engineering', label: jc.engineering },
+    { value: 'product', label: jc.product },
+    { value: 'design', label: jc.design },
+    { value: 'ops', label: jc.ops },
+    { value: 'sales', label: jc.sales },
+    { value: 'finance_hr', label: jc.finance_hr },
+    { value: 'executive', label: jc.executive },
+    { value: 'general', label: jc.general },
+  ]
+})
 
 const ZONE_STYLE_LIST = CAMPUS_ZONE_STYLE_OPTIONS
 
@@ -900,8 +904,8 @@ const deptEditOverCapHint = computed(() => {
   const nextCap = Math.max(1, Math.round(Number(deptForm.capacity) || 0))
   if (nextCap >= props.editingDept.memberCount && nextCap >= props.editingDept.humanCount) return ''
   const keptDesks = resolveRoomLayoutSpec(nextCap, props.editingDept.memberCount).deskCount
-  const aiSuffix = props.editingDept.aiCount > 0 ? `与 ${props.editingDept.aiCount} 名 AI ` : ''
-  return `当前已有 ${props.editingDept.humanCount} 名真人${aiSuffix}在编：调低上限不会移除现有成员，3D 房间会自动保留 ${keptDesks} 个实体工位并标记「超编运行」。`
+  const aiSuffix = props.editingDept.aiCount > 0 ? fmtOfficeWorkspace(mc.value.capacityOverAISuffix, { ai: props.editingDept.aiCount }) : ''
+  return fmtOfficeWorkspace(mc.value.capacityOverWarn, { humans: props.editingDept.humanCount, aiSuffix, desks: keptDesks })
 })
 
 const humanAddTargetOverCapHint = computed(() => {
@@ -911,7 +915,7 @@ const humanAddTargetOverCapHint = computed(() => {
   if (targetDept.memberCount < targetDept.capacity && targetDept.humanCount < targetDept.capacity) {
     return ''
   }
-  return `该部门当前编制已满（真人 ${targetDept.humanCount} / 上限 ${targetDept.capacity}），继续入驻将自动扩容 3D 实体工位并标记「超编运行」。`
+  return fmtOfficeWorkspace(mc.value.capacityFullWarn, { humans: targetDept.humanCount, cap: targetDept.capacity })
 })
 
 // 3. 真实员工岗位档案表单（个人 3D 形象仅限本人通过 avatar-self 弹窗修改）
@@ -962,7 +966,7 @@ function deptNameById(deptTenantId: number): string {
   const fromSim = props.departments.find((d) => d.backendTenantId === deptTenantId)
   if (fromSim) return fromSim.name
   const fromAll = allBackendDepts.value.find((d) => d.id === deptTenantId)
-  return fromAll?.name || `部门 #${deptTenantId}`
+  return fromAll?.name || fmtOfficeWorkspace(mc.value.deptFallback, { id: deptTenantId })
 }
 
 async function loadArchivedDepartments() {
@@ -983,11 +987,11 @@ async function restoreArchivedDept(dept: Department) {
   restoringDeptId.value = dept.id
   try {
     await setDepartmentStatus(dept.id, 'active')
-    MessagePlugin.success(`已恢复启用部门「${dept.name}」，3D 房间已重新显现`)
+    MessagePlugin.success(fmtOfficeWorkspace(mc.value.restoredDeptToast, { name: dept.name }))
     await loadArchivedDepartments()
     emit('refresh-backend')
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '恢复部门失败')
+    MessagePlugin.error(err?.message || mc.value.restoreDeptFailed)
   } finally {
     restoringDeptId.value = null
   }
@@ -1020,12 +1024,12 @@ async function handleJoinReview(jr: DepartmentJoinRequest, action: 'approve' | '
     pendingJoinRequests.value = pendingJoinRequests.value.filter((item) => item.id !== jr.id)
     MessagePlugin.success(
       action === 'approve'
-        ? `已批准「${jr.username || jr.email || jr.user_id}」入驻部门`
-        : '已驳回该入驻申请',
+        ? fmtOfficeWorkspace(mc.value.approvedJoinToast, { name: jr.username || jr.email || jr.user_id })
+        : mc.value.rejectedJoinToast,
     )
     emit('refresh-backend')
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '审批入驻申请失败')
+    MessagePlugin.error(err?.message || mc.value.reviewJoinFailed)
   } finally {
     reviewingRequestId.value = ''
   }
@@ -1054,15 +1058,15 @@ async function toggleEditingEmpManager() {
     if (isEditingEmpManager.value) {
       await unsetDepartmentManager(emp.backendDeptTenantId, emp.backendUserId)
       isEditingEmpManager.value = false
-      MessagePlugin.success(`已将「${emp.name}」调整为普通部门成员`)
+      MessagePlugin.success(fmtOfficeWorkspace(mc.value.demotedManagerToast, { name: emp.name }))
     } else {
       await setDepartmentManager(emp.backendDeptTenantId, emp.backendUserId)
       isEditingEmpManager.value = true
-      MessagePlugin.success(`已任命「${emp.name}」为本部门管理员`)
+      MessagePlugin.success(fmtOfficeWorkspace(mc.value.promotedManagerToast, { name: emp.name }))
     }
     emit('refresh-backend')
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '调整部门管理员权限失败')
+    MessagePlugin.error(err?.message || mc.value.toggleManagerFailed)
   } finally {
     togglingManager.value = false
   }
@@ -1105,7 +1109,10 @@ watch(
       humanForm.jobTitle = ''
       void loadJoinRequestsForAdmin()
     } else if (m === 'human-edit' && props.editingEmp) {
-      profileForm.jobTitle = props.editingEmp.role === '部门成员' ? '' : props.editingEmp.role
+      profileForm.jobTitle =
+        props.editingEmp.role === '部门成员' || props.editingEmp.role === mc.value.defaultMemberRole
+          ? ''
+          : props.editingEmp.role
       profileForm.jobCategory = (props.editingEmp.jobCategory as OfficeJobCategory) || 'general'
       profileForm.seatIndex = props.editingEmp.seatIndex ?? 0
       void loadEditingEmpManagerFlag()
@@ -1179,13 +1186,13 @@ async function submitHumanAdd() {
         email,
         password: generatedPassword,
       }
-      MessagePlugin.success('真实员工账号已创建并入驻部门')
+      MessagePlugin.success(mc.value.createdHumanToast)
     } else {
-      MessagePlugin.success('真实成员已入驻目标部门')
+      MessagePlugin.success(mc.value.invitedHumanToast)
       emit('close')
     }
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '添加成员失败，请检查邮箱格式或权限')
+    MessagePlugin.error(err?.message || mc.value.addMemberFailed)
   } finally {
     submitting.value = false
   }
@@ -1194,17 +1201,19 @@ async function submitHumanAdd() {
 async function copyCredentials() {
   if (!createdCredentials.value) return
   const text = [
-    `姓名：${createdCredentials.value.username}`,
-    `登录邮箱：${createdCredentials.value.email}`,
-    createdCredentials.value.password ? `初始密码：${createdCredentials.value.password}` : '',
+    fmtOfficeWorkspace(mc.value.credCopyName, { val: createdCredentials.value.username }),
+    fmtOfficeWorkspace(mc.value.credCopyEmail, { val: createdCredentials.value.email }),
+    createdCredentials.value.password
+      ? fmtOfficeWorkspace(mc.value.credCopyPassword, { val: createdCredentials.value.password })
+      : '',
   ]
     .filter(Boolean)
     .join('\n')
   try {
     await navigator.clipboard.writeText(text)
-    MessagePlugin.success('已复制员工登录凭证')
+    MessagePlugin.success(mc.value.copiedCredsToast)
   } catch {
-    MessagePlugin.warning('请手动选中复制凭证')
+    MessagePlugin.warning(mc.value.manualCopyCredsWarn)
   }
 }
 
@@ -1219,11 +1228,11 @@ async function submitHumanProfile() {
       seat_index: Math.max(0, Math.min(240, Math.round(Number(profileForm.seatIndex) || 0))),
       target_tenant_id: emp.backendDeptTenantId || undefined,
     })
-    MessagePlugin.success('员工岗位与工位设置已保存')
+    MessagePlugin.success(mc.value.savedProfileToast)
     emit('refresh-backend')
     emit('close')
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '保存员工岗位档案失败')
+    MessagePlugin.error(err?.message || mc.value.saveProfileFailed)
   } finally {
     submitting.value = false
   }
@@ -1234,11 +1243,11 @@ async function submitSelfAvatar() {
   submitting.value = true
   try {
     await updateMyOfficeAvatar(selfAvatarVariant.value)
-    MessagePlugin.success('你的 3D 角色形象已更新并同步至办公室')
+    MessagePlugin.success(mc.value.updatedAvatarToast)
     emit('refresh-backend')
     emit('close')
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '更新 3D 形象失败')
+    MessagePlugin.error(err?.message || mc.value.updateAvatarFailed)
   } finally {
     submitting.value = false
   }
@@ -1262,7 +1271,7 @@ async function loadAISeatsForSelectedDept() {
       .map((au) => au.id)
   } catch (err: any) {
     rawAISeats.value = { agents: [], automations: [] }
-    MessagePlugin.error(err?.message || '读取部门 AI 席位失败')
+    MessagePlugin.error(err?.message || mc.value.loadAISeatsFailed)
   } finally {
     loadingAI.value = false
   }
@@ -1282,7 +1291,7 @@ async function createAndDeploySharedAgent() {
         automation_ids: sel.automation_ids,
         create_agent: {
           name,
-          description: quickAgent.description.trim() || `${name}（部门共享 AI 数字员工）`,
+          description: quickAgent.description.trim() || fmtOfficeWorkspace(mc.value.defaultSharedAgentDesc, { name }),
         },
       },
     )
@@ -1296,10 +1305,10 @@ async function createAndDeploySharedAgent() {
       .map((au) => au.id)
     quickAgent.name = ''
     quickAgent.description = ''
-    MessagePlugin.success(`共享智能体「${name}」已创建并派驻入驻 3D 办公室`)
+    MessagePlugin.success(fmtOfficeWorkspace(mc.value.createdSharedAgentToast, { name }))
     emit('refresh-backend')
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '创建共享智能体失败')
+    MessagePlugin.error(err?.message || mc.value.createSharedAgentFailed)
   } finally {
     creatingSharedAgent.value = false
   }
@@ -1318,11 +1327,11 @@ async function submitAISeats() {
         automation_ids: sel.automation_ids,
       },
     )
-    MessagePlugin.success('AI 数字员工派驻席位已实时同步至 3D 办公室')
+    MessagePlugin.success(mc.value.savedAISeatsToast)
     emit('refresh-backend')
     emit('close')
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '保存 AI 数字员工派驻失败')
+    MessagePlugin.error(err?.message || mc.value.saveAISeatsFailed)
   } finally {
     submitting.value = false
   }

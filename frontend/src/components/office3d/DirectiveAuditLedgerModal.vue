@@ -17,7 +17,7 @@
               v-model="filters.sender_user_id"
               filterable
               clearable
-              placeholder="全部发令人"
+              :placeholder="ui.ledger.allSendersPlaceholder"
             >
               <t-option
                 v-for="opt in memberOptions"
@@ -32,7 +32,7 @@
               v-model="filters.target_user_id"
               filterable
               clearable
-              placeholder="全部接收人 / AI 员工"
+              :placeholder="ui.ledger.allTargetsPlaceholder"
             >
               <t-option
                 v-for="opt in memberOptions"
@@ -157,6 +157,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { fmtOfficeUi, getOfficeUiCopy } from '@/i18n/officeUiCopy'
 import { MessagePlugin } from 'tdesign-vue-next'
 
 import {
@@ -188,7 +189,8 @@ const emit = defineEmits<{
   (e: 'update:visible', value: boolean): void
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const ui = computed(() => getOfficeUiCopy(locale.value))
 const store = useOfficeCollaborationStore()
 
 const DIRECTIVE_TYPES: DirectiveType[] = ['instruct', 'urge', 'assign', 'feedback']
@@ -266,7 +268,9 @@ function resolveDisplayName(id: string | undefined, isAI = false): string {
   const byStripped = memberNameMap.value.get(stripped)
   if (byStripped) return byStripped
   if (/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(stripped)) {
-    return isAI ? `历史 AI 席位 #${stripped.slice(0, 6)}` : `历史成员 #${stripped.slice(0, 6)}`
+    return isAI
+      ? fmtOfficeUi(ui.value.ledger.historicalAISeat, { id: stripped.slice(0, 6) })
+      : fmtOfficeUi(ui.value.ledger.historicalMember, { id: stripped.slice(0, 6) })
   }
   return id
 }

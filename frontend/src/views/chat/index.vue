@@ -289,6 +289,7 @@ import { useMenuStore } from '@/stores/menu';
 import { useSettingsStore } from '@/stores/settings';
 import { useBrowserConnectionStore } from '@/stores/browserConnection';
 import { MessagePlugin } from 'tdesign-vue-next';
+import { getUiPolishCopy } from '@/i18n/uiPolishCopy';
 import { useI18n } from 'vue-i18n';
 import { useUIStore } from '@/stores/ui';
 import KnowledgeBaseEditorModal from '@/views/knowledge/KnowledgeBaseEditorModal.vue';
@@ -380,7 +381,8 @@ const isAgentStreamSession = () => {
 
 const uiStore = useUIStore();
 const { navigateToKnowledgeBaseList } = useKnowledgeBaseCreationNavigation();
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const uiCommon = computed(() => getUiPolishCopy(locale.value).common);
 // 任务147/A73②：firstModelId 不再参与发送或恢复（对话使用端已去选模），
 // 故此处不再解构；新建页仍按原签名写入，但值恒为空串。
 const { firstQuery, firstMentionedItems, firstImageFiles, firstAttachmentFiles, firstQuestionOrigin } = storeToRefs(usemenuStore);
@@ -718,10 +720,10 @@ async function handleFork(messageId) {
         await router.push(`/platform/chat/${data.session_id}`)
     } catch (err) {
         if (err?.status === 409 || err?.$httpStatus === 409) {
-            MessagePlugin.warning('请等本轮回答结束后再分叉')
+            MessagePlugin.warning(uiCommon.value.forkWaitStreamingWarn)
             return
         }
-        MessagePlugin.error('分叉失败，请重试')
+        MessagePlugin.error(uiCommon.value.forkFailedError)
     } finally {
         forkInFlight = false
     }

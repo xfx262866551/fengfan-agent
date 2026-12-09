@@ -29,24 +29,24 @@
             <span class="console__hero-name">
               {{ authStore.user?.username || authStore.user?.email || t('officeShell.console.title') }}
             </span>
-            <span class="console__hero-sub">{{ authStore.tenant?.name || '数字办公空间' }}</span>
+            <span class="console__hero-sub">{{ authStore.tenant?.name || ui.console.defaultSpaceName }}</span>
           </div>
         </div>
         <div class="console__hero-right">
-          <t-tooltip content="重开新号入驻引导对话或 3D 办公室轻导览" placement="bottom">
+          <t-tooltip :content="ui.console.onboardingTip" placement="bottom">
             <button
               type="button"
               class="console__guide-btn"
               @click="openOnboardingGuide"
             >
               <t-icon name="help-circle" size="14px" />
-              <span>入驻引导</span>
+              <span>{{ ui.console.onboardingBtn }}</span>
             </button>
           </t-tooltip>
-          <t-tooltip content="关联本机目录或在会话内创建代码/文档项目，支持 AI 协同增删查改" placement="bottom">
+          <t-tooltip :content="ui.console.localProjectTip" placement="bottom">
             <span><LocalProjectTriggerButton /></span>
           </t-tooltip>
-          <t-tooltip content="当前空间内你本人累计消耗的大模型 Token 数" placement="bottom">
+          <t-tooltip :content="ui.console.tokenUsageTip" placement="bottom">
             <div class="console__usage-pill">
               <span class="console__usage-label">{{ t('officeShell.console.usageLabel') }}</span>
               <strong class="console__usage-value">
@@ -146,7 +146,7 @@
               :key="card.key"
               :content="
                 card.allowed
-                  ? `${card.detailTip}（点击「让助手处理」示例：“${card.fallbackPrompt}”）`
+                  ? fmtOfficeUi(ui.console.promptExampleHint, { tip: card.detailTip, prompt: card.fallbackPrompt })
                   : `${t('officeShell.console.roleRequired', { role: card.requiredRoleLabel })} · ${card.capabilityTip}`
               "
               placement="top"
@@ -190,6 +190,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { fmtOfficeUi, getOfficeUiCopy } from '@/i18n/officeUiCopy'
 import { useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { logout as logoutApi } from '@/api/auth'
@@ -211,7 +212,8 @@ const emit = defineEmits<{
   (e: 'openPanel', path: string): void
 }>()
 
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
+const ui = computed(() => getOfficeUiCopy(locale.value))
 const router = useRouter()
 const authStore = useAuthStore()
 const assistant = useAssistantStore()

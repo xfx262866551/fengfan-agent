@@ -6,33 +6,33 @@
   <div class="office-list" :class="{ 'is-night': night }">
     <div class="office-list__container">
       <!-- 顶部模拟经营游戏态势统计四联牌 -->
-      <section class="office-list__kpis" aria-label="团队态势概览">
+      <section class="office-list__kpis" :aria-label="ui.memberList.kpisAria">
         <div class="office-list__kpi">
           <span class="office-list__kpi-orb is-blue"><t-icon name="usergroup" size="18px" /></span>
           <div class="office-list__kpi-meta">
             <strong>{{ members.length }}</strong>
-            <span>总在编席位</span>
+            <span>{{ ui.memberList.totalSeats }}</span>
           </div>
         </div>
         <div class="office-list__kpi">
           <span class="office-list__kpi-orb is-green"><t-icon name="play-circle" size="18px" /></span>
           <div class="office-list__kpi-meta">
             <strong>{{ workingCount }}</strong>
-            <span>正在推进任务</span>
+            <span>{{ ui.memberList.workingCount }}</span>
           </div>
         </div>
         <div class="office-list__kpi">
           <span class="office-list__kpi-orb is-cyan"><t-icon name="robot" size="18px" /></span>
           <div class="office-list__kpi-meta">
             <strong>{{ aiSeatCount }}</strong>
-            <span>AI 数字员工</span>
+            <span>{{ ui.memberList.aiWorkers }}</span>
           </div>
         </div>
         <div class="office-list__kpi">
           <span class="office-list__kpi-orb is-amber"><t-icon name="notification" size="18px" /></span>
           <div class="office-list__kpi-meta">
             <strong>{{ pendingTotal }}</strong>
-            <span>待处理批示</span>
+            <span>{{ ui.memberList.pendingDirectives }}</span>
           </div>
         </div>
       </section>
@@ -104,9 +104,9 @@
               <span class="office-list__identity">
                 <span class="office-list__name-row">
                   <span class="office-list__name">{{ member.user_name }}</span>
-                  <span v-if="isAIMember(member)" class="office-list__ai-pill">AI 坐席</span>
+                  <span v-if="isAIMember(member)" class="office-list__ai-pill">{{ ui.memberList.aiSeatPill }}</span>
                   <span v-else-if="member.seat_index" class="office-list__seat-pill">
-                    #{{ member.seat_index }}号位
+                    {{ fmtOfficeUi(ui.memberList.seatNumber, { index: member.seat_index }) }}
                   </span>
                 </span>
                 <span class="office-list__dept">
@@ -120,7 +120,7 @@
                 <t-tag size="small" variant="light" :theme="tagTheme(member)">
                   {{ member.screen_badge }}
                 </t-tag>
-                <span class="office-list__topic">{{ member.topic_label || '当前工位待命，点击可查看推进时间轴或下发工作批示' }}</span>
+                <span class="office-list__topic">{{ member.topic_label || ui.memberList.standbyHint }}</span>
               </span>
 
               <span v-if="member.pending_directive_count > 0" class="office-list__pending">
@@ -145,6 +145,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { fmtOfficeUi, getOfficeUiCopy } from '@/i18n/officeUiCopy'
 
 import type { OfficePresenceItem } from '@/api/officeCollaboration'
 import { attentionLabel, durationMinutes, statusTone } from '@/components/office3d/officeSceneModel'
@@ -163,7 +164,8 @@ const emit = defineEmits<{
   (e: 'bulk-directive'): void
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const ui = computed(() => getOfficeUiCopy(locale.value))
 
 const allSelected = computed(
   () => props.members.length > 0 && props.members.every((m) => props.selectedIds.includes(m.user_id)),

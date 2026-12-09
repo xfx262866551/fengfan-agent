@@ -193,7 +193,7 @@
                 class="assistant-onboarding__skip"
                 @click="dismissOnboardingDialogue"
               >
-                切换常规提问
+                {{ uiCommon.switchNormalChatBtn }}
               </button>
             </div>
 
@@ -267,6 +267,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { getUiPolishCopy } from '@/i18n/uiPolishCopy'
 import { useRoute } from 'vue-router'
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 import ChatView from '@/views/chat/index.vue'
@@ -323,7 +324,8 @@ import {
 import { removeSession, SESSION_MUTATION_EVENT, type SessionMutationDetail } from '@/components/sessionMutations'
 import type { PageContextPayload } from '@/api/chat/streame'
 
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
+const uiCommon = computed(() => getUiPolishCopy(locale.value).common)
 const route = useRoute()
 const childTabs = createChildAgentTabs()
 provide(childAgentTabsKey, childTabs)

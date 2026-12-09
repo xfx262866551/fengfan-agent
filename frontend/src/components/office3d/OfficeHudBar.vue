@@ -32,7 +32,7 @@
                 v-if="showCampusNav && floorCount > 1"
                 class="office-hud__elevator"
                 role="radiogroup"
-                aria-label="园区楼层切换"
+                :aria-label="ui.hud.floorSwitchAria"
               >
                 <button
                   v-for="floor in floors"
@@ -152,7 +152,7 @@
         <button
           type="button"
           class="office-hud__clay-btn office-hud__atmo-btn"
-          title="点击切换清晨/正午/黄昏/夜景光照与晴雨雪樱天气"
+          :title="ui.hud.atmosphereTriggerTitle"
         >
           <span class="office-hud__atmo-badge" aria-hidden="true">{{ weatherBadge }}</span>
           <strong class="office-hud__clock-num">{{ clockText }}</strong>
@@ -161,10 +161,10 @@
         <template #content>
           <div class="office-hud__popover">
             <div class="office-hud__pop-sec">
-              <span class="office-hud__pop-title">时间与昼夜光影（联动 3D 钟楼与暖灯）</span>
+              <span class="office-hud__pop-title">{{ ui.hud.timeSectionTitle }}</span>
               <div class="office-hud__pop-grid">
                 <button
-                  v-for="tm in TIME_MODE_OPTIONS"
+                  v-for="tm in timeModeOptions"
                   :key="tm.value"
                   type="button"
                   class="office-hud__pop-chip"
@@ -177,10 +177,10 @@
               </div>
             </div>
             <div class="office-hud__pop-sec">
-              <span class="office-hud__pop-title">园区天气氛围</span>
+              <span class="office-hud__pop-title">{{ ui.hud.weatherSectionTitle }}</span>
               <div class="office-hud__pop-grid">
                 <button
-                  v-for="wt in WEATHER_OPTIONS"
+                  v-for="wt in weatherOptions"
                   :key="wt.value"
                   type="button"
                   class="office-hud__pop-chip"
@@ -244,13 +244,13 @@
         type="button"
         class="office-hud__clay-btn office-hud__arch-btn"
         :class="{ 'is-active': architectOpen }"
-        title="开启蓝图测绘网格，直接在办公室新建/装潢部门区域、排布工位与派驻 AI 员工"
+        :title="ui.hud.architectTitle"
         @click="emit('toggle-architect')"
       >
         <span class="office-hud__btn-dot is-sky">
           <t-icon name="view-module" size="13px" />
         </span>
-        <span>{{ architectOpen ? '退出编排' : '区域编排' }}</span>
+        <span>{{ architectOpen ? ui.hud.architectExit : ui.hud.architectOpen }}</span>
       </button>
 
       <!-- 低频外观切换与管理台账收纳进磨砂抽屉菜单（附一句话说明，点击任意项立即自动收起） -->
@@ -265,7 +265,7 @@
           <span class="office-hud__btn-dot is-terra">
             <t-icon name="setting" size="13px" />
           </span>
-          <span>外观与管理</span>
+          <span>{{ ui.hud.manageBtn }}</span>
         </button>
         <template #content>
           <div class="office-hud__menu">
@@ -284,7 +284,7 @@
                     ? t('officeCollaboration.hud.skinHumanoid')
                     : t('officeCollaboration.hud.skinPets')
                 }}</strong>
-                <span>切换全员 3D 工位玩偶造型（萌宠雕塑 / Q 版人偶）</span>
+                <span>{{ ui.hud.avatarDesc }}</span>
               </div>
             </button>
 
@@ -303,7 +303,7 @@
                     ? t('officeCollaboration.hud.saverBusiness')
                     : t('officeCollaboration.hud.saverFun')
                 }}</strong>
-                <span>切换工位电脑显示器空闲待机画面风格</span>
+                <span>{{ ui.hud.screensaverDesc }}</span>
               </div>
             </button>
 
@@ -318,7 +318,7 @@
               </span>
               <div class="office-hud__menu-body">
                 <strong>{{ t('officeCollaboration.hud.open') }}</strong>
-                <span>修改企业品牌名称、主色、Logo 与共享坐席</span>
+                <span>{{ ui.hud.brandDesc }}</span>
               </div>
             </button>
 
@@ -333,7 +333,7 @@
               </span>
               <div class="office-hud__menu-body">
                 <strong>{{ t('officeCollaboration.hud.ledger') }}</strong>
-                <span>多条件检索并导出上级工作批示与状态流水</span>
+                <span>{{ ui.hud.ledgerDesc }}</span>
               </div>
             </button>
           </div>
@@ -353,6 +353,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { getOfficeUiCopy } from '@/i18n/officeUiCopy'
+import { getTimeModeOptions, getWeatherOptions } from './officeAtmosphere'
 
 import type { OfficeDepartmentRef, OfficePresenceItem } from '@/api/officeCollaboration'
 import {
@@ -428,7 +430,10 @@ const emit = defineEmits<{
   (e: 'open-config'): void
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const ui = computed(() => getOfficeUiCopy(locale.value))
+const timeModeOptions = computed(() => getTimeModeOptions(locale.value))
+const weatherOptions = computed(() => getWeatherOptions(locale.value))
 const atmoMenuVisible = ref(false)
 const manageMenuVisible = ref(false)
 
@@ -447,10 +452,11 @@ const weatherBadge = computed(() => {
   const w = props.weather ?? 'clear'
   if (w === 'clear') {
     const summary = props.atmosphereSummary ?? ''
-    if (summary.endsWith('夜晚')) return '🌙'
-    if (summary.endsWith('黄昏')) return '🌇'
+    const periods = ui.value.atmosphere.periods
+    if (summary.endsWith(periods.night) || summary.endsWith('夜晚')) return '🌙'
+    if (summary.endsWith(periods.dusk) || summary.endsWith('黄昏')) return '🌇'
   }
-  return WEATHER_OPTIONS.find((opt) => opt.value === w)?.badge ?? '☀️'
+  return weatherOptions.value.find((opt) => opt.value === w)?.badge ?? '☀️'
 })
 
 /** 搜索结果上限 6 条：再多会盖住办公室画面。 */

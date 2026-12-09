@@ -15,10 +15,10 @@
       <div class="docwf-orchestrator-banner">
         <div class="docwf-orchestrator-banner__text">
           <t-icon name="info-circle" />
-          <span>当前为「公文起草与送审台账」（通知 / 请示 / 纪要审签下发）。如需拖拽编排 12 类多节点 AI DAG 流程，请前往可视化工作流编排器。</span>
+          <span>{{ uiCommon.docWorkflowOrchestratorBanner }}</span>
         </div>
         <t-button size="small" variant="outline" @click="router.push('/platform/workflows')">
-          前往工作流编排器 →
+          {{ uiCommon.goToWorkflowStudioBtn }}
         </t-button>
       </div>
 
@@ -205,6 +205,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { getUiPolishCopy } from '@/i18n/uiPolishCopy'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -224,7 +225,8 @@ import {
 } from '@/api/document-workflow'
 import { listDepartments } from '@/api/organization/departments'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const uiCommon = computed(() => getUiPolishCopy(locale.value).common)
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()

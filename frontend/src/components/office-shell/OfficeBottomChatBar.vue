@@ -16,8 +16,8 @@
     <!-- 弹出层 1：`@` 点名同事 / AI 数字员工 / 知识库 -->
     <div v-if="popupMode === 'mention'" class="office-chatbar__popup" role="listbox">
       <div class="office-chatbar__popup-head">
-        <span class="office-chatbar__popup-title">@ 选择对话或协作对象</span>
-        <span class="office-chatbar__popup-hint">↑↓ 选择 · Enter 确认</span>
+        <span class="office-chatbar__popup-title">{{ cb.mentionTitle }}</span>
+        <span class="office-chatbar__popup-hint">{{ cb.mentionHint }}</span>
       </div>
       <div v-if="filteredMentions.length" class="office-chatbar__popup-list">
         <button
@@ -38,14 +38,14 @@
           <span v-if="item.detail" class="office-chatbar__item-detail">{{ item.detail }}</span>
         </button>
       </div>
-      <p v-else class="office-chatbar__popup-empty">暂无可提及的同事、AI 工位或知识库</p>
+      <p v-else class="office-chatbar__popup-empty">{{ cb.mentionEmpty }}</p>
     </div>
 
     <!-- 弹出层 2：`/` 快捷业务指令菜单 -->
     <div v-if="popupMode === 'slash'" class="office-chatbar__popup" role="listbox">
       <div class="office-chatbar__popup-head">
-        <span class="office-chatbar__popup-title">/ 快捷业务指令（按当前角色授权可见）</span>
-        <span class="office-chatbar__popup-hint">↑↓ 选择 · Enter 触发</span>
+        <span class="office-chatbar__popup-title">{{ cb.slashTitle }}</span>
+        <span class="office-chatbar__popup-hint">{{ cb.slashHint }}</span>
       </div>
       <div v-if="filteredActions.length" class="office-chatbar__popup-list">
         <button
@@ -64,7 +64,7 @@
           <span class="office-chatbar__item-detail">{{ actionPrompt(act) }}</span>
         </button>
       </div>
-      <p v-else class="office-chatbar__popup-empty">没有匹配的业务指令</p>
+      <p v-else class="office-chatbar__popup-empty">{{ cb.slashEmpty }}</p>
     </div>
 
     <!-- 弹出层 3：交互式智能填空引导卡（公文 / 批示 / AI 派单 / 知识循证） -->
@@ -116,7 +116,7 @@
         </div>
 
         <div v-if="templateCandidateTargets.length" class="office-chatbar__tpl-row">
-          <span class="office-chatbar__tpl-label">对象</span>
+          <span class="office-chatbar__tpl-label">{{ cb.targetLabel }}</span>
           <div class="office-chatbar__tpl-options">
             <button
               v-for="cand in templateCandidateTargets"
@@ -143,10 +143,10 @@
           <span class="office-chatbar__tpl-preview">{{ composedPreview }}</span>
           <div class="office-chatbar__tpl-actions">
             <button type="button" class="office-chatbar__panel-btn" @click="fillTemplateToDraft">
-              填入微调
+              {{ cb.fillToEditBtn }}
             </button>
             <button type="button" class="office-chatbar__send-btn" @click="submitTemplateNow">
-              <span>一键发送</span>
+              <span>{{ cb.quickSendBtn }}</span>
               <t-icon name="send" size="14px" />
             </button>
           </div>
@@ -157,7 +157,7 @@
     <!-- 弹出层 4：上滑磨砂玻璃快捷百宝箱抽屉（收纳态势简报、场景引导胶囊与低频会话工具，让主对话条极致清爽） -->
     <div v-if="popupMode === 'drawer'" class="office-chatbar__popup office-chatbar__drawer">
       <div class="office-chatbar__popup-head">
-        <span class="office-chatbar__popup-title">快捷指令与工具</span>
+        <span class="office-chatbar__popup-title">{{ cb.toolsDrawerTitle }}</span>
         <button
           type="button"
           class="office-chatbar__tpl-close"
@@ -185,7 +185,7 @@
 
         <!-- 角色与场景自适应快捷引导胶囊 -->
         <div class="office-chatbar__drawer-section">
-          <span class="office-chatbar__drawer-label">场景快捷发起（{{ activeSceneLabel }}）</span>
+          <span class="office-chatbar__drawer-label">{{ fmtOfficeUi(cb.sceneQuickTitle, { scene: activeSceneLabel }) }}</span>
           <div class="office-chatbar__quick" role="list">
             <button
               v-for="chip in quickChips"
@@ -209,7 +209,7 @@
             @click="toggleSlashPopup"
           >
             <span class="office-chatbar__tool-symbol">/</span>
-            <span class="office-chatbar__tool-text">业务指令菜单</span>
+            <span class="office-chatbar__tool-text">{{ cb.slashMenuBtn }}</span>
           </button>
 
           <button
@@ -219,7 +219,7 @@
             @click="toggleTemplatePopup"
           >
             <t-icon name="lightbulb" size="14px" />
-            <span class="office-chatbar__tool-text">公文/批示填空模板</span>
+            <span class="office-chatbar__tool-text">{{ cb.templatePickerBtn }}</span>
           </button>
 
           <button
@@ -229,7 +229,7 @@
             @click="openCmdk"
           >
             <t-icon name="search" size="14px" />
-            <span class="office-chatbar__tool-text">全局搜索 ⌘K</span>
+            <span class="office-chatbar__tool-text">{{ cb.globalSearchBtn }}</span>
           </button>
 
           <button
@@ -247,7 +247,7 @@
             @click="reopenOnboardingDialogue"
           >
             <t-icon name="help-circle" size="14px" />
-            <span class="office-chatbar__tool-text">入驻引导对话</span>
+            <span class="office-chatbar__tool-text">{{ cb.onboardingBtn }}</span>
           </button>
 
           <button
@@ -283,7 +283,7 @@
       v-if="showOnboardingBanner && popupMode === 'none' && !liveIntentHint && !assistant.visible"
       class="office-chatbar__onboarding-banner"
       role="region"
-      aria-label="新账号入驻引导对话"
+      :aria-label="cb.onboardingAria"
     >
       <span class="office-chatbar__onboarding-badge">{{ onboardingDialogue.badge }}</span>
       <span class="office-chatbar__onboarding-text">{{ onboardingDialogue.bannerText }}</span>
@@ -305,7 +305,7 @@
         <button
           type="button"
           class="office-chatbar__onboarding-close"
-          aria-label="暂不需要入驻引导"
+          :aria-label="cb.dismissOnboardingAria"
           @click="dismissOnboardingBanner"
         >
           ×
@@ -320,12 +320,12 @@
           type="button"
           class="office-chatbar__tool-pill office-chatbar__drawer-trigger"
           :class="{ 'is-active': popupMode === 'drawer' }"
-          title="展开快捷场景引导、实时态势提醒与会话工具抽屉"
+          :title="cb.toolboxTitle"
           @mousedown.prevent
           @click="toggleDrawerPopup"
         >
           <t-icon name="app" size="14px" />
-          <span class="office-chatbar__tool-text office-chatbar__hide-xs">百宝箱</span>
+          <span class="office-chatbar__tool-text office-chatbar__hide-xs">{{ cb.toolboxLabel }}</span>
           <span
             v-if="smartBriefing.tone === 'warning'"
             class="office-chatbar__notify-dot"
@@ -355,12 +355,12 @@
           type="button"
           class="office-chatbar__tool-pill"
           :class="{ 'is-active': popupMode === 'mention' }"
-          title="@ 点名同事、AI 工位、知识库或本地项目文件"
+          :title="cb.mentionBtnTitle"
           @mousedown.prevent
           @click="toggleMentionPopup"
         >
           <span class="office-chatbar__tool-symbol">@</span>
-          <span v-if="!displayedPickedMentions.length" class="office-chatbar__tool-text office-chatbar__hide-xs">点名</span>
+          <span v-if="!displayedPickedMentions.length" class="office-chatbar__tool-text office-chatbar__hide-xs">{{ cb.mentionBtnLabel }}</span>
         </button>
 
         <LocalProjectTriggerButton class="office-chatbar__hide-xs" />
@@ -380,7 +380,7 @@
       </div>
 
       <div class="office-chatbar__tools-right">
-        <t-tooltip :content="assistant.visible ? '收起右侧会话面板' : '展开右侧完整会话面板'" placement="top">
+        <t-tooltip :content="assistant.visible ? cb.panelCollapseTip : cb.panelExpandTip" placement="top">
           <button
             type="button"
             class="office-chatbar__panel-btn office-chatbar__hide-xs"
@@ -389,7 +389,7 @@
             @click="assistant.toggle()"
           >
             <t-icon name="chat" size="14px" />
-            <span>{{ assistant.visible ? '收起' : '对话窗' }}</span>
+            <span>{{ assistant.visible ? cb.panelCollapseLabel : cb.panelExpandLabel }}</span>
           </button>
         </t-tooltip>
 
@@ -410,6 +410,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { fmtOfficeUi, getOfficeUiCopy } from '@/i18n/officeUiCopy'
 
 import { listKnowledgeBases } from '@/api/knowledge-base'
 import LocalProjectTriggerButton from '@/components/LocalProjectTriggerButton.vue'
@@ -457,7 +458,8 @@ import {
   openOnboardingDialogue,
 } from '@/config/contextualGuides'
 
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
+const cb = computed(() => getOfficeUiCopy(locale.value).chatBar)
 const assistant = useAssistantStore()
 const authStore = useAuthStore()
 const officeStore = useOfficeCollaborationStore()
@@ -686,10 +688,10 @@ function reopenOnboardingDialogue() {
 const activeSceneLabel = computed(() => {
   const ctx = assistant.pageContext
   if (ctx?.officeSeatName) {
-    return `聚焦：${ctx.officeSeatName}`
+    return fmtOfficeUi(cb.value.focusPrefix, { name: ctx.officeSeatName })
   }
   if (ctx?.officeCampusView === 'department' && ctx?.officeDeptName) {
-    return `区域：${ctx.officeDeptName}`
+    return fmtOfficeUi(cb.value.zonePrefix, { name: ctx.officeDeptName })
   }
   return t('assistant.welcomeTitle')
 })
@@ -728,7 +730,7 @@ const allMentions = computed<MentionCandidate[]>(() => {
         id: item.user_id,
         name: item.user_name,
         kind: 'ai_seat',
-        detail: `${item.dept_name || 'AI 数字员工'} · ${item.screen_badge || '共享工位'}`,
+        detail: `${item.dept_name || cb.value.aiWorkerFallback} · ${item.screen_badge || cb.value.sharedSeatFallback}`,
         allowed: canSeeAISeat(identity, item.dept_tenant_id),
       })
     } else if (item.user_id !== authStore.user?.id) {
@@ -736,7 +738,7 @@ const allMentions = computed<MentionCandidate[]>(() => {
         id: item.user_id,
         name: item.user_name,
         kind: 'colleague',
-        detail: item.job_title || item.dept_name || '同事',
+        detail: item.job_title || item.dept_name || cb.value.colleagueFallback,
         allowed: canSeeColleague(identity, item.dept_tenant_id),
       })
     }
@@ -748,7 +750,7 @@ const allMentions = computed<MentionCandidate[]>(() => {
           id: e.path,
           name: e.path,
           kind: 'local_file' as const,
-          detail: `本地项目 · ${localProjectStore.projectName}`,
+          detail: fmtOfficeUi(cb.value.localProjectDetail, { name: localProjectStore.projectName }),
           allowed: true,
         }))
     : []
@@ -793,9 +795,9 @@ const filteredActions = computed(() => {
 
 function mentionBadgeText(kind: MentionKind): string {
   if (kind === 'ai_seat') return 'AI'
-  if (kind === 'knowledgeBase') return '库'
-  if (kind === 'local_file') return '文件'
-  return '人'
+  if (kind === 'knowledgeBase') return cb.value.badgeKb
+  if (kind === 'local_file') return cb.value.badgeFile
+  return cb.value.badgePerson
 }
 
 /** 按需懒加载一次当前租户可见知识库（严格遵守无租户/unassigned 零请求红线）。 */
@@ -833,12 +835,12 @@ async function ensureKnowledgeBasesLoaded() {
         const level = kb.kb_level || kb.scope || ''
         const detail =
           level === 'company'
-            ? '公司共享知识库'
+            ? cb.value.kbCompanyShared
             : level === 'department'
-              ? '部门共享知识库'
+              ? cb.value.kbDeptShared
               : level === 'personal'
-                ? '个人知识库'
-                : '可见知识库'
+                ? cb.value.kbPersonal
+                : cb.value.kbVisible
         return {
           id: String(kb.id),
           name: String(kb.name).trim(),
@@ -1103,9 +1105,11 @@ async function submitPrompt(rawQuery: string) {
       for (const fileItem of activeFiles) {
         const snippet = await localProjectStore.readBoundedMentionSnippet(fileItem.id)
         if (snippet) {
-          blocks.push(
-            `[本地项目「${localProjectStore.projectName}」文件片段：${fileItem.id}]\n\`\`\`\n${snippet}\n\`\`\``,
-          )
+          const header = fmtOfficeUi(cb.value.localSnippetHeader, {
+            project: localProjectStore.projectName,
+            file: fileItem.id,
+          })
+          blocks.push(`${header}\n\`\`\`\n${snippet}\n\`\`\``)
         }
       }
       if (blocks.length > 0) {

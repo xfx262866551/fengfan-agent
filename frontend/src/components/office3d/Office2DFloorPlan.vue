@@ -19,7 +19,7 @@
             </h3>
           </div>
           <div class="office-campus__compass" aria-hidden="true">
-            <span>N ↑ 建筑平面图</span>
+            <span>{{ ui.floorPlan.compassTitle }}</span>
           </div>
         </header>
 
@@ -39,7 +39,7 @@
           >
             <span class="office-campus__sign">
               <span class="office-campus__sign-crest" aria-hidden="true">
-                {{ (room.name || '部').slice(0, 1) }}
+                {{ (room.name || ui.floorPlan.deptFallbackInitial).slice(0, 1) }}
               </span>
               <span class="office-campus__sign-main">
                 <span class="office-campus__sign-row">
@@ -92,10 +92,10 @@
 
         <!-- 连通前厅与公共连廊区 -->
         <footer class="office-campus__atrium" aria-hidden="true">
-          <span>洽谈区</span>
-          <span>接待台与主连廊</span>
-          <span>茶水角</span>
-          <span>中庭水景</span>
+          <span>{{ ui.floorPlan.loungeZone }}</span>
+          <span>{{ ui.floorPlan.receptionCorridor }}</span>
+          <span>{{ ui.floorPlan.teaCorner }}</span>
+          <span>{{ ui.floorPlan.atriumWater }}</span>
         </footer>
       </section>
 
@@ -115,9 +115,9 @@
       </div>
 
       <div class="office-plan__amenities" aria-hidden="true">
-        <span class="office-plan__amenity">讨论区</span>
-        <span class="office-plan__amenity">项目白板</span>
-        <span class="office-plan__amenity">茶水间</span>
+        <span class="office-plan__amenity">{{ ui.floorPlan.amenityDiscussion }}</span>
+        <span class="office-plan__amenity">{{ ui.floorPlan.amenityWhiteboard }}</span>
+        <span class="office-plan__amenity">{{ ui.floorPlan.amenityPantry }}</span>
       </div>
 
       <div class="office-plan__grid">
@@ -148,7 +148,7 @@
           >
             <span class="office-plan__monitor-cam" aria-hidden="true"></span>
             <span class="office-plan__monitor-badge">{{ member.screen_badge }}</span>
-            <span class="office-plan__monitor-topic">{{ member.topic_label || '待命就绪' }}</span>
+            <span class="office-plan__monitor-topic">{{ member.topic_label || ui.floorPlan.standbyTopic }}</span>
             <span
               v-if="member.pending_directive_count > 0"
               class="office-plan__monitor-pending"
@@ -208,6 +208,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { getOfficeUiCopy } from '@/i18n/officeUiCopy'
 
 import type { OfficePresenceItem } from '@/api/officeCollaboration'
 import { attentionLabel, statusTone } from '@/components/office3d/officeSceneModel'
@@ -237,24 +238,13 @@ const emit = defineEmits<{
   (e: 'pick-room', tenantId: number): void
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const ui = computed(() => getOfficeUiCopy(locale.value))
 
 const isOverview = computed(() => props.campusView === 'overview')
 
-const STYLE_LABELS: Record<CampusZoneStyle, string> = {
-  executive_oak: '总裁茶席决策厅',
-  tech_lab: '极客双联研发舱',
-  creative_terrazzo: '天窗画架工坊',
-  media_studio: '柔光摄影新媒体舱',
-  finance_vault: '复古银行灯法务室',
-  ops_command: '弧形大屏指挥中心',
-  product_atelier: '阶梯路演共创室',
-  hr_bookcafe: '原木书吧文化室',
-  ops_carpet: '暖调协同办公厅',
-}
-
 function styleLabelOf(style: CampusZoneStyle): string {
-  return STYLE_LABELS[style] || '标准办公区'
+  return ui.value.floorPlan.styles[style] || ui.value.floorPlan.defaultStyle
 }
 
 const groupedFloors = computed<CampusFloorPlan[]>(() => {

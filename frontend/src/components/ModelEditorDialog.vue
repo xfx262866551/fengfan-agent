@@ -599,12 +599,12 @@
         <!-- Chat / VLM: 思考协议与思考强度配置（无需手写 compat JSON） -->
         <template v-if="showThinkingConfig">
           <div v-if="isOpenAICompletionsProtocol" class="form-item">
-            <label class="form-label">思考协议格式</label>
+            <label class="form-label">{{ uiCommon.thinkingFormatLabel }}</label>
             <t-select :model-value="selectedThinkingFormat" @update:model-value="handleThinkingFormatChange">
-              <t-option v-for="opt in THINKING_FORMAT_OPTIONS" :key="opt.value" :value="opt.value" :label="opt.label" />
+              <t-option v-for="opt in thinkingFormatOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
             </t-select>
             <p class="form-desc">
-              控制向模型接口传递思考开关与强度的协议格式；选择「自动识别」则沿用厂商或内置目录默认规则。
+              {{ uiCommon.thinkingFormatDesc }}
             </p>
           </div>
 
@@ -613,11 +613,11 @@
               <label class="form-label" style="margin-bottom: 0;">{{ $t('modelCatalog.thinkingLevels') }}</label>
               <t-button v-if="hasCustomThinkingLevels" variant="text" size="small" theme="primary"
                 @click="resetThinkingLevels">
-                恢复目录默认
+                {{ uiCommon.resetCatalogDefaultBtn }}
               </t-button>
             </div>
             <p v-if="selectedThinkingFormat === 'none'" class="form-desc">
-              已禁用思考参数，对话中不展示思考强度选择器。
+              {{ uiCommon.thinkingDisabledDesc }}
             </p>
             <template v-else>
               <t-checkbox-group :model-value="selectedThinkingLevels" :options="thinkingLevelOptions"
@@ -712,6 +712,7 @@ import {
   type ModelSpecOverride,
 } from '@/api/model'
 import { useI18n } from 'vue-i18n'
+import { getUiPolishCopy } from '@/i18n/uiPolishCopy'
 import { useUIStore } from '@/stores/ui'
 import { useModelProvidersStore } from '@/stores/modelProviders'
 import {
@@ -822,17 +823,6 @@ const LEGACY_THINKING_CONTROL_VALUES = ['none', 'enable_thinking', 'thinking_typ
 /** Keys of extra_config that are edited by dedicated controls, not the generic renderer. */
 const RESERVED_EXTRA_CONFIG_KEYS = new Set(['thinking_control'])
 
-/** OpenAI-compatible thinking protocol options persisted in parameters.spec.compat.thinking_format. */
-const THINKING_FORMAT_OPTIONS = [
-  { value: '', label: '自动识别（沿用目录/厂商默认）' },
-  { value: 'openai', label: 'OpenAI reasoning_effort（GPT / o 系列 / OpenAI 兼容网关）' },
-  { value: 'thinking-type', label: 'thinking.type + reasoning_effort（GLM / DeepSeek / 火山方舟等）' },
-  { value: 'enable-thinking', label: 'enable_thinking + thinking_budget（Qwen / DashScope）' },
-  { value: 'chat-template-kwargs', label: 'chat_template_kwargs.enable_thinking（vLLM / SGLang 私有化部署）' },
-  { value: 'openrouter', label: 'OpenRouter reasoning' },
-  { value: 'none', label: '禁用思考参数' },
-] as const
-
 const GRADED_THINKING_LEVELS = new Set<string>(['minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
 
 type EditorModelType = 'chat' | 'embedding' | 'rerank' | 'vllm' | 'asr' | 'imageGen'
@@ -847,6 +837,16 @@ interface Props {
 }
 
 const { t, locale } = useI18n()
+const uiCommon = computed(() => getUiPolishCopy(locale.value).common)
+const thinkingFormatOptions = computed(() => [
+  { value: '', label: uiCommon.value.thinkingOptAuto },
+  { value: 'openai', label: uiCommon.value.thinkingOptOpenAI },
+  { value: 'thinking-type', label: uiCommon.value.thinkingOptThinkingType },
+  { value: 'enable-thinking', label: uiCommon.value.thinkingOptEnableThinking },
+  { value: 'chat-template-kwargs', label: uiCommon.value.thinkingOptChatTemplateKwargs },
+  { value: 'openrouter', label: uiCommon.value.thinkingOptOpenRouter },
+  { value: 'none', label: uiCommon.value.thinkingOptNone },
+])
 const uiStore = useUIStore()
 const providersStore = useModelProvidersStore()
 

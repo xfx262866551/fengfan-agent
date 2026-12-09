@@ -9,6 +9,8 @@
  *   3. 雾色、天光、太阳高度角、夜景暖灯强度与曝光度集中由一张调色板纯函数派生。
  */
 
+import { getOfficeUiCopy } from '../../i18n/officeUiCopy.ts'
+
 export type TimePhase = 'morning' | 'day' | 'dusk' | 'night'
 export type TimeControlMode = 'auto' | TimePhase
 export type WeatherKind = 'clear' | 'rain' | 'snow' | 'blossom'
@@ -55,52 +57,56 @@ export interface AtmosphereLightPalette {
   isNightLike: boolean
 }
 
+export function getTimeModeOptions(locale?: string): ReadonlyArray<{
+  value: TimeControlMode
+  label: string
+  icon: string
+  hint: string
+}> {
+  const opts = getOfficeUiCopy(locale).atmosphere.timeOptions
+  return [
+    { value: 'auto', label: opts.auto.label, icon: 'time', hint: opts.auto.hint },
+    { value: 'morning', label: opts.morning.label, icon: 'sunny', hint: opts.morning.hint },
+    { value: 'day', label: opts.day.label, icon: 'sunny', hint: opts.day.hint },
+    { value: 'dusk', label: opts.dusk.label, icon: 'cloudy-sunny', hint: opts.dusk.hint },
+    { value: 'night', label: opts.night.label, icon: 'moon', hint: opts.night.hint },
+  ]
+}
+
 export const TIME_MODE_OPTIONS: ReadonlyArray<{
   value: TimeControlMode
   label: string
   icon: string
   hint: string
-}> = [
-  { value: 'auto', label: '跟随真实时间', icon: 'time', hint: '按当前电脑时钟自动切换晨昏昼夜' },
-  { value: 'morning', label: '清晨朝霞', icon: 'sunny', hint: '08:30 柔和晨光与清爽薄雾' },
-  { value: 'day', label: '暖阳正午', icon: 'sunny', hint: '14:00 明快通透的陶土暖阳' },
-  { value: 'dusk', label: '落日黄昏', icon: 'cloudy-sunny', hint: '18:15 琥珀夕照与初亮暖灯' },
-  { value: 'night', label: '静谧夜景', icon: 'moon', hint: '21:30 靛蓝夜色与温馨室内灯火' },
-]
+}> = getTimeModeOptions('zh-CN')
+
+export function getWeatherOptions(locale?: string): ReadonlyArray<{
+  value: WeatherKind
+  label: string
+  badge: string
+  hint: string
+}> {
+  const opts = getOfficeUiCopy(locale).atmosphere.weatherOptions
+  return [
+    { value: 'clear', label: opts.clear.label, badge: '☀️', hint: opts.clear.hint },
+    { value: 'rain', label: opts.rain.label, badge: '🌧️', hint: opts.rain.hint },
+    { value: 'snow', label: opts.snow.label, badge: '❄️', hint: opts.snow.hint },
+    { value: 'blossom', label: opts.blossom.label, badge: '🌸', hint: opts.blossom.hint },
+  ]
+}
 
 export const WEATHER_OPTIONS: ReadonlyArray<{
   value: WeatherKind
   label: string
   badge: string
   hint: string
-}> = [
-  { value: 'clear', label: '晴朗微风', badge: '☀️', hint: '暖金阳光微尘轻柔漂浮' },
-  { value: 'rain', label: '听雨办公', badge: '🌧️', hint: '庭院细雨斜织，室内更显温馨' },
-  { value: 'snow', label: '瑞雪纷飞', badge: '❄️', hint: '轻盈雪绒飘落草坪与雨棚' },
-  { value: 'blossom', label: '落英微醺', badge: '🌸', hint: '春日粉白花瓣随风掠过树梢' },
-]
-
-const WEEKDAYS_ZH = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const
+}> = getWeatherOptions('zh-CN')
 
 const PHASE_PREVIEW_HM: Record<TimePhase, [number, number]> = {
   morning: [8, 30],
   day: [14, 0],
   dusk: [18, 15],
   night: [21, 30],
-}
-
-const PHASE_LABELS: Record<TimePhase, string> = {
-  morning: '清晨',
-  day: '午后',
-  dusk: '黄昏',
-  night: '夜晚',
-}
-
-const WEATHER_PREFIX: Record<WeatherKind, string> = {
-  clear: '晴朗',
-  rain: '微雨',
-  snow: '飘雪',
-  blossom: '花风',
 }
 
 /** 根据小时（0..23）判定自然昼夜阶段。 */
@@ -120,7 +126,9 @@ export function resolveTimePhase(mode: TimeControlMode, now: Date = new Date()):
 export function buildClockSnapshot(
   state: OfficeAtmosphereState,
   now: Date = new Date(),
+  locale?: string,
 ): ClockSnapshot {
+  const atmo = getOfficeUiCopy(locale).atmosphere
   const phase = resolveTimePhase(state.timeMode, now)
   const [hours, minutes] =
     state.timeMode === 'auto'
@@ -129,17 +137,18 @@ export function buildClockSnapshot(
 
   const hh = String(hours).padStart(2, '0')
   const mm = String(minutes).padStart(2, '0')
-  const weekdayZh = WEEKDAYS_ZH[now.getDay()] ?? '今日'
+  const weekdayZh = atmo.weekdays[now.getDay()] ?? atmo.todayFallback
 
   const hour12 = (hours % 12) + minutes / 60
   const hourHandRad = -((hour12 / 12) * Math.PI * 2)
   const minuteHandRad = -(((minutes + now.getSeconds() / 60) / 60) * Math.PI * 2)
+  const sep = atmo.summaryOrder === 'weatherSpacePeriod' ? ' ' : ''
 
   return {
     clockText: `${hh}:${mm}`,
     weekdayZh,
     phase,
-    summaryLabel: `${WEATHER_PREFIX[state.weather]}${PHASE_LABELS[phase]}`,
+    summaryLabel: `${atmo.weathers[state.weather]}${sep}${atmo.periods[phase]}`,
     hourHandRad,
     minuteHandRad,
   }

@@ -8,7 +8,7 @@
   -->
   <t-dialog
     :visible="localProject.workspaceVisible"
-    header="本地文件夹项目工作区"
+    :header="lp.modal.header"
     :width="isMobile ? '358px' : '920px'"
     placement="center"
     attach="body"
@@ -21,9 +21,9 @@
         <div class="lp-empty__medallion">
           <t-icon name="folder-open" size="30px" />
         </div>
-        <h3 class="lp-empty__title">授权本地文件夹，在会话中直接创建与读写项目</h3>
+        <h3 class="lp-empty__title">{{ lp.modal.emptyTitle }}</h3>
         <p class="lp-empty__desc">
-          通过浏览器本地目录授权后，你可以在此直接对本地文件进行<strong>新建、读取、修改、删除</strong>，也可以在对话里让 AI 助手直接帮你生成项目骨架、修改代码或整理文档。文件夹路径与内容仅保留在你的本机浏览器，绝不上报公共办公室大屏。
+          {{ lp.modal.emptyDescPrefix }}<strong>{{ lp.modal.emptyDescStrong }}</strong>{{ lp.modal.emptyDescSuffix }}
         </p>
         <div class="lp-empty__actions">
           <button
@@ -33,15 +33,15 @@
             @click="localProject.reconnectSavedFolder()"
           >
             <t-icon name="refresh" size="16px" />
-            <span>一键恢复上次项目「{{ localProject.reconnectableProjectName }}」</span>
+            <span>{{ fmtLocalProject(lp.modal.reconnectBtn, { name: localProject.reconnectableProjectName }) }}</span>
           </button>
           <button type="button" class="lp-clay-btn is-primary" @click="onPickFolder">
             <t-icon name="folder-add" size="16px" />
-            <span>授权本地文件夹（直连读写）</span>
+            <span>{{ lp.modal.authorizeBtn }}</span>
           </button>
           <button type="button" class="lp-clay-pill" @click="triggerFolderUpload">
             <t-icon name="upload" size="14px" />
-            <span>导入本地文件夹</span>
+            <span>{{ lp.modal.importBtn }}</span>
           </button>
           <input
             ref="folderUploadRef"
@@ -57,18 +57,18 @@
             v-model="newProjectName"
             type="text"
             class="lp-input lp-empty__name-input"
-            placeholder="或输入新项目名称（如 fengfan-demo），直接在会话中创建项目"
+            :placeholder="lp.modal.quickCreatePlaceholder"
             @keydown.enter.prevent="onCreateSessionProject"
           />
           <button type="button" class="lp-clay-pill is-accent" @click="onCreateSessionProject">
             <t-icon name="add" size="14px" />
-            <span>在会话中新建项目</span>
+            <span>{{ lp.modal.quickCreateBtn }}</span>
           </button>
         </div>
         <div class="lp-empty__rules">
-          <span>默认开启「变更前确认」</span>
-          <span>删除文件始终需要二次确认</span>
-          <span>禁止访问项目目录之外的路径</span>
+          <span>{{ lp.modal.ruleConfirm }}</span>
+          <span>{{ lp.modal.ruleDelete }}</span>
+          <span>{{ lp.modal.ruleSandbox }}</span>
         </div>
       </div>
 
@@ -81,19 +81,19 @@
             </span>
             <div class="lp-toolbar__meta">
               <span class="lp-toolbar__name">{{ localProject.projectName }}</span>
-              <span class="lp-toolbar__sub">已授权读写 · 共 {{ localProject.entries.length }} 项</span>
+              <span class="lp-toolbar__sub">{{ fmtLocalProject(lp.modal.boundSub, { count: localProject.entries.length }) }}</span>
             </div>
             <button type="button" class="lp-clay-pill" @click="localProject.exportProjectZip()">
               <t-icon name="download" size="13px" />
-              <span>导出 ZIP</span>
+              <span>{{ lp.modal.exportZipBtn }}</span>
             </button>
-            <button type="button" class="lp-clay-pill" @click="onPickFolder">切换目录</button>
-            <button type="button" class="lp-clay-pill is-muted" @click="onDisconnect">断开</button>
+            <button type="button" class="lp-clay-pill" @click="onPickFolder">{{ lp.modal.switchDirBtn }}</button>
+            <button type="button" class="lp-clay-pill is-muted" @click="onDisconnect">{{ lp.modal.disconnectBtn }}</button>
           </div>
 
-          <div class="lp-modes" role="radiogroup" aria-label="本地项目权限档位">
+          <div class="lp-modes" role="radiogroup" :aria-label="lp.modal.modesAriaLabel">
             <button
-              v-for="m in LOCAL_PROJECT_MODE_OPTIONS"
+              v-for="m in modeOptions"
               :key="m.value"
               type="button"
               role="radio"
@@ -118,7 +118,7 @@
                 @click="openCreator('file')"
               >
                 <t-icon name="file-add" size="14px" />
-                <span>新建文件</span>
+                <span>{{ lp.modal.newFileBtn }}</span>
               </button>
               <button
                 type="button"
@@ -126,7 +126,7 @@
                 @click="openCreator('folder')"
               >
                 <t-icon name="folder-add" size="14px" />
-                <span>新建目录</span>
+                <span>{{ lp.modal.newFolderBtn }}</span>
               </button>
               <button
                 type="button"
@@ -143,12 +143,12 @@
                 v-model="creatorPath"
                 type="text"
                 class="lp-input"
-                :placeholder="creatorMode === 'file' ? '相对路径，如 src/app.ts 或 README.md' : '相对目录，如 docs/design'"
+                :placeholder="creatorMode === 'file' ? lp.modal.filePathPlaceholder : lp.modal.folderPathPlaceholder"
                 @keydown.enter.prevent="confirmCreate"
               />
               <div class="lp-creator__btns">
-                <button type="button" class="lp-clay-pill is-accent" @click="confirmCreate">创建</button>
-                <button type="button" class="lp-clay-pill is-muted" @click="creatorMode = null">取消</button>
+                <button type="button" class="lp-clay-pill is-accent" @click="confirmCreate">{{ lp.modal.createBtn }}</button>
+                <button type="button" class="lp-clay-pill is-muted" @click="creatorMode = null">{{ lp.modal.cancelBtn }}</button>
               </div>
             </div>
 
@@ -156,7 +156,7 @@
               v-model="treeFilter"
               type="text"
               class="lp-input"
-              placeholder="过滤文件名或路径…"
+              :placeholder="lp.modal.filterPlaceholder"
             />
 
             <div class="lp-tree">
@@ -177,15 +177,15 @@
                 <button
                   type="button"
                   class="lp-tree__del"
-                  title="删除（需二次确认）"
-                  aria-label="删除"
+                  :title="lp.modal.deleteTitle"
+                  :aria-label="lp.modal.deleteAriaLabel"
                   @click.stop="onDeleteEntry(item.path)"
                 >
                   <t-icon name="delete" size="13px" />
                 </button>
               </div>
               <p v-if="!filteredEntries.length" class="lp-tree__empty">
-                目录为空，点击上方「新建文件」或让 AI 助手生成项目结构
+                {{ lp.modal.emptyDirHint }}
               </p>
             </div>
           </aside>
@@ -194,7 +194,7 @@
           <section class="lp-editor">
             <div class="lp-editor__head">
               <span class="lp-editor__file">
-                {{ activeFilePath || '选择左侧文件查看/编辑，或直接让 AI 助手操作整个项目' }}
+                {{ activeFilePath || lp.modal.selectFileHint }}
               </span>
               <div class="lp-editor__btns">
                 <button
@@ -202,7 +202,7 @@
                   class="lp-clay-pill"
                   @click="askAIAboutProject"
                 >
-                  让助手读写此项目
+                  {{ lp.modal.askAIBtn }}
                 </button>
                 <button
                   v-if="activeFilePath"
@@ -211,7 +211,7 @@
                   :disabled="!editorDirty || savingFile"
                   @click="saveActiveFile"
                 >
-                  {{ savingFile ? '保存中…' : '保存修改' }}
+                  {{ savingFile ? lp.modal.savingBtn : lp.modal.saveBtn }}
                 </button>
               </div>
             </div>
@@ -224,22 +224,22 @@
               @input="editorDirty = true"
             ></textarea>
             <div v-else class="lp-editor__placeholder">
-              <p>已就绪！现在你可以在对话中直接发送例如：</p>
+              <p>{{ lp.modal.readyTitle }}</p>
               <ul>
-                <li>「浏览当前本地项目的目录结构，帮我创建一份 <code>README.md</code>」</li>
-                <li>「读取项目里的配置文件并帮我补充注释」</li>
-                <li>「在 <code>docs/</code> 下新建项目实施方案草稿」</li>
+                <li>{{ lp.modal.samplePrompt1Prefix }}<code>README.md</code>{{ lp.modal.samplePrompt1Suffix }}</li>
+                <li>{{ lp.modal.samplePrompt2 }}</li>
+                <li>{{ lp.modal.samplePrompt3Prefix }}<code>docs/</code>{{ lp.modal.samplePrompt3Suffix }}</li>
               </ul>
             </div>
 
             <div v-if="localProject.recentLogs.length" class="lp-logs">
-              <span class="lp-logs__label">最近操作：</span>
+              <span class="lp-logs__label">{{ lp.modal.recentLogsLabel }}</span>
               <span
                 v-for="log in localProject.recentLogs.slice(0, 4)"
                 :key="log.id"
                 class="lp-logs__item"
               >
-                [{{ log.actor === 'ai' ? 'AI' : '手动' }}·{{ log.op }}] {{ log.path }}
+                [{{ log.actor === 'ai' ? 'AI' : lp.modal.actorManual }}·{{ log.op }}] {{ log.path }}
               </span>
             </div>
           </section>
@@ -251,15 +251,20 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 
+import { fmtLocalProject, getLocalProjectCopy } from '@/i18n/localProjectCopy'
 import { useAssistantStore } from '@/stores/assistant'
 import {
-  LOCAL_PROJECT_MODE_OPTIONS,
+  getLocalProjectModeOptions,
   useLocalProjectStore,
 } from '@/stores/localProject'
 import type { LocalProjectEntry } from '@/utils/localProjectFs'
 
+const { locale } = useI18n()
+const lp = computed(() => getLocalProjectCopy(locale.value))
+const modeOptions = computed(() => getLocalProjectModeOptions(locale.value))
 const localProject = useLocalProjectStore()
 const assistant = useAssistantStore()
 
@@ -336,18 +341,18 @@ async function confirmCreate() {
   try {
     if (creatorMode.value === 'folder') {
       await localProject.userCreateFolder(target)
-      MessagePlugin.success(`已创建目录 ${target}`)
+      MessagePlugin.success(fmtLocalProject(lp.value.modal.createdDirToast, { path: target }))
     } else {
       const saved = await localProject.userSaveFile(target, '')
       activeFilePath.value = saved
       editorContent.value = ''
       editorDirty.value = false
-      MessagePlugin.success(`已新建文件 ${saved}`)
+      MessagePlugin.success(fmtLocalProject(lp.value.modal.createdFileToast, { path: saved }))
     }
     creatorMode.value = null
     creatorPath.value = ''
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '创建失败')
+    MessagePlugin.error(err?.message || lp.value.modal.createFailedToast)
   }
 }
 
@@ -355,7 +360,7 @@ async function onSelectEntry(item: LocalProjectEntry) {
   if (item.kind === 'directory') return
   if (item.path === activeFilePath.value) return
   if (editorDirty.value && typeof window !== 'undefined') {
-    const discard = window.confirm(`当前文件「${activeFilePath.value}」有未保存的修改，切换文件将丢弃修改，是否继续？`)
+    const discard = window.confirm(fmtLocalProject(lp.value.modal.unsavedConfirm, { path: activeFilePath.value }))
     if (!discard) return
   }
   try {
@@ -364,7 +369,7 @@ async function onSelectEntry(item: LocalProjectEntry) {
     editorContent.value = content
     editorDirty.value = false
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '读取文件失败')
+    MessagePlugin.error(err?.message || lp.value.modal.readFailedToast)
   }
 }
 
@@ -374,9 +379,9 @@ async function saveActiveFile() {
   try {
     await localProject.userSaveFile(activeFilePath.value, editorContent.value)
     editorDirty.value = false
-    MessagePlugin.success(`已保存 ${activeFilePath.value}`)
+    MessagePlugin.success(fmtLocalProject(lp.value.modal.savedToast, { path: activeFilePath.value }))
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '保存失败')
+    MessagePlugin.error(err?.message || lp.value.modal.saveFailedToast)
   } finally {
     savingFile.value = false
   }
@@ -391,17 +396,17 @@ async function onDeleteEntry(path: string) {
         editorContent.value = ''
         editorDirty.value = false
       }
-      MessagePlugin.success(`已删除 ${path}`)
+      MessagePlugin.success(fmtLocalProject(lp.value.modal.deletedToast, { path }))
     }
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '删除失败')
+    MessagePlugin.error(err?.message || lp.value.modal.deleteFailedToast)
   }
 }
 
 function askAIAboutProject() {
   const prompt = activeFilePath.value
-    ? `我已关联本地项目文件夹「${localProject.projectName}」，请使用 local_project_read 读取「${activeFilePath.value}」并给出分析或改进建议。`
-    : `我已关联本地项目文件夹「${localProject.projectName}」，请先使用 local_project_list 查看项目目录结构，并询问我希望新建或修改哪些文件。`
+    ? fmtLocalProject(lp.value.modal.askAIPromptWithFile, { project: localProject.projectName, file: activeFilePath.value })
+    : fmtLocalProject(lp.value.modal.askAIPromptWorkspace, { project: localProject.projectName })
   localProject.workspaceVisible = false
   assistant.open({ query: prompt })
 }

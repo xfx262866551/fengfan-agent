@@ -237,7 +237,7 @@
             <p class="form-desc">{{ $t('settings.parser.mineruEndpointHint') }}</p>
           </div>
           <div class="form-item">
-            <label class="form-label">API Key</label>
+            <label class="form-label">{{ uiCommon.parserApiKeyLabel }}</label>
             <t-input
               v-model="config.mineru_server_api_key"
               type="password"
@@ -274,7 +274,7 @@
           <p class="form-desc">{{ $t('settings.parser.mineruLegacySectionHint') }}</p>
 
           <div class="form-item">
-            <label class="form-label">Backend</label>
+            <label class="form-label">{{ uiCommon.parserBackendLabel }}</label>
             <t-select v-model="config.mineru_model" :placeholder="$t('settings.parser.defaultPipeline')" clearable>
               <t-option value="pipeline" label="pipeline" />
               <t-option value="vlm-auto-engine" label="vlm-auto-engine" />
@@ -322,7 +322,7 @@
           <h4 class="setting-drawer__section-title">{{ $t('settings.parser.configSection', '配置') }}</h4>
 
           <div class="form-item">
-            <label class="form-label required">API Key</label>
+            <label class="form-label required">{{ uiCommon.parserApiKeyLabel }}</label>
             <t-input
               v-model="config.mineru_api_key"
               type="password"
@@ -333,7 +333,7 @@
             </t-input>
           </div>
           <div class="form-item">
-            <label class="form-label">Model Version</label>
+            <label class="form-label">{{ uiCommon.parserModelVersionLabel }}</label>
             <t-select v-model="config.mineru_cloud_model" :placeholder="$t('settings.parser.defaultPipeline')" clearable>
               <t-option value="pipeline" label="pipeline" />
               <t-option value="vlm" :label="$t('settings.parser.vlmLabel')" />
@@ -419,6 +419,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { getUiPolishCopy } from '@/i18n/uiPolishCopy'
 import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import { MessagePlugin } from 'tdesign-vue-next'
@@ -433,7 +434,8 @@ import {
 } from '@/api/system'
 import { getWeKnoraCloudStatus } from '@/api/model'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const uiCommon = computed(() => getUiPolishCopy(locale.value).common)
 const uiStore = useUIStore()
 const authStore = useAuthStore()
 

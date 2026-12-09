@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import WatermarkOverlay from '@/components/WatermarkOverlay.vue';
 import { indexEmbeddedSourceImages } from '@/utils/sourceImage';
-import { ref, shallowRef, watch, onMounted, onUnmounted, onErrorCaptured, nextTick, defineAsyncComponent } from 'vue';
+import { computed, ref, shallowRef, watch, onMounted, onUnmounted, onErrorCaptured, nextTick, defineAsyncComponent } from 'vue';
 import { getKnowledgeDetails, listKnowledgeFiles, previewKnowledgeFile } from '@/api/knowledge-base/index';
 import { previewTemporaryAttachment } from '@/api/chat/temporary-attachments';
 import { downloadArtifact } from '@/api/chat';
@@ -10,6 +10,7 @@ import hljs from '@/utils/hljsCore';
 import 'highlight.js/styles/github.css';
 import 'katex/dist/katex.min.css';
 import { useI18n } from 'vue-i18n';
+import { getUiPolishCopy } from '@/i18n/uiPolishCopy';
 import { sanitizeHTML, sanitizeMarkdownHTML, hydrateProtectedFileImages } from '@/utils/security';
 import { sanitizeDocxBlobBeforeRender, sanitizeDocxPreviewDom } from '@/utils/docxPreviewSanitizer';
 import { preparePptxPreview, isCompletePptxRender } from '@/utils/pptxPreview';
@@ -53,7 +54,8 @@ import { renderEpubPreview } from '@/utils/epubPreview';
 const VueOfficePptx = defineAsyncComponent(() => import('@vue-office/pptx'));
 const PdfSourceViewer = defineAsyncComponent(() => import('@/components/source-preview/PdfSourceViewer.vue'));
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const uiCommon = computed(() => getUiPolishCopy(locale.value).common);
 
 const props = defineProps<{
   sourceBlob?: Blob;
@@ -379,7 +381,7 @@ async function renderMarkdown(blob: Blob) {
 
   // 校验文本内容是否有效
   if (!text || typeof text !== 'string') {
-    markdownHtml.value = '<p style="color: var(--td-text-color-disabled); text-align: center; padding: 20px;">文档内容为空</p>';
+    markdownHtml.value = `<p style="color: var(--td-text-color-disabled); text-align: center; padding: 20px;">${uiCommon.value.emptyDocumentContent}</p>`;
     return;
   }
 

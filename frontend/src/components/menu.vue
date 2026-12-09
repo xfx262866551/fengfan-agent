@@ -6,7 +6,7 @@
                 <!-- 任务107/A48：logo 换成设计稿方案一「领航双帆」。
                      设计稿是渐变填充，不吃 currentColor，所以走 <img> 引静态资源；
                      内联 SVG 会让多个渐变 id 在同一页冲突。路径用 BASE_URL 拼，兼容子路径部署。 -->
-                <img class="logo-mark" :src="`${basePath}logo/icon.svg`" alt="风帆" width="64" height="64" />
+                <img class="logo-mark" :src="`${basePath}logo/icon.svg`" :alt="uiCommon.brandAlt" width="64" height="64" />
                 <sup v-if="isLiteEdition" class="lite-badge">Lite</sup>
             </div>
             <div class="logo_actions">
@@ -292,6 +292,7 @@ import { MessagePlugin, DialogPlugin, Icon as TIcon } from "tdesign-vue-next";
 import UserMenu from '@/components/UserMenu.vue';
 import TenantSelector from '@/components/TenantSelector.vue';
 import { useI18n } from 'vue-i18n';
+import { getUiPolishCopy } from '@/i18n/uiPolishCopy';
 import { useEditorResourcesStore } from '@/stores/editorResources';
 
 const chatResources = useChatResourcesStore();
@@ -322,7 +323,8 @@ const PLATFORM_LOGO: Record<string, string> = {
 
 const platformLogo = (p: string): string => (p ? PLATFORM_LOGO[p] || '' : '');
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const uiCommon = computed(() => getUiPolishCopy(locale.value).common);
 const usemenuStore = useMenuStore();
 const sessionActivity = useSessionActivityStore();
 const { entries: sessionActivityEntries, unread: sessionUnread } = storeToRefs(sessionActivity);

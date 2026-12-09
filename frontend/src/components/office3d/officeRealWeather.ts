@@ -17,6 +17,7 @@
  * 零 Three.js 依赖——纯数据层，可在 Node 单测中运行。
  */
 
+import { fmtOfficeUi, getOfficeUiCopy } from '../../i18n/officeUiCopy.ts'
 import type { WeatherKind } from './officeAtmosphere'
 import type { OfficeWeatherBackendSnapshot } from '@/api/officeConfig'
 
@@ -113,20 +114,21 @@ function wmoToWeatherKind(code: number, temp: number): WeatherKind {
 }
 
 function wmoDescription(code: number): string {
-  if (code === 0) return '晴朗无云'
-  if (code <= 3) return '少云到多云'
-  if (code === 45 || code === 48) return '有雾'
-  if (code >= 51 && code <= 55) return '毛毛雨'
-  if (code >= 56 && code <= 57) return '冻毛毛雨'
-  if (code >= 61 && code <= 65) return '降雨'
-  if (code >= 66 && code <= 67) return '冻雨'
-  if (code >= 71 && code <= 75) return '降雪'
-  if (code === 77) return '冰粒'
-  if (code >= 80 && code <= 82) return '阵雨'
-  if (code >= 85 && code <= 86) return '阵雪'
-  if (code === 95) return '雷暴'
-  if (code >= 96) return '雷暴伴冰雹'
-  return '未知天气'
+  const rw = getOfficeUiCopy().realWeather
+  if (code === 0) return rw.clear
+  if (code <= 3) return rw.partlyCloudy
+  if (code === 45 || code === 48) return rw.fog
+  if (code >= 51 && code <= 55) return rw.drizzle
+  if (code >= 56 && code <= 57) return rw.freezingDrizzle
+  if (code >= 61 && code <= 65) return rw.rain
+  if (code >= 66 && code <= 67) return rw.freezingRain
+  if (code >= 71 && code <= 75) return rw.snow
+  if (code === 77) return rw.snowGrains
+  if (code >= 80 && code <= 82) return rw.rainShowers
+  if (code >= 85 && code <= 86) return rw.snowShowers
+  if (code === 95) return rw.thunderstorm
+  if (code >= 96) return rw.thunderstormHail
+  return rw.unknown
 }
 
 // ─── 物理数据 → 视觉参数 派生 ────────────────────────────────
@@ -193,7 +195,11 @@ export function parseRealWeatherRaw(c: RealWeatherRaw): RealWeatherSnapshot {
     particleSpeedMultiplier: deriveParticleSpeed(wind),
     particleDensityMultiplier: deriveParticleDensity(wmo),
     exposureOffset: deriveExposureOffset(wmo, humidity),
-    description: `${wmoDescription(wmo)} ${Math.round(temp)}°C 湿度${Math.round(humidity)}%`,
+    description: fmtOfficeUi(getOfficeUiCopy().realWeather.humidityFormat, {
+      desc: wmoDescription(wmo),
+      temp: Math.round(temp),
+      humidity: Math.round(humidity),
+    }),
   }
 }
 
@@ -348,6 +354,10 @@ export function defaultWeatherSnapshot(): RealWeatherSnapshot {
     particleSpeedMultiplier: 0.7,
     particleDensityMultiplier: 1.0,
     exposureOffset: 0.02,
-    description: '晴朗无云 22°C 湿度45%',
+    description: fmtOfficeUi(getOfficeUiCopy().realWeather.humidityFormat, {
+      desc: getOfficeUiCopy().realWeather.clear,
+      temp: 22,
+      humidity: 45,
+    }),
   }
 }

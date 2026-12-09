@@ -1,5 +1,6 @@
 import { get, post, postUpload, put, del } from '../../utils/request';
 import i18n from '@/i18n'
+import { getUiPolishCopy } from '@/i18n/uiPolishCopy'
 import { ModelInUseError, modelInUseErrorFromRequest } from './modelUsage'
 
 export * from './modelUsage'
@@ -355,7 +356,7 @@ export function saveWeKnoraCloudCredentials(data: InitializeWeKnoraCloudRequest)
         if (response.success) {
           resolve(response)
         } else {
-          reject(new Error(response.message || response.error || '凭证保存失败'))
+          reject(new Error(response.message || response.error || getUiPolishCopy(String((i18n.global.locale as any)?.value || 'zh-CN')).common.credentialSaveFailed))
         }
       })
       .catch((error: any) => {

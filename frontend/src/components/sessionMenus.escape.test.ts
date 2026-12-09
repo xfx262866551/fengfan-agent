@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 import test from 'node:test'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
-import { cloneVNode, createRenderer, defineComponent, h, markRaw, nextTick } from 'vue'
+import { cloneVNode, createRenderer, defineComponent, h, markRaw, nextTick, ref } from 'vue'
 
 const require = createRequire(import.meta.url)
 
@@ -32,7 +32,8 @@ function fixture(name: 'ChatHeader' | 'SessionSidebarRow') {
     exports, console,
     require(module: string) {
       if (module === 'vue') return require('vue')
-      if (module === 'vue-i18n') return { useI18n: () => ({ t: (key: string) => key }) }
+      if (module === 'vue-i18n') return { useI18n: () => ({ t: (key: string) => key, locale: ref('zh-CN') }) }
+      if (module === '@/i18n/uiPolishCopy') return require('../i18n/uiPolishCopy.ts')
       if (module === 'tdesign-vue-next') return { MessagePlugin: {} }
       if (module.endsWith('useSessionTitleMotion')) return { useSessionTitleMotion() {} }
       if (module.endsWith('deploymentCapabilities')) {

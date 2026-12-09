@@ -2,7 +2,7 @@
   <main class="workspace-onboarding">
     <section class="workspace-card">
       <div class="workspace-mark" :class="{ 'workspace-mark--brand': orgModeEnabled }" aria-hidden="true">
-        <img v-if="orgModeEnabled" :src="`${basePath}logo/icon.svg`" alt="风帆" class="org-brand-mark" width="52"
+        <img v-if="orgModeEnabled" :src="`${basePath}logo/icon.svg`" :alt="uiCommon.brandAlt" class="org-brand-mark" width="52"
           height="52" />
         <t-icon v-else name="system-sum" size="30px" />
       </div>
@@ -134,6 +134,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { getUiPolishCopy } from '@/i18n/uiPolishCopy'
 import { MessagePlugin } from 'tdesign-vue-next'
 import CreateTenantDialog from '@/components/CreateTenantDialog.vue'
 import MyInvitationsDialog from '@/components/MyInvitationsDialog.vue'
@@ -154,6 +155,7 @@ const { locale } = useI18n()
 const authStore = useAuthStore()
 const basePath = import.meta.env.BASE_URL || '/'
 const copy = computed(() => getEnterpriseCopy(locale.value).onboarding)
+const uiCommon = computed(() => getUiPolishCopy(locale.value).common)
 
 const orgModeEnabled = ref(true)
 const createVisible = ref(false)

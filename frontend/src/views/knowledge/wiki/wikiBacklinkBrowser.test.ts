@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
-import { createRenderer, nextTick } from 'vue'
+import { createRenderer, nextTick, ref } from 'vue'
 
 const require = createRequire(import.meta.url)
 const filename = fileURLToPath(new URL('./WikiBrowser.vue', import.meta.url))
@@ -52,7 +52,8 @@ async function fixture() {
     require(name: string) {
       if (name === 'vue' || name === 'marked') return require(name)
       if (name === 'vue-router') return { useRouter: () => ({}), useRoute: () => ({ query: {} }) }
-      if (name === 'vue-i18n') return { useI18n: () => ({ t: (key: string) => key }) }
+      if (name === 'vue-i18n') return { useI18n: () => ({ t: (key: string) => key, locale: ref('zh-CN') }) }
+      if (name === '@/i18n/uiPolishCopy') return require('../../../i18n/uiPolishCopy.ts')
       if (name === '@/stores/assistant') return { useAssistantStore: () => ({ visible: false }) }
       if (name === '@/composables/useAssistantPageContext') return { useAssistantPageContext() {} }
       if (name === '@/utils/assistantDataChange') return { useAssistantDataChange() {} }

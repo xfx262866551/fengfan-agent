@@ -30,7 +30,7 @@
         :aria-label="t('menu.sessionUnread')" :title="t('menu.sessionUnread')">
         <span class="session-unread-indicator__dot" aria-hidden="true" />
       </span>
-      <span v-else-if="item.parent_session_id" class="session-row-badge session-fork-indicator" role="img" aria-label="由其他会话分叉而来">
+      <span v-else-if="item.parent_session_id" class="session-row-badge session-fork-indicator" role="img" :aria-label="uiCommon.forkedSessionAria">
         <t-icon name="git-branch" class="submenu_fork_icon" />
       </span>
       <t-popup v-if="!batchMode" v-model:visible="menuOpen" :overlay-class-name="menuOverlayClass" trigger="click" destroy-on-close
@@ -78,6 +78,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { getUiPolishCopy } from '@/i18n/uiPolishCopy'
 import { normalizeSessionTitleDraft, SESSION_TITLE_MAX_LENGTH } from './sessionTitleEdit'
 import { useSessionTitleMotion } from '@/composables/useSessionTitleMotion'
 
@@ -111,7 +112,8 @@ const emit = defineEmits<{
   (e: 'hover-out'): void
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const uiCommon = computed(() => getUiPolishCopy(locale.value).common)
 
 const menuOpen = ref(false)
 const menuTrigger = ref<HTMLButtonElement | null>(null)

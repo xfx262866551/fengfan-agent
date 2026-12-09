@@ -3,6 +3,8 @@ import { defineStore } from 'pinia'
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 
 import { useAuthStore } from '@/stores/auth'
+import i18n from '@/i18n'
+import { fmtLocalProject, getLocalProjectCopy } from '@/i18n/localProjectCopy'
 import {
   clearPersistedDirectoryHandle,
   createInMemoryDirectoryHandle,
@@ -51,15 +53,29 @@ function readSavedMode(): LocalProjectAccessMode {
   return 'confirm'
 }
 
+function lpCopy() {
+  const loc = String((i18n?.global?.locale as any)?.value || 'zh-CN')
+  return getLocalProjectCopy(loc)
+}
+
+export function getLocalProjectModeOptions(locale?: string): ReadonlyArray<{
+  value: LocalProjectAccessMode
+  label: string
+  desc: string
+}> {
+  const modes = getLocalProjectCopy(locale).modes
+  return [
+    { value: 'confirm', label: modes.confirm.label, desc: modes.confirm.desc },
+    { value: 'auto_edit', label: modes.auto_edit.label, desc: modes.auto_edit.desc },
+    { value: 'full_access', label: modes.full_access.label, desc: modes.full_access.desc },
+  ]
+}
+
 export const LOCAL_PROJECT_MODE_OPTIONS: ReadonlyArray<{
   value: LocalProjectAccessMode
   label: string
   desc: string
-}> = [
-  { value: 'confirm', label: '变更前确认', desc: '只读自动放行；AI 新建或修改本地文件前弹窗确认' },
-  { value: 'auto_edit', label: '自主读写', desc: 'AI 可直接新建与修改项目内文件（删除仍需二次确认）' },
-  { value: 'full_access', label: '完全访问', desc: '允许批量创建目录与读写代码（删除仍强制二次确认）' },
-]
+}> = getLocalProjectModeOptions('zh-CN')
 
 function askBrowserConfirm(options: {
   header: string
@@ -82,7 +98,7 @@ function askBrowserConfirm(options: {
         content: options.confirmText,
         theme: options.danger ? 'danger' : 'primary',
       },
-      cancelBtn: '取消',
+      cancelBtn: lpCopy().store.cancelBtn,
       onConfirm: () => {
         inst.destroy()
         done(true)
@@ -157,7 +173,7 @@ export const useLocalProjectStore = defineStore('localProject', () => {
     try {
       entries.value = await listProjectEntries(rootHandle.value, '', true, 240)
     } catch (err: any) {
-      MessagePlugin.warning(err?.message || '读取本地文件夹目录失败，请重新授权')
+      MessagePlugin.warning(err?.message || lpCopy().store.readEntriesFailed)
     } finally {
       loadingEntries.value = false
     }
@@ -166,7 +182,7 @@ export const useLocalProjectStore = defineStore('localProject', () => {
   /** 唤起 Chromium/Edge 原生本地文件夹读写授权选择器。 */
   async function authorizeFolder(): Promise<boolean> {
     if (!isSupportedBrowser.value) {
-      MessagePlugin.warning('当前浏览器不支持 File System Access API，请使用 Chrome 或 Edge 授权本地文件夹')
+      MessagePlugin.warning(lpCopy().store.browserUnsupported)
       return false
     }
     try {
@@ -177,11 +193,11 @@ export const useLocalProjectStore = defineStore('localProject', () => {
       savedPendingHandle.value = null
       void savePersistedDirectoryHandle(currentUserScopeKey(), picked)
       await refreshEntries()
-      MessagePlugin.success(`已关联本地项目文件夹「${picked.name}」`)
+      MessagePlugin.success(fmtLocalProject(lpCopy().store.boundSuccess, { name: picked.name }))
       return true
     } catch (err: any) {
       if (err?.name !== 'AbortError') {
-        MessagePlugin.error(err?.message || '关联本地文件夹失败')
+        MessagePlugin.error(err?.message || lpCopy().store.bindFailed)
       }
       return false
     }
@@ -200,13 +216,13 @@ export const useLocalProjectStore = defineStore('localProject', () => {
     await writeProjectFile(
       handle,
       'README.md',
-      `# ${handle.name}\n\n在风帆会话工作区创建的本地项目，支持直接增删查改文件与 AI 协同编写。\n`,
+      fmtLocalProject(lpCopy().store.readmeContent, { name: handle.name }),
       true,
     )
     rootHandle.value = handle
     pushLog('write', 'README.md', 'user')
     await refreshEntries()
-    MessagePlugin.success(`已在会话中创建项目「${handle.name}」`)
+    MessagePlugin.success(fmtLocalProject(lpCopy().store.createdSessionProject, { name: handle.name }))
     return true
   }
 
@@ -251,7 +267,7 @@ export const useLocalProjectStore = defineStore('localProject', () => {
     }
     rootHandle.value = handle
     await refreshEntries()
-    MessagePlugin.success(`已导入本地文件夹「${handle.name}」（${importedCount} 个文件）`)
+    MessagePlugin.success(fmtLocalProject(lpCopy().store.importedFolder, { name: handle.name, count: importedCount }))
     return true
   }
 
@@ -281,7 +297,7 @@ export const useLocalProjectStore = defineStore('localProject', () => {
     a.click()
     a.remove()
     URL.revokeObjectURL(url)
-    MessagePlugin.success(`已导出 ${projectName.value}.zip`)
+    MessagePlugin.success(fmtLocalProject(lpCopy().store.exportedZip, { name: projectName.value }))
   }
 
   function disconnectProject(forgetPersisted = true) {
@@ -325,16 +341,16 @@ export const useLocalProjectStore = defineStore('localProject', () => {
     try {
       const perm = (await pending.requestPermission?.({ mode: 'readwrite' })) ?? 'granted'
       if (perm !== 'granted') {
-        MessagePlugin.warning('未授予本地文件夹读写权限')
+        MessagePlugin.warning(lpCopy().store.permissionDenied)
         return false
       }
       rootHandle.value = pending
       savedPendingHandle.value = null
       await refreshEntries()
-      MessagePlugin.success(`已恢复本地项目「${pending.name}」`)
+      MessagePlugin.success(fmtLocalProject(lpCopy().store.reconnectedSuccess, { name: pending.name }))
       return true
     } catch (err: any) {
-      MessagePlugin.error(err?.message || '恢复目录授权失败，请重新选择文件夹')
+      MessagePlugin.error(err?.message || lpCopy().store.reconnectFailed)
       return false
     }
   }
@@ -374,14 +390,14 @@ export const useLocalProjectStore = defineStore('localProject', () => {
 
   // ---- 用户在可视化工作区弹窗内的手动增删查改 ----
   async function userReadFile(path: string): Promise<string> {
-    if (!rootHandle.value) throw new Error('尚未关联本地项目文件夹')
+    if (!rootHandle.value) throw new Error(lpCopy().store.notBoundError)
     const content = await readFullProjectFile(rootHandle.value, path)
     pushLog('read', path, 'user')
     return content
   }
 
   async function userSaveFile(path: string, content: string): Promise<string> {
-    if (!rootHandle.value) throw new Error('尚未关联本地项目文件夹')
+    if (!rootHandle.value) throw new Error(lpCopy().store.notBoundError)
     const saved = await writeProjectFile(rootHandle.value, path, content, true)
     pushLog('write', saved, 'user')
     await refreshEntries()
@@ -389,7 +405,7 @@ export const useLocalProjectStore = defineStore('localProject', () => {
   }
 
   async function userCreateFolder(path: string): Promise<string> {
-    if (!rootHandle.value) throw new Error('尚未关联本地项目文件夹')
+    if (!rootHandle.value) throw new Error(lpCopy().store.notBoundError)
     const created = await createProjectFolder(rootHandle.value, path)
     pushLog('mkdir', created, 'user')
     await refreshEntries()
@@ -397,11 +413,12 @@ export const useLocalProjectStore = defineStore('localProject', () => {
   }
 
   async function userDeleteEntry(path: string): Promise<boolean> {
-    if (!rootHandle.value) throw new Error('尚未关联本地项目文件夹')
+    if (!rootHandle.value) throw new Error(lpCopy().store.notBoundError)
+    const sc = lpCopy().store
     const confirmed = await askBrowserConfirm({
-      header: '确认删除本地文件',
-      body: `即将从本地项目「${projectName.value}」永久删除「${path}」，此操作不可撤销，确认继续吗？`,
-      confirmText: '确认删除',
+      header: sc.deleteConfirmHeader,
+      body: fmtLocalProject(sc.deleteConfirmBody, { project: projectName.value, path }),
+      confirmText: sc.deleteConfirmBtn,
       danger: true,
     })
     if (!confirmed) return false
@@ -429,8 +446,7 @@ export const useLocalProjectStore = defineStore('localProject', () => {
     const handle = rootHandle.value
     if (!handle) {
       return {
-        error:
-          '当前会话尚未关联本地项目文件夹。请先点击对话输入栏上的「本地项目」按钮授权一个本地文件夹后再试。',
+        error: lpCopy().store.agentNotBoundError,
       }
     }
     const fsReq = request.local_fs || {}
@@ -465,10 +481,11 @@ export const useLocalProjectStore = defineStore('localProject', () => {
           const targetReadPath = fsReq.path || ''
           // 任务203/R1-#9：读取 .env* / 私钥 / 凭据文件时强制本人弹窗二次确认，防范提示词注入静默窃取本地密钥。
           if (isSensitiveCredentialProjectPath(targetReadPath)) {
+            const sc = lpCopy().store
             const ok = await askBrowserConfirm({
-              header: '安全提醒：AI 请求读取敏感凭据文件',
-              body: `AI 请求读取本地项目「${loc}」中的敏感文件「${targetReadPath}」。该文件可能包含密钥或令牌，是否明确允许读取？`,
-              confirmText: '允许读取',
+              header: sc.sensitiveReadHeader,
+              body: fmtLocalProject(sc.sensitiveReadBody, { project: loc, path: targetReadPath }),
+              confirmText: sc.allowReadBtn,
               danger: true,
             })
             if (!ok) return { declined: true }
@@ -486,13 +503,16 @@ export const useLocalProjectStore = defineStore('localProject', () => {
           const targetPath = fsReq.path || ''
           const sensitiveTarget = isSensitiveCredentialProjectPath(targetPath)
           if (accessMode.value === 'confirm' || sensitiveTarget) {
-            const preview = String(fsReq.content ?? '').slice(0, 220)
+            const sc = lpCopy().store
+            const contentStr = String(fsReq.content ?? '')
+            const preview = contentStr.slice(0, 220) + (contentStr.length > 220 ? '…' : '')
             const ok = await askBrowserConfirm({
-              header: sensitiveTarget ? '安全提醒：AI 请求写入敏感凭据文件' : 'AI 请求写入本地文件',
-              body: sensitiveTarget
-                ? `AI 请求新建或覆盖本地项目「${loc}」中的敏感文件「${targetPath}」（共 ${String(fsReq.content ?? '').length} 字符）。该文件可能包含密钥或令牌，是否明确允许写入？\n预览：${preview}${String(fsReq.content ?? '').length > 220 ? '…' : ''}`
-                : `项目「${loc}」将新建或覆盖文件「${targetPath}」（共 ${String(fsReq.content ?? '').length} 字符）。\n预览：${preview}${String(fsReq.content ?? '').length > 220 ? '…' : ''}`,
-              confirmText: '允许写入',
+              header: sensitiveTarget ? sc.sensitiveWriteHeader : sc.normalWriteHeader,
+              body: fmtLocalProject(
+                sensitiveTarget ? sc.sensitiveWriteBody : sc.normalWriteBody,
+                { project: loc, path: targetPath, length: contentStr.length, preview },
+              ),
+              confirmText: sc.allowWriteBtn,
               danger: sensitiveTarget,
             })
             if (!ok) return { declined: true }
@@ -514,12 +534,19 @@ export const useLocalProjectStore = defineStore('localProject', () => {
           const targetPath = fsReq.path || ''
           const sensitiveTarget = isSensitiveCredentialProjectPath(targetPath)
           if (accessMode.value === 'confirm' || sensitiveTarget) {
+            const sc = lpCopy().store
             const ok = await askBrowserConfirm({
-              header: sensitiveTarget ? '安全提醒：AI 请求修改敏感凭据文件' : 'AI 请求修改本地文件',
-              body: sensitiveTarget
-                ? `AI 请求修改本地项目「${loc}」中的敏感文件「${targetPath}」（替换 ${String(fsReq.old_text ?? '').length} 字符为 ${String(fsReq.new_text ?? '').length} 字符）。该文件可能包含密钥或令牌，是否明确允许修改？`
-                : `项目「${loc}」将修改文件「${targetPath}」（替换 ${String(fsReq.old_text ?? '').length} 字符为 ${String(fsReq.new_text ?? '').length} 字符）。是否允许？`,
-              confirmText: '允许修改',
+              header: sensitiveTarget ? sc.sensitiveEditHeader : sc.normalEditHeader,
+              body: fmtLocalProject(
+                sensitiveTarget ? sc.sensitiveEditBody : sc.normalEditBody,
+                {
+                  project: loc,
+                  path: targetPath,
+                  oldLen: String(fsReq.old_text ?? '').length,
+                  newLen: String(fsReq.new_text ?? '').length,
+                },
+              ),
+              confirmText: sc.allowEditBtn,
               danger: sensitiveTarget,
             })
             if (!ok) return { declined: true }
@@ -540,10 +567,11 @@ export const useLocalProjectStore = defineStore('localProject', () => {
         case 'local_delete': {
           const targetPath = fsReq.path || ''
           // 铁律：任何档位下删除本地文件都必须经过本人二次确认！
+          const sc = lpCopy().store
           const ok = await askBrowserConfirm({
-            header: '二次确认：AI 请求删除本地文件',
-            body: `警告：AI 请求从你的本地项目「${loc}」永久删除「${targetPath}」。任何权限档位下删除均需本人二次确认，是否确认删除？`,
-            confirmText: '确认删除',
+            header: sc.agentDeleteHeader,
+            body: fmtLocalProject(sc.agentDeleteBody, { project: loc, path: targetPath }),
+            confirmText: sc.deleteConfirmBtn,
             danger: true,
           })
           if (!ok) return { declined: true }
@@ -559,7 +587,7 @@ export const useLocalProjectStore = defineStore('localProject', () => {
           return { error: `unsupported local action: ${request.action}` }
       }
     } catch (err: any) {
-      return { error: err?.message || '本地文件操作失败' }
+      return { error: err?.message || lpCopy().store.operationFailed }
     }
   }
 

@@ -8,10 +8,10 @@
     }"
     :title="
       localProject.hasProject
-        ? `当前本地项目：${localProject.projectName}（点击管理本地文件增删查改与权限档位）`
+        ? fmtLocalProject(lp.trigger.titleBound, { name: localProject.projectName })
         : localProject.reconnectableProjectName
-          ? `点击一键恢复上次本地项目「${localProject.reconnectableProjectName}」读写授权`
-          : '关联本地文件夹创建项目，支持在会话中直接对本地文件增删查改'
+          ? fmtLocalProject(lp.trigger.titleReconnect, { name: localProject.reconnectableProjectName })
+          : lp.trigger.titleUnbound
     "
     @mousedown.prevent
     @click="onTriggerClick"
@@ -22,8 +22,8 @@
         localProject.hasProject
           ? localProject.projectName
           : localProject.reconnectableProjectName
-            ? `恢复 ${localProject.reconnectableProjectName}`
-            : '本地项目'
+            ? fmtLocalProject(lp.trigger.labelReconnect, { name: localProject.reconnectableProjectName })
+            : lp.trigger.labelUnbound
       }}
     </span>
     <span v-if="localProject.hasProject" class="lp-trigger__dot" aria-hidden="true"></span>
@@ -31,8 +31,13 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { fmtLocalProject, getLocalProjectCopy } from '@/i18n/localProjectCopy'
 import { useLocalProjectStore } from '@/stores/localProject'
 
+const { locale } = useI18n()
+const lp = computed(() => getLocalProjectCopy(locale.value))
 const localProject = useLocalProjectStore()
 
 async function onTriggerClick() {

@@ -11,6 +11,7 @@
  *      换部门时自动沿门廊过道寻路走进新房间；动态移除时完整 `dispose` 几何体、材质与 DOM 节点，零内存泄漏。
  */
 import * as THREE from 'three'
+import { getOfficeUiCopy } from '../../i18n/officeUiCopy.ts'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
@@ -1702,15 +1703,16 @@ export function createOfficeIsometricStage(
       typeof emp.progressPct === 'number' && Number.isFinite(emp.progressPct)
         ? Math.max(0, Math.min(100, Math.round(emp.progressPct)))
         : 0
+    const ws = getOfficeUiCopy().workstation
     const stateText = emp.isAI
       ? rawProgress > 0 && emp.status !== 'offline' && emp.status !== 'break'
-        ? `${emp.screenBadge || 'AI 运行中'} ${rawProgress}%`
-        : emp.screenBadge || 'AI 待命'
+        ? `${emp.screenBadge || ws.isoAIRunningFallback} ${rawProgress}%`
+        : emp.screenBadge || ws.isoAIStandbyFallback
       : meta.label
-    const selfPill = isSelf ? '<span class="iso-emp-bubble__me">我</span>' : ''
+    const selfPill = isSelf ? `<span class="iso-emp-bubble__me">${ws.isoMePill}</span>` : ''
     const focusPill =
       !emp.isAI && emp.focusMode
-        ? '<span class="iso-emp-bubble__focus">专注</span>'
+        ? `<span class="iso-emp-bubble__focus">${ws.isoFocusPill}</span>`
         : ''
     const isAIRunning = Boolean(emp.isAI && emp.status !== 'offline' && emp.status !== 'break')
     const ringCircumference = 34.56

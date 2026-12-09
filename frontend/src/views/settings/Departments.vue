@@ -3,9 +3,9 @@
     <div class="section-header">
       <div class="section-header-row">
         <div class="section-header-titlewrap">
-          <h2>部门管理</h2>
+          <h2>{{ d.pageTitle }}</h2>
           <p class="section-desc">
-            公司-部门两级组织架构：部门可创建、可改名、可停用，不可删除；停用后部门成员与知识库冻结。
+            {{ d.pageDesc }}
           </p>
         </div>
         <div class="departments-header-actions">
@@ -17,7 +17,7 @@
           </t-button>
           <t-button v-if="isCompanyAdmin" theme="primary" size="small" @click="openCreate">
             <template #icon><t-icon name="add" /></template>
-            新建部门
+            {{ d.createBtn }}
           </t-button>
         </div>
       </div>
@@ -68,10 +68,10 @@
     <!-- 部门列表 -->
     <section class="org-card">
       <header class="org-card-header">
-        <span class="org-card-title">部门</span>
+        <span class="org-card-title">{{ d.listTitle }}</span>
         <t-button variant="text" size="small" :loading="loading" @click="refreshAll">
           <template #icon><t-icon name="refresh" /></template>
-          刷新
+          {{ d.refreshBtn }}
         </t-button>
       </header>
       <t-table
@@ -84,7 +84,7 @@
       >
         <template #status="{ row }">
           <t-tag :theme="row.status === 'active' ? 'success' : 'default'" size="small" variant="light">
-            {{ row.status === 'active' ? '启用中' : '已停用' }}
+            {{ row.status === 'active' ? d.statusActive : d.statusDisabled }}
           </t-tag>
         </template>
         <template #actions="{ row }">
@@ -92,7 +92,7 @@
             <t-button variant="text" size="small" @click="openSpaceEditor(row)">
               {{ t('officeCollaboration.config.space.edit') }}
             </t-button>
-            <t-button variant="text" size="small" @click="openManagers(row)">管理者</t-button>
+            <t-button variant="text" size="small" @click="openManagers(row)">{{ d.managersBtn }}</t-button>
             <t-button
               v-if="row.status === 'active'"
               theme="danger"
@@ -100,21 +100,21 @@
               size="small"
               @click="toggleStatus(row, 'disabled')"
             >
-              停用
+              {{ d.disableBtn }}
             </t-button>
             <t-button v-else theme="primary" variant="text" size="small" @click="toggleStatus(row, 'active')">
-              恢复
+              {{ d.restoreBtn }}
             </t-button>
           </t-space>
         </template>
       </t-table>
-      <div v-else class="org-empty">还没有部门。点击「新建部门」创建第一个部门。</div>
+      <div v-else class="org-empty">{{ d.emptyDepts }}</div>
     </section>
 
     <!-- 待审批区：加入申请（仅公司管理员可见与可操作） -->
     <section v-if="isCompanyAdmin" class="org-card">
       <header class="org-card-header">
-        <span class="org-card-title">加入申请 · 待审批</span>
+        <span class="org-card-title">{{ d.joinPendingTitle }}</span>
         <span class="org-card-count">{{ pendingJoinRequests.length }}</span>
       </header>
       <t-table
@@ -132,18 +132,18 @@
         <template #dept="{ row }">{{ departmentName(row.dept_tenant_id) }}</template>
         <template #actions="{ row }">
           <t-space size="8px">
-            <t-button theme="primary" variant="text" size="small" @click="reviewJoin(row, 'approve')">批准</t-button>
-            <t-button theme="danger" variant="text" size="small" @click="reviewJoin(row, 'reject')">拒绝</t-button>
+            <t-button theme="primary" variant="text" size="small" @click="reviewJoin(row, 'approve')">{{ d.approveBtn }}</t-button>
+            <t-button theme="danger" variant="text" size="small" @click="reviewJoin(row, 'reject')">{{ d.rejectBtn }}</t-button>
           </t-space>
         </template>
       </t-table>
-      <div v-else class="org-empty">暂无待审批的加入申请。</div>
+      <div v-else class="org-empty">{{ d.emptyJoinRequests }}</div>
     </section>
 
     <!-- 待审批区：借调申请 -->
     <section class="org-card org-card--borrow">
       <header class="org-card-header">
-        <span class="org-card-title">借调申请 · 待审批</span>
+        <span class="org-card-title">{{ d.borrowPendingTitle }}</span>
         <span class="org-card-count">{{ pendingBorrowRequests.length }}</span>
       </header>
       <t-table
@@ -160,29 +160,29 @@
         <template #requester="{ row }">
           <span class="borrow-requester">{{ requesterLabel(row) }}</span>
         </template>
-        <template #days="{ row }">{{ row.days ? `${row.days} 天` : '永久' }}</template>
+        <template #days="{ row }">{{ row.days ? fmtUiPolish(d.daysUnit, { days: row.days }) : d.permanent }}</template>
         <template #reason="{ row }">
           <span class="borrow-reason" :title="row.reason || ''">{{ row.reason }}</span>
         </template>
         <template #actions="{ row }">
           <t-space size="8px">
             <t-button theme="primary" variant="text" size="small" @click="openBorrowReview(row, true)">
-              批准
+              {{ d.approveBtn }}
             </t-button>
-            <t-button theme="danger" variant="text" size="small" @click="openBorrowReject(row)">拒绝</t-button>
+            <t-button theme="danger" variant="text" size="small" @click="openBorrowReject(row)">{{ d.rejectBtn }}</t-button>
           </t-space>
         </template>
       </t-table>
-      <div v-else class="org-empty">暂无待审批的借调申请。</div>
+      <div v-else class="org-empty">{{ d.emptyBorrowRequests }}</div>
     </section>
 
     <!-- 借到本部门授权：二次分配给本部门成员（PRD 8-37/8-41：先批准借到部门、再由本部门管理者分配成员） -->
     <section v-if="canManageMembers" class="org-card">
       <header class="org-card-header">
-        <span class="org-card-title">借入本部门的知识库 · 分配成员</span>
+        <span class="org-card-title">{{ d.assignGrantsTitle }}</span>
         <span class="org-card-count">{{ assignableDepartmentGrants.length }}</span>
       </header>
-      <p class="section-desc">「借到本部门」获批后，由本部门管理者在此将阅读权限分配给全部或指定部门成员（被分配成员不可再转授）。</p>
+      <p class="section-desc">{{ d.assignGrantsDesc }}</p>
       <t-table
         v-if="assignableDepartmentGrants.length"
         size="small"
@@ -196,11 +196,11 @@
         <template #expires="{ row }">{{ formatGrantExpiry(row.expires_at) }}</template>
         <template #actions="{ row }">
           <t-button theme="primary" variant="text" size="small" @click="openAssignGrant(row)">
-            分配成员
+            {{ d.assignMembersBtn }}
           </t-button>
         </template>
       </t-table>
-      <div v-else class="org-empty">暂无待分配的本部门借入知识库授权。</div>
+      <div v-else class="org-empty">{{ d.emptyAssignGrants }}</div>
     </section>
 
     <!-- 岗位与工位：仅公司管理员或本部门管理员可见；普通员工不展示团队监控。 -->
@@ -289,27 +289,27 @@
     <!-- 新建部门 -->
     <t-dialog
       v-model:visible="createVisible"
-      header="新建部门"
-      :confirm-btn="{ content: '创建', loading: creating }"
+      :header="d.createDialogHeader"
+      :confirm-btn="{ content: d.createConfirmBtn, loading: creating }"
       @confirm="submitCreate"
     >
       <t-form label-width="72px">
-        <t-form-item label="部门名称">
-          <t-input v-model="newDepartmentName" placeholder="例如：研发部" :maxlength="64" />
+        <t-form-item :label="d.deptNameLabel">
+          <t-input v-model="newDepartmentName" :placeholder="d.deptNamePlaceholder" :maxlength="64" />
         </t-form-item>
       </t-form>
     </t-dialog>
 
     <!-- 管理者管理 -->
-    <t-dialog v-model:visible="managersVisible" :header="`部门管理者 · ${activeDepartmentName}`" :footer="false" width="560px">
+    <t-dialog v-model:visible="managersVisible" :header="fmtUiPolish(d.managersDialogHeader, { name: activeDepartmentName })" :footer="false" width="560px">
       <div class="managers-body">
         <div v-if="managers.length" class="manager-list">
           <div v-for="m in managers" :key="m.user_id" class="manager-row">
             <span class="manager-name">{{ m.username || m.email || m.user_id }}</span>
-            <t-button theme="danger" variant="text" size="small" @click="removeManager(m.user_id)">取消管理者</t-button>
+            <t-button theme="danger" variant="text" size="small" @click="removeManager(m.user_id)">{{ d.removeManagerBtn }}</t-button>
           </div>
         </div>
-        <div v-else class="org-empty">该部门还没有管理者。</div>
+        <div v-else class="org-empty">{{ d.emptyManagers }}</div>
         <div class="manager-add">
           <t-select
             v-model="managerUserId"
@@ -317,10 +317,10 @@
             :loading="companyMembersLoading"
             filterable
             clearable
-            placeholder="搜索姓名或邮箱选择员工"
+            :placeholder="d.managerPickerPlaceholder"
             class="manager-picker"
           />
-          <t-button theme="primary" size="small" :loading="addingManager" @click="addManager">设为此部门管理者</t-button>
+          <t-button theme="primary" size="small" :loading="addingManager" @click="addManager">{{ d.addManagerBtn }}</t-button>
         </div>
       </div>
     </t-dialog>
@@ -328,22 +328,22 @@
     <!-- 借调审批：去向选择 -->
     <t-dialog
       v-model:visible="borrowReviewVisible"
-      header="批准借调"
-      :confirm-btn="{ content: '批准', loading: reviewingBorrow }"
+      :header="d.approveBorrowHeader"
+      :confirm-btn="{ content: d.approveBtn, loading: reviewingBorrow }"
       @confirm="submitBorrowReview"
       :body-style="{ paddingBottom: '24px' }"
     >
       <t-form label-width="96px">
-        <t-form-item label="知识库">{{ borrowReviewRow ? kbName(borrowReviewRow.kb_id) : '' }}</t-form-item>
-        <t-form-item label="申请人">{{ borrowReviewRow ? requesterLabel(borrowReviewRow) : '' }}</t-form-item>
-        <t-form-item label="去向">
+        <t-form-item :label="d.kbLabel">{{ borrowReviewRow ? kbName(borrowReviewRow.kb_id) : '' }}</t-form-item>
+        <t-form-item :label="d.requesterLabel">{{ borrowReviewRow ? requesterLabel(borrowReviewRow) : '' }}</t-form-item>
+        <t-form-item :label="d.targetLabel">
           <t-radio-group v-model="borrowTarget">
-            <t-radio value="self">只给申请人自己</t-radio>
-            <t-radio value="department">借到本部门（之后再分配成员）</t-radio>
+            <t-radio value="self">{{ d.targetSelf }}</t-radio>
+            <t-radio value="department">{{ d.targetDept }}</t-radio>
           </t-radio-group>
         </t-form-item>
-        <t-form-item label="审批意见">
-          <t-textarea v-model="borrowReviewComment" placeholder="可选；申请人能在申请记录里看到" :autosize="{ minRows: 2, maxRows: 4 }" />
+        <t-form-item :label="d.commentLabel">
+          <t-textarea v-model="borrowReviewComment" :placeholder="d.approveCommentPlaceholder" :autosize="{ minRows: 2, maxRows: 4 }" />
         </t-form-item>
       </t-form>
     </t-dialog>
@@ -351,16 +351,16 @@
     <!-- 借调审批：拒绝（任务39/A34：拒绝理由对申请人可见） -->
     <t-dialog
       v-model:visible="borrowRejectVisible"
-      header="拒绝借调申请"
-      :confirm-btn="{ content: '拒绝', loading: rejectingBorrow, theme: 'danger' }"
+      :header="d.rejectBorrowHeader"
+      :confirm-btn="{ content: d.rejectBtn, loading: rejectingBorrow, theme: 'danger' }"
       @confirm="submitBorrowReject"
       :body-style="{ paddingBottom: '24px' }"
     >
       <t-form label-width="96px">
-        <t-form-item label="知识库">{{ borrowRejectRow ? kbName(borrowRejectRow.kb_id) : '' }}</t-form-item>
-        <t-form-item label="申请人">{{ borrowRejectRow ? requesterLabel(borrowRejectRow) : '' }}</t-form-item>
-        <t-form-item label="审批意见">
-          <t-textarea v-model="borrowRejectComment" placeholder="拒绝理由；申请人能在申请记录里看到" :autosize="{ minRows: 2, maxRows: 4 }" />
+        <t-form-item :label="d.kbLabel">{{ borrowRejectRow ? kbName(borrowRejectRow.kb_id) : '' }}</t-form-item>
+        <t-form-item :label="d.requesterLabel">{{ borrowRejectRow ? requesterLabel(borrowRejectRow) : '' }}</t-form-item>
+        <t-form-item :label="d.commentLabel">
+          <t-textarea v-model="borrowRejectComment" :placeholder="d.rejectCommentPlaceholder" :autosize="{ minRows: 2, maxRows: 4 }" />
         </t-form-item>
       </t-form>
     </t-dialog>
@@ -388,11 +388,11 @@
         <t-form-item :label="t('officeCollaboration.config.space.sortOrder')">
           <t-input-number v-model="spaceForm.office_config.sort_order" :min="0" :step="1" theme="normal" />
         </t-form-item>
-        <t-form-item label="建筑空间原型">
+        <t-form-item :label="d.zoneStyleLabel">
           <t-select
             v-model="spaceForm.office_config.zone_style"
             :options="zoneStyleSelectOptions"
-            placeholder="自动按部门职能匹配空间原型"
+            :placeholder="d.zoneStylePlaceholder"
             clearable
           />
         </t-form-item>
@@ -403,16 +403,16 @@
     <!-- 借到本部门授权：二次分配成员弹窗（P2-13） -->
     <t-dialog
       v-model:visible="assignGrantVisible"
-      header="分配借入知识库给本部门成员"
-      :confirm-btn="{ content: '确认分配', loading: assigningGrant }"
+      :header="d.assignDialogHeader"
+      :confirm-btn="{ content: d.assignConfirmBtn, loading: assigningGrant }"
       width="520px"
       @confirm="submitAssignGrant"
     >
       <t-form label-width="88px">
-        <t-form-item label="知识库">
+        <t-form-item :label="d.kbLabel">
           <span>{{ assignGrantTarget ? (assignGrantTarget.kb_name || kbName(assignGrantTarget.kb_id)) : '-' }}</span>
         </t-form-item>
-        <t-form-item label="分配成员">
+        <t-form-item :label="d.assignMembersLabel">
           <div style="width: 100%; display: flex; flex-direction: column; gap: 8px">
             <t-select
               v-model="assignSelectedUserIds"
@@ -421,11 +421,11 @@
               clearable
               :loading="assignMembersLoading"
               :options="assignMemberOptions"
-              placeholder="搜索并选择本部门成员（可多选）"
+              :placeholder="d.assignMembersPlaceholder"
             />
             <div v-if="assignMemberOptions.length > 0">
               <t-button size="small" variant="text" theme="primary" @click="selectAllAssignMembers">
-                全选本部门成员（{{ assignMemberOptions.length }} 人）
+                {{ fmtUiPolish(d.selectAllDeptMembers, { count: assignMemberOptions.length }) }}
               </t-button>
             </div>
           </div>
@@ -499,9 +499,11 @@ import { updateOfficeDepartment } from '@/api/officeConfig'
 import { CAMPUS_ZONE_STYLE_OPTIONS, resolveCampusZoneStyle } from '@/components/office3d/officeCampusModel'
 import { fetchAllTenantMembers } from '@/api/tenant/members'
 import { departmentMembersToCompanyMembers } from './departmentMembers'
+import { fmtUiPolish, getUiPolishCopy } from '@/i18n/uiPolishCopy'
 
 const loading = ref(false)
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
+const d = computed(() => getUiPolishCopy(locale.value).departments)
 const authStore = useAuthStore()
 const isCompanyAdmin = computed(() => authStore.isCompanyAdmin === true)
 const isDepartmentAdmin = computed(() => authStore.isDepartmentAdmin === true)
@@ -717,42 +719,42 @@ const assignMemberOptions = computed(() =>
   }),
 )
 
-const departmentGrantColumns = [
-  { colKey: 'kb', title: '知识库', ellipsis: true },
-  { colKey: 'dept', title: '借入部门', width: 140 },
-  { colKey: 'expires', title: '有效期', width: 120 },
-  { colKey: 'actions', title: '操作', width: 120 },
-]
+const departmentGrantColumns = computed(() => [
+  { colKey: 'kb', title: d.value.colKb, ellipsis: true },
+  { colKey: 'dept', title: d.value.colBorrowDept, width: 140 },
+  { colKey: 'expires', title: d.value.colExpiry, width: 120 },
+  { colKey: 'actions', title: d.value.colActions, width: 120 },
+])
 
 function formatGrantExpiry(expiresAt?: string | null) {
-  if (!expiresAt) return '永久有效'
+  if (!expiresAt) return d.value.permanentValid
   const diff = new Date(expiresAt).getTime() - Date.now()
-  if (diff <= 0) return '已到期'
-  return `剩 ${Math.ceil(diff / 86400000)} 天`
+  if (diff <= 0) return d.value.expired
+  return fmtUiPolish(d.value.remainingDays, { days: Math.ceil(diff / 86400000) })
 }
 
 const departmentColumns = computed(() => [
-  { colKey: 'name', title: '名称', ellipsis: true },
-  { colKey: 'member_count', title: '成员数', width: 96 },
-  { colKey: 'status', title: '状态', width: 110 },
-  ...(isCompanyAdmin.value ? [{ colKey: 'actions', title: '操作', width: 300 }] : []),
+  { colKey: 'name', title: d.value.colName, ellipsis: true },
+  { colKey: 'member_count', title: d.value.colMemberCount, width: 96 },
+  { colKey: 'status', title: d.value.colStatus, width: 110 },
+  ...(isCompanyAdmin.value ? [{ colKey: 'actions', title: d.value.colActions, width: 300 }] : []),
 ])
 
-const joinRequestColumns = [
-  { colKey: 'applicant', title: '申请人', ellipsis: true },
-  { colKey: 'dept', title: '申请部门', width: 140 },
-  { colKey: 'reason', title: '理由', ellipsis: true },
-  { colKey: 'actions', title: '操作', width: 140 },
-]
+const joinRequestColumns = computed(() => [
+  { colKey: 'applicant', title: d.value.colApplicant, ellipsis: true },
+  { colKey: 'dept', title: d.value.colApplyDept, width: 140 },
+  { colKey: 'reason', title: d.value.colReason, ellipsis: true },
+  { colKey: 'actions', title: d.value.colActions, width: 140 },
+])
 
-const borrowRequestColumns = [
+const borrowRequestColumns = computed(() => [
   // 任务175/P2：列键改成 requester（优先姓名），不再直接展示 UUID。
-  { colKey: 'requester', title: '申请人', width: 180, ellipsis: true },
-  { colKey: 'kb', title: '知识库', ellipsis: true },
-  { colKey: 'days', title: '时长', width: 90 },
-  { colKey: 'reason', title: '理由', ellipsis: true },
-  { colKey: 'actions', title: '操作', width: 140 },
-]
+  { colKey: 'requester', title: d.value.colApplicant, width: 180, ellipsis: true },
+  { colKey: 'kb', title: d.value.colKb, ellipsis: true },
+  { colKey: 'days', title: d.value.colDays, width: 90 },
+  { colKey: 'reason', title: d.value.colReason, ellipsis: true },
+  { colKey: 'actions', title: d.value.colActions, width: 140 },
+])
 
 // 任务175/P2：申请人展示名——姓名 → 邮箱 → 短 ID（审批人至少能区分是谁）。
 function requesterLabel(row: { username?: string; email?: string; requester_user_id?: string }) {
@@ -823,7 +825,7 @@ async function refreshAll() {
       setCompanyMembers(await loadManageableMembers())
     }
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '加载组织架构数据失败（组织架构开关可能未开启）')
+    MessagePlugin.error(err?.message || d.value.loadOrgFailed)
   } finally {
     loading.value = false
   }
@@ -948,7 +950,7 @@ function openCreate() {
 async function submitCreate() {
   const name = newDepartmentName.value.trim()
   if (!name) {
-    MessagePlugin.warning('部门名称不能为空')
+    MessagePlugin.warning(d.value.deptNameRequired)
     return
   }
   creating.value = true
@@ -958,11 +960,11 @@ async function submitCreate() {
     } else {
       await createDepartment(name)
     }
-    MessagePlugin.success('部门已创建')
+    MessagePlugin.success(d.value.deptCreated)
     createVisible.value = false
     await refreshAll()
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '创建部门失败')
+    MessagePlugin.error(err?.message || d.value.deptCreateFailed)
   } finally {
     creating.value = false
   }
@@ -975,10 +977,10 @@ async function toggleStatus(row: Department, status: 'active' | 'disabled') {
     } else {
       await setDepartmentStatus(row.id, status)
     }
-    MessagePlugin.success(status === 'active' ? '部门已恢复' : '部门已停用')
+    MessagePlugin.success(status === 'active' ? d.value.deptRestored : d.value.deptDisabled)
     await refreshAll()
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '操作失败')
+    MessagePlugin.error(err?.message || d.value.actionFailed)
   }
 }
 
@@ -996,7 +998,7 @@ async function loadCompanyMembers() {
   try {
     setCompanyMembers(await loadManageableMembers())
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '加载公司员工列表失败')
+    MessagePlugin.error(err?.message || d.value.loadMembersFailed)
   } finally {
     companyMembersLoading.value = false
   }
@@ -1010,14 +1012,14 @@ async function loadManagers() {
       : await listDepartmentManagers(activeDepartmentId.value)
     managers.value = resp?.data?.managers || resp?.managers || []
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '加载管理者失败')
+    MessagePlugin.error(err?.message || d.value.loadManagersFailed)
   }
 }
 
 async function addManager() {
   const userId = managerUserId.value.trim()
   if (!activeDepartmentId.value || !userId) {
-    MessagePlugin.warning('请选择员工')
+    MessagePlugin.warning(d.value.selectMemberWarn)
     return
   }
   addingManager.value = true
@@ -1031,11 +1033,11 @@ async function addManager() {
     } else {
       await setDepartmentManager(activeDepartmentId.value, userId)
     }
-    MessagePlugin.success('已设为部门管理者（立即生效）')
+    MessagePlugin.success(d.value.managerAdded)
     managerUserId.value = ''
     await loadManagers()
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '设置管理者失败')
+    MessagePlugin.error(err?.message || d.value.managerAddFailed)
   } finally {
     addingManager.value = false
   }
@@ -1053,10 +1055,10 @@ async function removeManager(userId: string) {
     } else {
       await unsetDepartmentManager(activeDepartmentId.value, userId)
     }
-    MessagePlugin.success('已取消管理者')
+    MessagePlugin.success(d.value.managerRemoved)
     await loadManagers()
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '操作失败')
+    MessagePlugin.error(err?.message || d.value.actionFailed)
   }
 }
 
@@ -1071,10 +1073,10 @@ async function reviewJoin(row: DepartmentJoinRequest, action: 'approve' | 'rejec
     } else {
       await reviewJoinRequest(row.id, action)
     }
-    MessagePlugin.success(action === 'approve' ? '已批准' : '已拒绝')
+    MessagePlugin.success(action === 'approve' ? d.value.approvedToast : d.value.rejectedToast)
     await refreshAll()
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '审批失败')
+    MessagePlugin.error(err?.message || d.value.reviewFailed)
   }
 }
 
@@ -1095,11 +1097,11 @@ async function submitBorrowReview() {
   reviewingBorrow.value = true
   try {
     await reviewBorrowRequest(borrowReviewRow.value.id, 'approve', borrowTarget.value, undefined, borrowReviewComment.value)
-    MessagePlugin.success('已批准借调')
+    MessagePlugin.success(d.value.borrowApprovedToast)
     borrowReviewVisible.value = false
     await refreshAll()
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '审批失败')
+    MessagePlugin.error(err?.message || d.value.reviewFailed)
   } finally {
     reviewingBorrow.value = false
   }
@@ -1117,11 +1119,11 @@ async function submitBorrowReject() {
   rejectingBorrow.value = true
   try {
     await reviewBorrowRequest(borrowRejectRow.value.id, 'reject', undefined, undefined, borrowRejectComment.value)
-    MessagePlugin.success('已拒绝借调申请')
+    MessagePlugin.success(d.value.borrowRejectedToast)
     borrowRejectVisible.value = false
     await refreshAll()
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '审批失败')
+    MessagePlugin.error(err?.message || d.value.reviewFailed)
   } finally {
     rejectingBorrow.value = false
   }
@@ -1174,17 +1176,17 @@ function selectAllAssignMembers() {
 async function submitAssignGrant() {
   if (!assignGrantTarget.value) return
   if (!assignSelectedUserIds.value.length) {
-    MessagePlugin.warning('请至少选择一名本部门成员')
+    MessagePlugin.warning(d.value.selectAssignMemberWarn)
     return
   }
   assigningGrant.value = true
   try {
     await assignDepartmentGrant(assignGrantTarget.value.grant_id, assignSelectedUserIds.value)
-    MessagePlugin.success('已将借入知识库分配给所选成员')
+    MessagePlugin.success(d.value.assignSuccessToast)
     assignGrantVisible.value = false
     await refreshAll()
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '分配成员失败')
+    MessagePlugin.error(err?.message || d.value.assignFailedToast)
   } finally {
     assigningGrant.value = false
   }

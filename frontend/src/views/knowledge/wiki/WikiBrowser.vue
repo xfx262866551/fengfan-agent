@@ -109,9 +109,9 @@
               <span class="legend-action-icon"><t-icon :name="showUnlinkedNodes ? 'browse-off' : 'browse'" /></span>
               <span>{{ $t(showUnlinkedNodes ? 'knowledgeEditor.wikiBrowser.hideUnlinked' : 'knowledgeEditor.wikiBrowser.showUnlinked', { count: graphUnlinkedSlugs.size }) }}</span>
             </button>
-            <div class="legend-action" @click="fitGraphToView" title="Fit to View">
+            <div class="legend-action" @click="fitGraphToView" :title="$t('knowledgeEditor.wikiBrowser.fitView') || uiCommon.fitViewFallback">
               <span class="legend-action-icon"><t-icon name="focus" /></span>
-              <span>{{ $t('knowledgeEditor.wikiBrowser.fitView') || '适应屏幕' }}</span>
+              <span>{{ $t('knowledgeEditor.wikiBrowser.fitView') || uiCommon.fitViewFallback }}</span>
             </div>
             <div class="legend-action" @click="toggleArrows">
               <span class="legend-action-icon"><t-icon :name="showArrows ? 'browse-off' : 'browse'" /></span>
@@ -822,6 +822,7 @@ import { ref, computed, reactive, shallowRef, onMounted, onUnmounted, watch, nex
 import { useRouter, useRoute } from 'vue-router'
 import { useSettingsStore } from '@/stores/settings'
 import { useI18n } from 'vue-i18n'
+import { getUiPolishCopy } from '@/i18n/uiPolishCopy'
 import { marked, Renderer, type Tokens } from 'marked'
 import { ensureLiteralSingleTildeOnGlobalMarked } from '@/utils/markedLiteralTilde'
 import { MessagePlugin } from 'tdesign-vue-next'
@@ -886,7 +887,8 @@ class WikiRenderer extends Renderer {
 }
 const wikiRenderer = new WikiRenderer()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const uiCommon = computed(() => getUiPolishCopy(locale.value).common)
 
 const props = defineProps<{
   knowledgeBaseId: string

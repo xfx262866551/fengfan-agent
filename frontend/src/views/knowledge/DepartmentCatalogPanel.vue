@@ -3,16 +3,16 @@
     <!-- 可申请的部门库（任务67/A55、A56：批量勾选 + 天数 + 理由） -->
     <section v-if="entries.length" class="catalog-section">
       <header class="catalog-header">
-        <span class="catalog-title">可申请的部门库</span>
-        <span class="catalog-sub">全公司部门库（仅名称/所属部门/文档数，不含内容）</span>
+        <span class="catalog-title">{{ dc.catalogTitle }}</span>
+        <span class="catalog-sub">{{ dc.catalogSub }}</span>
         <div class="catalog-actions">
           <template v-if="selectedKbIds.length">
             <t-button size="small" theme="primary" @click="borrowVisible = true">
-              申请借调（{{ selectedKbIds.length }}）
+              {{ fmtUiPolish(dc.applyBorrowBtn, { count: selectedKbIds.length }) }}
             </t-button>
           </template>
           <t-button size="small" variant="text" @click="toggleExpanded">
-            {{ expanded ? '收起' : '展开' }}
+            {{ expanded ? dc.collapseBtn : dc.expandBtn }}
           </t-button>
         </div>
       </header>
@@ -30,8 +30,8 @@
           />
           <span class="catalog-name">{{ entry.kb_name }}</span>
           <t-tag size="small" variant="light" theme="primary">{{ entry.department_name }}</t-tag>
-          <span class="catalog-count">{{ entry.document_count }} 篇文档</span>
-          <span v-if="ownDepartmentIds.has(entry.department_id)" class="catalog-own-hint">本部门（已可读）</span>
+          <span class="catalog-count">{{ fmtUiPolish(dc.docCount, { count: entry.document_count }) }}</span>
+          <span v-if="ownDepartmentIds.has(entry.department_id)" class="catalog-own-hint">{{ dc.ownDeptHint }}</span>
         </label>
       </div>
     </section>
@@ -39,8 +39,8 @@
     <!-- 我的申请（任务39/A34：审批结果可见——状态/有效期/审批意见/审批人） -->
     <section v-if="myBorrowRequests.length" class="catalog-section">
       <header class="catalog-header">
-        <span class="catalog-title">我的申请</span>
-        <span class="catalog-sub">借调申请记录；批准后自动出现在「我的授权」</span>
+        <span class="catalog-title">{{ dc.myRequestsTitle }}</span>
+        <span class="catalog-sub">{{ dc.myRequestsSub }}</span>
       </header>
       <div class="grant-list">
         <div v-for="r in myBorrowRequests" :key="r.id" class="grant-row">
@@ -49,8 +49,8 @@
             {{ borrowStatusLabel(r.status) }}
           </t-tag>
           <span v-if="r.status === 'approved'" class="catalog-count">{{ remainingLabel(r.grant_expires_at) }}</span>
-          <span v-if="r.review_comment" class="borrow-comment">意见：{{ r.review_comment }}</span>
-          <span v-if="r.reviewed_by_name" class="catalog-count">{{ r.reviewed_by_name }} 审批</span>
+          <span v-if="r.review_comment" class="borrow-comment">{{ fmtUiPolish(dc.reviewCommentPrefix, { comment: r.review_comment }) }}</span>
+          <span v-if="r.reviewed_by_name" class="catalog-count">{{ fmtUiPolish(dc.reviewedBySuffix, { name: r.reviewed_by_name }) }}</span>
         </div>
       </div>
     </section>
@@ -58,8 +58,8 @@
     <!-- 我的授权（借调/分享/分配；到期与撤销实时消失） -->
     <section v-if="grants.length" class="catalog-section">
       <header class="catalog-header">
-        <span class="catalog-title">我的授权</span>
-        <span class="catalog-sub">借调 / 分享 / 部门分配（到期后自动消失）</span>
+        <span class="catalog-title">{{ dc.myGrantsTitle }}</span>
+        <span class="catalog-sub">{{ dc.myGrantsSub }}</span>
       </header>
       <div class="grant-list">
         <div v-for="g in grants" :key="g.id" class="grant-row">
@@ -75,15 +75,15 @@
     <!-- 我发出的授权（取消入口） -->
     <section v-if="grantedByMe.length" class="catalog-section">
       <header class="catalog-header">
-        <span class="catalog-title">我发出的授权</span>
-        <span class="catalog-sub">随时可取消，立即生效</span>
+        <span class="catalog-title">{{ dc.grantedByMeTitle }}</span>
+        <span class="catalog-sub">{{ dc.grantedByMeSub }}</span>
       </header>
       <div class="grant-list">
         <div v-for="g in grantedByMe" :key="g.id" class="grant-row">
           <span class="catalog-name">{{ g.kb_name || g.kb_id }}</span>
           <t-tag size="small" variant="light">{{ grantKindLabel(g.grant_kind) }}</t-tag>
           <span class="catalog-count">{{ granteeLabel(g) }}</span>
-          <t-button size="small" theme="danger" variant="text" @click="revoke(g)">取消</t-button>
+          <t-button size="small" theme="danger" variant="text" @click="revoke(g)">{{ dc.revokeBtn }}</t-button>
         </div>
       </div>
     </section>
@@ -91,50 +91,50 @@
     <!-- 分享个人库（A58：本人分享给同事） -->
     <section v-if="personalKbs?.length" class="catalog-section">
       <header class="catalog-header">
-        <span class="catalog-title">分享个人库</span>
-        <span class="catalog-sub">个人库默认仅自己可见；可分享给本公司同事</span>
+        <span class="catalog-title">{{ dc.sharePersonalTitle }}</span>
+        <span class="catalog-sub">{{ dc.sharePersonalSub }}</span>
       </header>
       <div class="share-row">
-        <t-select v-model="shareKbId" :options="personalKbOptions" placeholder="选择个人库" class="share-kb" />
+        <t-select v-model="shareKbId" :options="personalKbOptions" :placeholder="dc.selectPersonalKbPlaceholder" class="share-kb" />
         <t-select
           v-model="shareTargetUserId"
           :options="shareTargetOptions"
           :loading="companyMembersLoading"
           filterable
           clearable
-          placeholder="搜索姓名或邮箱选择同事"
+          :placeholder="dc.selectColleaguePlaceholder"
           class="share-target"
         />
         <t-select v-model="shareDays" :options="daysOptions" class="share-days" />
-        <t-button size="small" theme="primary" :loading="sharing" @click="submitShare">分享</t-button>
+        <t-button size="small" theme="primary" :loading="sharing" @click="submitShare">{{ dc.shareBtn }}</t-button>
       </div>
     </section>
 
     <!-- 借调申请对话框 -->
     <t-dialog
       v-model:visible="borrowVisible"
-      header="申请借调部门库"
-      :confirm-btn="{ content: '提交申请', loading: submittingBorrow }"
+      :header="dc.borrowDialogHeader"
+      :confirm-btn="{ content: dc.borrowConfirmBtn, loading: submittingBorrow }"
       @confirm="submitBorrow"
     >
       <t-form label-width="88px">
-        <t-form-item label="已选知识库">{{ selectedKbIds.length }} 个</t-form-item>
-        <t-form-item v-if="canBorrowForDepartment" label="借调对象">
+        <t-form-item :label="dc.selectedKbLabel">{{ fmtUiPolish(dc.selectedKbCount, { count: selectedKbIds.length }) }}</t-form-item>
+        <t-form-item v-if="canBorrowForDepartment" :label="dc.borrowTargetLabel">
           <t-radio-group v-model="borrowTarget">
-            <t-radio value="self">仅自己</t-radio>
-            <t-radio value="department">本部门共享</t-radio>
+            <t-radio value="self">{{ dc.borrowTargetSelf }}</t-radio>
+            <t-radio value="department">{{ dc.borrowTargetDept }}</t-radio>
           </t-radio-group>
         </t-form-item>
-        <t-form-item label="借调时长">
+        <t-form-item :label="dc.borrowDurationLabel">
           <t-radio-group v-model="borrowDays">
-            <t-radio :value="7">7 天</t-radio>
-            <t-radio :value="30">30 天</t-radio>
-            <t-radio :value="90">90 天</t-radio>
-            <t-radio :value="0">永久</t-radio>
+            <t-radio :value="7">{{ fmtUiPolish(dc.daysOption, { days: 7 }) }}</t-radio>
+            <t-radio :value="30">{{ fmtUiPolish(dc.daysOption, { days: 30 }) }}</t-radio>
+            <t-radio :value="90">{{ fmtUiPolish(dc.daysOption, { days: 90 }) }}</t-radio>
+            <t-radio :value="0">{{ dc.permanentOption }}</t-radio>
           </t-radio-group>
         </t-form-item>
-        <t-form-item label="理由">
-          <t-input v-model="borrowReason" placeholder="申请理由（可选）" />
+        <t-form-item :label="dc.reasonLabel">
+          <t-input v-model="borrowReason" :placeholder="dc.reasonPlaceholder" />
         </t-form-item>
       </t-form>
     </t-dialog>
@@ -149,7 +149,9 @@
 //   「分享个人库」= 本人把个人库分享给本公司同事。
 // 文案暂中文直写（与 Departments.vue 同策略）。
 import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
+import { fmtUiPolish, getUiPolishCopy } from '@/i18n/uiPolishCopy'
 import { useAuthStore } from '@/stores/auth'
 import {
   createBorrowRequest,
@@ -172,6 +174,8 @@ const props = defineProps<{
   personalKbs?: Array<{ id: string; name: string }>
 }>()
 
+const { locale } = useI18n()
+const dc = computed(() => getUiPolishCopy(locale.value).deptCatalog)
 const authStore = useAuthStore()
 const entries = ref<DepartmentKB[]>([])
 const grants = ref<KBGrant[]>([])
@@ -210,12 +214,12 @@ const sharing = ref(false)
 const companyMembers = ref<CompanyMember[]>([])
 const companyMembersLoading = ref(false)
 
-const daysOptions = [
-  { value: 7, label: '7 天' },
-  { value: 30, label: '30 天' },
-  { value: 90, label: '90 天' },
-  { value: null, label: '永久' },
-]
+const daysOptions = computed(() => [
+  { value: 7, label: fmtUiPolish(dc.value.daysOption, { days: 7 }) },
+  { value: 30, label: fmtUiPolish(dc.value.daysOption, { days: 30 }) },
+  { value: 90, label: fmtUiPolish(dc.value.daysOption, { days: 90 }) },
+  { value: null, label: dc.value.permanentOption },
+])
 
 const personalKbOptions = computed(() =>
   (props.personalKbs || []).map((kb) => ({ value: kb.id, label: kb.name })),
@@ -251,7 +255,7 @@ function toggleSelect(kbId: string, checked: boolean) {
 }
 
 function grantKindLabel(kind: string) {
-  return kind === 'borrow' ? '借调' : kind === 'share' ? '分享' : '部门分配'
+  return kind === 'borrow' ? dc.value.kindBorrow : kind === 'share' ? dc.value.kindShare : dc.value.kindDeptAssign
 }
 
 // 任务74/A66②：已分享列表显示人名而不是裸 UUID。
@@ -260,7 +264,7 @@ function granteeLabel(grant: KBGrant) {
     const member = companyMembers.value.find((m) => m.user_id === grant.grantee_user_id)
     return member ? member.username || member.email || member.user_id : grant.grantee_user_id
   }
-  return grant.grantee_tenant_id ? `部门 #${grant.grantee_tenant_id}` : ''
+  return grant.grantee_tenant_id ? fmtUiPolish(dc.value.deptPrefix, { id: grant.grantee_tenant_id }) : ''
 }
 
 function grantTagTheme(kind: string) {
@@ -268,18 +272,18 @@ function grantTagTheme(kind: string) {
 }
 
 function remainingLabel(expiresAt?: string | null) {
-  if (!expiresAt) return '永久有效'
+  if (!expiresAt) return dc.value.permanentValid
   const diff = new Date(expiresAt).getTime() - Date.now()
-  if (diff <= 0) return '已到期'
+  if (diff <= 0) return dc.value.expired
   const days = Math.ceil(diff / 86400000)
-  return `剩 ${days} 天`
+  return fmtUiPolish(dc.value.remainingDays, { days })
 }
 
 // 任务39/A34：申请记录的状态文案与配色。
 function borrowStatusLabel(status: string) {
-  if (status === 'approved') return '已批准'
-  if (status === 'rejected') return '已拒绝'
-  return '待审批'
+  if (status === 'approved') return dc.value.statusApproved
+  if (status === 'rejected') return dc.value.statusRejected
+  return dc.value.statusPending
 }
 
 function borrowStatusTheme(status: string) {
@@ -330,14 +334,14 @@ async function submitBorrow() {
     const days = borrowDays.value === 0 ? null : borrowDays.value
     const target: BorrowTarget = canBorrowForDepartment.value ? borrowTarget.value : 'self'
     await createBorrowRequest(selectedKbIds.value, days, borrowReason.value.trim(), target)
-    MessagePlugin.success('借调申请已提交，等待库所属部门的管理者审批')
+    MessagePlugin.success(dc.value.borrowSubmittedToast)
     borrowVisible.value = false
     selectedKbIds.value = []
     borrowReason.value = ''
     borrowTarget.value = 'self'
     await refresh()
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '提交失败')
+    MessagePlugin.error(err?.message || dc.value.submitFailedToast)
   } finally {
     submittingBorrow.value = false
   }
@@ -346,27 +350,27 @@ async function submitBorrow() {
 async function revoke(grant: KBGrant) {
   try {
     await revokeGrant(grant.id)
-    MessagePlugin.success('已取消，立即生效')
+    MessagePlugin.success(dc.value.revokedToast)
     await refresh()
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '取消失败')
+    MessagePlugin.error(err?.message || dc.value.revokeFailedToast)
   }
 }
 
 async function submitShare() {
   const targetUserId = (shareTargetUserId.value || '').trim()
   if (!shareKbId.value || !targetUserId) {
-    MessagePlugin.warning('请选择个人库和分享对象')
+    MessagePlugin.warning(dc.value.shareRequiredWarn)
     return
   }
   sharing.value = true
   try {
     await sharePersonalKB(shareKbId.value, targetUserId, shareDays.value)
-    MessagePlugin.success('已分享')
+    MessagePlugin.success(dc.value.sharedToast)
     shareTargetUserId.value = ''
     await refresh()
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '分享失败')
+    MessagePlugin.error(err?.message || dc.value.shareFailedToast)
   } finally {
     sharing.value = false
   }

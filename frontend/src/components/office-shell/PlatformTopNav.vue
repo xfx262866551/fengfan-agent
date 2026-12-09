@@ -6,7 +6,7 @@
       - 右侧统一挂载「我的控制台」全模块抽屉、「⌘K」全局跳转、「经典侧栏」开关、「系统设置」与「AI 助手」开关；
       - 与数字办公室的玻璃质感卡片共享 `--app-surface-glass` / `--app-surface-stroke` 视觉令牌。
   -->
-  <header class="platform-topnav" role="navigation" aria-label="企业工作台主导航">
+  <header class="platform-topnav" role="navigation" :aria-label="ui.topNav.mainNavAria">
     <div class="platform-topnav__left">
       <button
         type="button"
@@ -21,7 +21,7 @@
 
       <span class="platform-topnav__sep" aria-hidden="true"></span>
 
-      <nav class="platform-topnav__tabs" aria-label="核心模块快捷切换">
+      <nav class="platform-topnav__tabs" :aria-label="ui.topNav.tabsNavAria">
         <button
           v-for="tab in visibleNavTabs"
           :key="tab.key"
@@ -99,6 +99,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { getOfficeUiCopy } from '@/i18n/officeUiCopy'
 import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 
@@ -109,7 +110,8 @@ import { useAssistantStore } from '@/stores/assistant'
 import { useAuthStore } from '@/stores/auth'
 import { useCommandPaletteStore } from '@/stores/commandPalette'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const ui = computed(() => getOfficeUiCopy(locale.value))
 const route = useRoute()
 const router = useRouter()
 const assistant = useAssistantStore()

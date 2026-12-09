@@ -7,6 +7,8 @@
  *   3. 零宿主机绝对路径暴露：仅暴露文件夹显示名（`rootHandle.name`）与相对路径。
  */
 
+import { fmtLocalProject, getLocalProjectCopy } from '../i18n/localProjectCopy.ts'
+
 export interface MinimalFileHandle {
   kind: 'file'
   name: string
@@ -60,15 +62,15 @@ export function normalizeRelativeProjectPath(raw: string, allowEmpty = false): s
 
   if (!cleaned || cleaned === '.') {
     if (allowEmpty) return ''
-    throw new Error('文件路径不能为空')
+    throw new Error(getLocalProjectCopy().fs.pathEmpty)
   }
   if (cleaned.startsWith('/') || cleaned.includes(':') || /[\x00\r\n]/.test(cleaned)) {
-    throw new Error('禁止使用绝对路径或盘符路径，请使用相对于授权文件夹根目录的路径')
+    throw new Error(getLocalProjectCopy().fs.absolutePathForbidden)
   }
   const segments = cleaned.split('/')
   for (const seg of segments) {
     if (!seg || seg === '.' || seg === '..') {
-      throw new Error('禁止使用 .. 越界访问授权文件夹以外的目录')
+      throw new Error(getLocalProjectCopy().fs.traversalForbidden)
     }
   }
   return segments.join('/')
@@ -105,7 +107,7 @@ export function isSensitiveCredentialProjectPath(raw: string): boolean {
 export function assertReadableProjectPath(raw: string): string {
   const clean = normalizeRelativeProjectPath(raw, false)
   if (hasGitSegmentCaseInsensitive(clean)) {
-    throw new Error('安全策略禁止访问 .git 元数据目录')
+    throw new Error(getLocalProjectCopy().fs.gitReadForbidden)
   }
   return clean
 }
@@ -113,11 +115,11 @@ export function assertReadableProjectPath(raw: string): string {
 export function assertWritableProjectPath(raw: string): string {
   const clean = normalizeRelativeProjectPath(raw, false)
   if (hasGitSegmentCaseInsensitive(clean)) {
-    throw new Error('安全策略禁止直接修改或删除 .git 元数据目录')
+    throw new Error(getLocalProjectCopy().fs.gitWriteForbidden)
   }
   for (const seg of clean.split('/')) {
     if (PROTECTED_WRITE_DIRS.has(seg.toLowerCase())) {
-      throw new Error(`安全策略禁止自动修改受保护配置目录 (${seg})`)
+      throw new Error(fmtLocalProject(getLocalProjectCopy().fs.protectedDirForbidden, { seg }))
     }
   }
   return clean
@@ -146,7 +148,7 @@ export async function listProjectEntries(
 ): Promise<LocalProjectEntry[]> {
   const cleanDir = normalizeRelativeProjectPath(rawDir, true)
   if (hasGitSegmentCaseInsensitive(cleanDir)) {
-    throw new Error('安全策略禁止访问 .git 元数据目录')
+    throw new Error(getLocalProjectCopy().fs.gitReadForbidden)
   }
   let startDir = root
   if (cleanDir) {
@@ -203,11 +205,11 @@ export async function readFullProjectFile(
   const handle = await parent.getFileHandle(baseName, { create: false })
   const file = await handle.getFile()
   if (file.size > MAX_READABLE_BYTES) {
-    throw new Error(`文件过大（${Math.round(file.size / 1024)} KB），仅支持读取 <= 512 KB 的文本文件`)
+    throw new Error(fmtLocalProject(getLocalProjectCopy().fs.fileTooLarge, { kb: Math.round(file.size / 1024) }))
   }
   const text = await file.text()
   if (text.includes('\x00')) {
-    throw new Error('当前文件为二进制格式，无法在文本编辑器中打开')
+    throw new Error(getLocalProjectCopy().fs.binaryUnsupported)
   }
   return text
 }
@@ -254,7 +256,7 @@ export async function searchProjectText(
   maxMatches = 40,
 ): Promise<string> {
   const needle = query.trim().toLowerCase()
-  if (!needle) throw new Error('搜索关键词不能为空')
+  if (!needle) throw new Error(getLocalProjectCopy().fs.searchQueryEmpty)
   const entries = await listProjectEntries(root, '', true, 240)
   const hits: string[] = []
   for (const item of entries) {
@@ -321,15 +323,15 @@ export async function editProjectFile(
   oldText: string,
   newText: string,
 ): Promise<string> {
-  if (!oldText) throw new Error('old_text 不能为空')
+  if (!oldText) throw new Error(getLocalProjectCopy().fs.oldTextEmpty)
   const clean = assertWritableProjectPath(rawPath)
   const current = await readFullProjectFile(root, clean)
   const firstIdx = current.indexOf(oldText)
   if (firstIdx === -1) {
-    throw new Error(`在 ${clean} 中未找到完全匹配的 old_text，请先重新读取最新内容`)
+    throw new Error(fmtLocalProject(getLocalProjectCopy().fs.oldTextNotFound, { path: clean }))
   }
   if (current.indexOf(oldText, firstIdx + oldText.length) !== -1) {
-    throw new Error(`old_text 在 ${clean} 中出现多次，请附带更多上下文以确保唯一匹配`)
+    throw new Error(fmtLocalProject(getLocalProjectCopy().fs.oldTextMultiple, { path: clean }))
   }
   const updated =
     current.slice(0, firstIdx) + newText + current.slice(firstIdx + oldText.length)
@@ -403,7 +405,7 @@ export function createInMemoryDirectoryHandle(name = 'my-project'): MinimalDirec
         dirs.set(dirName, created)
         return created
       }
-      throw new Error(`目录不存在: ${dirName}`)
+      throw new Error(fmtLocalProject(getLocalProjectCopy().fs.dirNotFound, { name: dirName }))
     },
     async getFileHandle(fileName: string, options?: { create?: boolean }) {
       if (files.has(fileName)) return makeFileHandle(fileName)
@@ -411,12 +413,12 @@ export function createInMemoryDirectoryHandle(name = 'my-project'): MinimalDirec
         files.set(fileName, new Uint8Array(0))
         return makeFileHandle(fileName)
       }
-      throw new Error(`文件不存在: ${fileName}`)
+      throw new Error(fmtLocalProject(getLocalProjectCopy().fs.fileNotFound, { name: fileName }))
     },
     async removeEntry(entryName: string) {
       if (files.delete(entryName)) return
       if (dirs.delete(entryName)) return
-      throw new Error(`条目不存在: ${entryName}`)
+      throw new Error(fmtLocalProject(getLocalProjectCopy().fs.entryNotFound, { name: entryName }))
     },
   }
 }

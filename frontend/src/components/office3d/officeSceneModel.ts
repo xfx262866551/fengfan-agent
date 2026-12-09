@@ -9,6 +9,7 @@
 // 会 import three，一旦被单测 import 到就会把 three 拖进测试进程；纯逻辑留在这里，
 // 单测只覆盖规则本身。
 
+import { getOfficeUiCopy } from '../../i18n/officeUiCopy.ts'
 import type { OfficePresenceItem, OfficePresenceStatus } from '@/api/officeCollaboration'
 
 /** 单视图工位硬上限（design D7：超过 24 人用分组页签分页）。 */
@@ -125,9 +126,10 @@ export function statusTone(item: {
  */
 export function attentionLabel(item: Parameters<typeof statusTone>[0]): string {
   const tone = statusTone(item)
-  if (tone === 'blocked') return '受阻'
-  if (tone === 'pending_directive') return '有待处理批示'
-  if (tone === 'approval') return '待审批'
+  const att = getOfficeUiCopy().sceneAttention
+  if (tone === 'blocked') return att.blocked
+  if (tone === 'pending_directive') return att.pendingDirective
+  if (tone === 'approval') return att.approval
   return ''
 }
 

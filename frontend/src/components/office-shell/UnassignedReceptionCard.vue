@@ -19,22 +19,24 @@
         {{ t('officeShell.reception.join') }}
       </t-button>
       <t-button variant="outline" @click="startOnboardingChat">
-        开启入驻引导对话
+        {{ ui.reception.startOnboardingBtn }}
       </t-button>
       <t-button variant="text" @click="openProfileSettings">
-        完善个人资料
+        {{ ui.reception.editProfileBtn }}
       </t-button>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { openOnboardingDialogue } from '@/config/contextualGuides'
+import { getOfficeUiCopy } from '@/i18n/officeUiCopy'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const ui = computed(() => getOfficeUiCopy(locale.value))
 const router = useRouter()
 const applying = ref(false)
 

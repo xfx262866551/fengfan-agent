@@ -8,6 +8,7 @@ import * as vue from 'vue'
 import * as pinia from 'pinia'
 import ts from 'typescript'
 import * as childAgentTabs from '../../composables/useChildAgentTabs'
+import * as uiPolishCopy from '../../i18n/uiPolishCopy'
 
 const filename = fileURLToPath(new URL('./AssistantPanel.vue', import.meta.url))
 const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename })
@@ -104,7 +105,8 @@ async function fixture(
   })
   const component = evaluate(panelScript, {
     vue,
-    'vue-i18n': { useI18n: () => ({ t: (key: string) => key, te: () => true }) },
+    'vue-i18n': { useI18n: () => ({ t: (key: string) => key, te: () => true, locale: vue.ref('zh-CN') }) },
+    '@/i18n/uiPolishCopy': uiPolishCopy,
     'vue-router': { useRoute: () => route },
     'tdesign-vue-next': {
       MessagePlugin: { error: (message: string) => errors.push(message) },
