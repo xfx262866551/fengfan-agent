@@ -46,7 +46,7 @@ func (s *knowledgeBaseService) processSearchResultsWithExpiry(ctx context.Contex
 	if hasPolicy(policyByKB, types.ExpiryPolicyExclude) {
 		chunks = s.dropKnownExpiredChunks(ctx, chunks)
 	}
-	results, err := s.processSearchResultsAtRevisions(ctx, chunks, primaryLimit, skipEnrichment, nil)
+	results, err := s.processSearchResultsAtRevisionsWithPolicies(ctx, chunks, primaryLimit, skipEnrichment, nil, policyByKB)
 	if err != nil || len(results) == 0 {
 		return results, err
 	}
@@ -101,6 +101,17 @@ func (s *knowledgeBaseService) processSearchResultsAtRevisions(
 	skipEnrichment bool,
 	expectedRevisions map[string]int,
 ) ([]*types.SearchResult, error) {
+	return s.processSearchResultsAtRevisionsWithPolicies(ctx, chunks, primaryLimit, skipEnrichment, expectedRevisions, nil)
+}
+
+func (s *knowledgeBaseService) processSearchResultsAtRevisionsWithPolicies(
+	ctx context.Context,
+	chunks []*types.IndexWithScore,
+	primaryLimit int,
+	skipEnrichment bool,
+	expectedRevisions map[string]int,
+	preloadedPolicies map[string]types.ExpiryRetrievalPolicy,
+) ([]*types.SearchResult, error) {
 	if len(chunks) == 0 {
 		return nil, nil
 	}
@@ -124,49 +135,21 @@ func (s *knowledgeBaseService) processSearchResultsAtRevisions(
 		return nil, err
 	}
 
-	// Cancellation preserves partial index data for a later retry. Exclude
-	// those hits before they can take a result slot or supply enrichment.
-	// 任务218/A124：后置文档级 ACL 二次校验（兜底 FAQ/别名扩展/图谱/父块直查路径，失败严格阻断）。
-	var aclDenied map[string]struct{}
-	if s.docACLChecker != nil && len(knowledgeMap) > 0 {
-		kbSet := make(map[string]struct{}, len(knowledgeMap))
-		kbList := make([]string, 0, len(knowledgeMap))
-		for _, k := range knowledgeMap {
-			if k != nil && k.KnowledgeBaseID != "" {
-				if _, seen := kbSet[k.KnowledgeBaseID]; !seen {
-					kbSet[k.KnowledgeBaseID] = struct{}{}
-					kbList = append(kbList, k.KnowledgeBaseID)
-				}
-			}
-		}
-		if len(kbList) > 0 {
-			deniedIDs, aclErr := s.docACLChecker.DeniedKnowledgeIDsForCaller(ctx, kbList)
-			if aclErr != nil {
-				return nil, aclErr
-			}
-			if len(deniedIDs) > 0 {
-				aclDenied = make(map[string]struct{}, len(deniedIDs))
-				for _, did := range deniedIDs {
-					aclDenied[did] = struct{}{}
-				}
-			}
-		}
+	// Unified AuthorizedChunkPipeline (Arch #5): enforces fail-closed document ACL,
+	// cancelled-document exclusion, and per-KB ExpiryPolicyExclude across all recall paths
+	// (vector, keyword, alias expansion, FAQ, parent chunks). Downstream applyPerKBDemote
+	// handles ExpiryPolicyDemote metadata tagging & score scaling once.
+	authPipeline := NewAuthorizedChunkPipeline(s.docACLChecker, s.repo)
+	candidates, err := authPipeline.FilterIndexedChunks(ctx, chunks, knowledgeMap, searchutil.FilterIndexedOptions{
+		PreloadedPolicies: preloadedPolicies,
+		ApplyDemote:       false,
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	candidates := make([]*types.IndexWithScore, 0, len(chunks))
-	chunkIDs := make([]string, 0, len(chunks))
-	for _, chunk := range chunks {
-		knowledge := knowledgeMap[chunk.KnowledgeID]
-		if knowledge == nil || knowledge.ParseStatus == types.ParseStatusCancelled {
-			continue
-		}
-		if aclDenied != nil {
-			if _, denied := aclDenied[chunk.KnowledgeID]; denied {
-				continue
-			}
-		}
-		candidates = append(candidates, chunk)
-		chunkIDs = append(chunkIDs, chunk.ChunkID)
+	chunkIDs := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		chunkIDs = append(chunkIDs, candidate.ChunkID)
 	}
 	if len(candidates) == 0 {
 		return nil, nil

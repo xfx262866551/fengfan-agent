@@ -319,17 +319,6 @@ type cachedMonthlyUsage struct {
 	expiresAt  time.Time
 }
 
-type cachedTenantScope struct {
-	rootID       uint64
-	departmentID uint64
-	expiresAt    time.Time
-}
-
-type cachedTenantGroup struct {
-	ids       []uint64
-	expiresAt time.Time
-}
-
 type alertDedupKey struct {
 	rootTenantID uint64
 	scopeType    string
@@ -369,7 +358,8 @@ type BudgetQuotaService struct {
 	notices budgetNotifier
 	alerter BudgetIMAlerter
 	// redis 用于 block 策略的实时在途预扣（#6）；nil 或异常时 fail-open 回落 20s 缓存。
-	redis *redis.Client
+	redis     *redis.Client
+	hierarchy *OrgHierarchyResolver
 
 	nowFn    func() time.Time
 	cacheTTL time.Duration
@@ -377,8 +367,6 @@ type BudgetQuotaService struct {
 	cacheMu      sync.RWMutex
 	quotasCache  map[uint64]cachedBudgetQuotas
 	usageCache   map[usageCacheKey]cachedMonthlyUsage
-	scopeCache   map[uint64]cachedTenantScope
-	groupCache   map[uint64]cachedTenantGroup
 	alertedMem   map[alertDedupKey]struct{}
 	inflightReqs map[string]*inflightReservation
 
@@ -429,8 +417,6 @@ func newBudgetQuotaServiceCore() *BudgetQuotaService {
 		cacheTTL:     defaultBudgetCacheTTL,
 		quotasCache:  make(map[uint64]cachedBudgetQuotas),
 		usageCache:   make(map[usageCacheKey]cachedMonthlyUsage),
-		scopeCache:   make(map[uint64]cachedTenantScope),
-		groupCache:   make(map[uint64]cachedTenantGroup),
 		alertedMem:   make(map[alertDedupKey]struct{}),
 		inflightReqs: make(map[string]*inflightReservation),
 	}
@@ -513,93 +499,63 @@ func mapBudgetQuotaRepoErr(err error) error {
 	return err
 }
 
+// SetHierarchyResolver injects a shared OrgHierarchyResolver (Arch #5).
+func (s *BudgetQuotaService) SetHierarchyResolver(h *OrgHierarchyResolver) {
+	if s == nil {
+		return
+	}
+	s.cacheMu.Lock()
+	s.hierarchy = h
+	s.cacheMu.Unlock()
+}
+
+func (s *BudgetQuotaService) getHierarchyResolver() *OrgHierarchyResolver {
+	if s == nil {
+		return nil
+	}
+	s.cacheMu.RLock()
+	h := s.hierarchy
+	s.cacheMu.RUnlock()
+	if h != nil {
+		return h
+	}
+	if s.tenants == nil {
+		return nil
+	}
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	if s.hierarchy == nil {
+		r := NewOrgHierarchyResolver(s.tenants)
+		r.nowFn = s.now
+		r.cacheTTL = defaultTenantCacheTTL
+		s.hierarchy = r
+	}
+	return s.hierarchy
+}
+
 func (s *BudgetQuotaService) resolveCallerRootAndDept(
 	ctx context.Context, tenantID uint64,
 ) (rootID uint64, deptID uint64, err error) {
 	if tenantID == 0 {
 		return 0, 0, werrors.NewBadRequestError("缺少有效的工作空间上下文")
 	}
-	if s.tenants == nil {
+	h := s.getHierarchyResolver()
+	if h == nil {
 		return tenantID, 0, nil
 	}
-	now := s.now()
-	s.cacheMu.RLock()
-	cached, ok := s.scopeCache[tenantID]
-	s.cacheMu.RUnlock()
-	if ok && now.Before(cached.expiresAt) {
-		return cached.rootID, cached.departmentID, nil
-	}
-
-	t, err := s.tenants.GetTenantByID(ctx, tenantID)
-	if err != nil {
-		return 0, 0, err
-	}
-	if t == nil {
-		return 0, 0, werrors.NewNotFoundError("工作空间不存在")
-	}
-	if t.ParentID == nil {
-		rootID = t.ID
-		deptID = 0
-	} else {
-		// Walk the full ancestor chain (up to 16 hops with cycle protection) so depth >= 2
-		// sub-departments resolve to the true company root instead of their parent department.
-		deptID = t.ID
-		rootID = *t.ParentID
-		visited := map[uint64]bool{t.ID: true}
-		for depth := 0; depth < 16; depth++ {
-			if visited[rootID] {
-				break
-			}
-			visited[rootID] = true
-			parent, pErr := s.tenants.GetTenantByID(ctx, rootID)
-			if pErr != nil || parent == nil || parent.ParentID == nil {
-				break
-			}
-			rootID = *parent.ParentID
-		}
-	}
-	s.cacheMu.Lock()
-	s.scopeCache[tenantID] = cachedTenantScope{
-		rootID:       rootID,
-		departmentID: deptID,
-		expiresAt:    now.Add(defaultTenantCacheTTL),
-	}
-	s.cacheMu.Unlock()
-	return rootID, deptID, nil
+	rootID, deptID, _, err = h.ResolveRootAndDepartment(ctx, tenantID)
+	return rootID, deptID, err
 }
 
 func (s *BudgetQuotaService) companyTenantIDs(ctx context.Context, rootID uint64) ([]uint64, error) {
 	if rootID == 0 {
 		return nil, nil
 	}
-	if s.tenants == nil {
+	h := s.getHierarchyResolver()
+	if h == nil {
 		return []uint64{rootID}, nil
 	}
-	now := s.now()
-	s.cacheMu.RLock()
-	cached, ok := s.groupCache[rootID]
-	s.cacheMu.RUnlock()
-	if ok && now.Before(cached.expiresAt) {
-		return append([]uint64(nil), cached.ids...), nil
-	}
-	children, err := s.tenants.ListChildTenants(ctx, rootID)
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]uint64, 0, 1+len(children))
-	ids = append(ids, rootID)
-	for _, ch := range children {
-		if ch != nil && ch.ID != 0 {
-			ids = append(ids, ch.ID)
-		}
-	}
-	s.cacheMu.Lock()
-	s.groupCache[rootID] = cachedTenantGroup{
-		ids:       append([]uint64(nil), ids...),
-		expiresAt: now.Add(defaultTenantCacheTTL),
-	}
-	s.cacheMu.Unlock()
-	return ids, nil
+	return h.ResolveCompanyTenantIDs(ctx, rootID)
 }
 
 func (s *BudgetQuotaService) isCompanyAdmin(ctx context.Context, userID string, rootID uint64) (bool, error) {
@@ -734,7 +690,11 @@ func (s *BudgetQuotaService) invalidateRootCache(rootID uint64) {
 		}
 	}
 	rdb := s.redis
+	h := s.hierarchy
 	s.cacheMu.Unlock()
+	if h != nil {
+		h.InvalidateTenant(rootID)
+	}
 
 	if rdb != nil && rootID != 0 {
 		monthKey, _, _ := monthWindowFor(s.now())
@@ -1431,16 +1391,11 @@ func (s *BudgetQuotaService) RecordUsageDelta(row *types.LLMUsage) {
 	}
 	monthKey, _, _ := monthWindowFor(ts)
 
-	s.cacheMu.RLock()
-	cachedScope, ok := s.scopeCache[row.TenantID]
-	s.cacheMu.RUnlock()
 	rootID := row.TenantID
-	if ok && now.Before(cachedScope.expiresAt) {
-		rootID = cachedScope.rootID
-	} else if s.tenants != nil {
-		// 任务229 (PROD-P2-06)：冷启动/缓存过期时回源解析真实根租户，避免部门用量误记或错放。
+	if h := s.getHierarchyResolver(); h != nil {
+		// Delegate through unified OrgHierarchyResolver (cached with 30s TTL; resolves multi-level sub-departments).
 		resolveCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		if resolvedRoot, _, err := s.resolveCallerRootAndDept(resolveCtx, row.TenantID); err == nil && resolvedRoot > 0 {
+		if resolvedRoot, _, _, err := h.ResolveRootAndDepartment(resolveCtx, row.TenantID); err == nil && resolvedRoot > 0 {
 			rootID = resolvedRoot
 		}
 		cancel()

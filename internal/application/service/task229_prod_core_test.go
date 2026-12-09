@@ -244,10 +244,10 @@ func TestTask229_BudgetQuotaUTCAndRootTenantID(t *testing.T) {
 		deptKey := budgetInflightKey(1, monthKey, types.BudgetScopeDepartment, "11")
 		require.NoError(t, rdb.Set(ctx, deptKey, 8000, 10*time.Minute).Err())
 
-		// Ensure scopeCache is completely cold.
-		svc.cacheMu.Lock()
-		svc.scopeCache = make(map[uint64]cachedTenantScope)
-		svc.cacheMu.Unlock()
+		// Ensure hierarchy cache is completely cold.
+		if h := svc.getHierarchyResolver(); h != nil {
+			h.InvalidateAll()
+		}
 
 		// Record usage on department 11 -> must resolve root=1 and decrement root=1's dept key!
 		svc.RecordUsageDelta(&types.LLMUsage{

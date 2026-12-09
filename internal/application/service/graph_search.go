@@ -59,21 +59,10 @@ func (s *graphSearchService) Search(
 	if !kb.IsGraphEnabled() {
 		return nil, apperrors.NewConflictError("Knowledge graph is not enabled for this knowledge base")
 	}
-	var deniedSet map[string]struct{}
-	if s.docACLChecker != nil {
-		deniedIDs, aclErr := s.docACLChecker.DeniedKnowledgeIDsForCaller(ctx, []string{kb.ID})
-		if aclErr != nil {
-			logger.ErrorWithFields(ctx, aclErr, nil)
-			return nil, apperrors.NewForbiddenError("Failed to verify document-level access permissions")
-		}
-		if len(deniedIDs) > 0 {
-			deniedSet = make(map[string]struct{}, len(deniedIDs))
-			for _, did := range deniedIDs {
-				if did != "" {
-					deniedSet[did] = struct{}{}
-				}
-			}
-		}
+	deniedSet, aclErr := NewAuthorizedChunkPipeline(s.docACLChecker, nil).ResolveDeniedKnowledgeSet(ctx, []string{kb.ID})
+	if aclErr != nil {
+		logger.ErrorWithFields(ctx, aclErr, nil)
+		return nil, apperrors.NewForbiddenError("Failed to verify document-level access permissions")
 	}
 	excludeExpired := types.NormalizeExpiryRetrievalPolicy(kb.ExpiryRetrievalPolicy) == types.ExpiryPolicyExclude
 	nowUTC := time.Now().UTC()

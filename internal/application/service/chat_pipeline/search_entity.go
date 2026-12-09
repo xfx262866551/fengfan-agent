@@ -182,64 +182,36 @@ func (p *PluginSearchEntity) OnEvent(ctx context.Context,
 		}
 	}
 
-	// Enforce document-level ACL (fail-closed) and KB exclude-expiry policy on graph-recalled chunks.
-	kbIDSet := make(map[string]struct{}, len(chunks))
-	recalledKBIDs := make([]string, 0, len(chunks))
-	for _, chunk := range chunks {
-		if chunk == nil || chunk.KnowledgeBaseID == "" {
-			continue
-		}
-		if _, seen := kbIDSet[chunk.KnowledgeBaseID]; !seen {
-			kbIDSet[chunk.KnowledgeBaseID] = struct{}{}
-			recalledKBIDs = append(recalledKBIDs, chunk.KnowledgeBaseID)
-		}
-	}
-	var deniedKnowledge map[string]struct{}
-	if p.docACLChecker != nil && len(recalledKBIDs) > 0 {
-		deniedIDs, aclErr := p.docACLChecker.DeniedKnowledgeIDsForCaller(ctx, recalledKBIDs)
-		if aclErr != nil {
-			logger.Errorf(ctx, "Entity search document ACL check failed (fail-closed), session_id: %s, error: %v",
-				chatManage.SessionID, aclErr)
-			return next()
-		}
-		if len(deniedIDs) > 0 {
-			deniedKnowledge = make(map[string]struct{}, len(deniedIDs))
-			for _, id := range deniedIDs {
-				if id != "" {
-					deniedKnowledge[id] = struct{}{}
-				}
-			}
-		}
-	}
-	var excludeExpiryKB map[string]bool
-	if p.kbRepo != nil && len(recalledKBIDs) > 0 {
-		if loadedKBs, kbErr := p.kbRepo.GetKnowledgeBaseByIDs(ctx, recalledKBIDs); kbErr == nil {
-			excludeExpiryKB = make(map[string]bool, len(loadedKBs))
-			for _, kb := range loadedKBs {
-				if kb != nil && types.NormalizeExpiryRetrievalPolicy(kb.ExpiryRetrievalPolicy) == types.ExpiryPolicyExclude {
-					excludeExpiryKB[kb.ID] = true
-				}
-			}
-		}
+	// Enforce unified AuthorizedChunkPipeline (fail-closed document ACL, disabled/cancelled
+	// exclusion, and per-KB exclude/demote expiry policy) on all graph-recalled chunks.
+	authPipeline := searchutil.NewAuthorizedChunkPipeline(p.docACLChecker, p.kbRepo)
+	authorizedChunks, expiryPolicies, authErr := authPipeline.FilterHydratedChunks(ctx, chunks, knowledgeMap)
+	if authErr != nil {
+		chatManage.GraphResult = nil
+		logger.Errorf(ctx, "Entity search document ACL check failed (fail-closed), session_id: %s, error: %v",
+			chatManage.SessionID, authErr)
+		return next()
 	}
 	nowUTC := time.Now().UTC()
 
 	var entityResults []*types.SearchResult
-	for _, chunk := range chunks {
-		// A chunk can outlive its soft-deleted/cancelled document, and a disabled,
-		// ACL-denied, or exclude-expired document must not come back through the graph either.
+	for _, chunk := range authorizedChunks {
 		knowledge := knowledgeMap[chunk.KnowledgeID]
-		if knowledge == nil || !chunk.IsEnabled || knowledge.ParseStatus == types.ParseStatusCancelled {
-			continue
+		sr := chunk2SearchResult(chunk, knowledge)
+		kbID := knowledge.KnowledgeBaseID
+		if kbID == "" {
+			kbID = chunk.KnowledgeBaseID
 		}
-		if _, denied := deniedKnowledge[chunk.KnowledgeID]; denied {
-			continue
+		if expiryPolicies[kbID] == types.ExpiryPolicyDemote && knowledge.ExpiresAt != nil {
+			sr.ExpiresAt = knowledge.ExpiresAt
+			if !knowledge.ExpiresAt.After(nowUTC) {
+				sr.IsExpired = true
+				if sr.Score > 0 {
+					sr.Score = sr.Score * searchutil.DefaultExpiryDemoteFactor
+				}
+			}
 		}
-		if excludeExpiryKB[chunk.KnowledgeBaseID] &&
-			knowledge.ExpiresAt != nil && !knowledge.ExpiresAt.After(nowUTC) {
-			continue
-		}
-		entityResults = append(entityResults, chunk2SearchResult(chunk, knowledge))
+		entityResults = append(entityResults, sr)
 	}
 	searchutil.EnrichSearchResultsImageInfoOnly(ctx, p.chunkRepo, entityResults)
 	chatManage.SearchResult = append(chatManage.SearchResult, entityResults...)

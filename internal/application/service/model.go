@@ -47,6 +47,7 @@ type modelService struct {
 	meteringSink  metering.Sink
 	budgetMu      sync.RWMutex
 	budgetService *BudgetQuotaService
+	gateway       *ModelGateway
 	memberLookup  CompanyRootMemberLookup
 }
 
@@ -139,23 +140,52 @@ func (s *modelService) SetPricingSource(src PricingSource) {
 	}
 }
 
-// SetBudgetService attaches FinOps BudgetQuotaService for fallback guard at GetChatModel.
+// SetBudgetService attaches FinOps BudgetQuotaService for ModelGateway pre-flight governance.
+// Does not mutate an externally shared gateway installed via SetModelGateway.
 func (s *modelService) SetBudgetService(b *BudgetQuotaService) {
 	if s == nil {
 		return
 	}
 	s.budgetMu.Lock()
 	s.budgetService = b
+	if b != nil {
+		s.gateway = NewModelGateway(b, nil)
+	} else {
+		s.gateway = nil
+	}
 	s.budgetMu.Unlock()
 }
 
-func (s *modelService) getBudgetService() *BudgetQuotaService {
+// SetModelGateway injects a shared ModelGateway (Arch #5). Passing nil detaches governance.
+func (s *modelService) SetModelGateway(g *ModelGateway) {
+	if s == nil {
+		return
+	}
+	s.budgetMu.Lock()
+	s.gateway = g
+	if g != nil {
+		s.budgetService = g.BudgetService()
+	} else {
+		s.budgetService = nil
+	}
+	s.budgetMu.Unlock()
+}
+
+func (s *modelService) getModelGateway() *ModelGateway {
 	if s == nil {
 		return nil
 	}
 	s.budgetMu.RLock()
-	defer s.budgetMu.RUnlock()
-	return s.budgetService
+	g := s.gateway
+	b := s.budgetService
+	s.budgetMu.RUnlock()
+	if g != nil {
+		return g
+	}
+	if b != nil {
+		return NewModelGateway(b, nil)
+	}
+	return nil
 }
 
 // modelScopeTenantID returns the tenant that owns company-wide model rows
@@ -191,10 +221,16 @@ func (s *modelService) resolveMemberLookup() CompanyRootMemberLookup {
 	}
 	s.budgetMu.RLock()
 	ml := s.memberLookup
+	g := s.gateway
 	b := s.budgetService
 	s.budgetMu.RUnlock()
 	if ml != nil {
 		return ml
+	}
+	if g != nil {
+		if gb := g.BudgetService(); gb != nil && gb.members != nil {
+			return gb.members
+		}
 	}
 	if b != nil && b.members != nil {
 		return b.members
@@ -1515,15 +1551,14 @@ func (s *modelService) GetChatModel(ctx context.Context, modelId string) (chat.C
 		return nil, errors.New("model ID cannot be empty")
 	}
 
-	// 任务155/A81：若上游尚未完成预算判定（非 DirectModelPinning），在此兜底拦截或切换降级备池。
+	// 任务155/A81 + Arch #5：统一经 ModelGateway 执行预算预检、429 阻断、降级备池切换与在途预扣释放。
 	var (
-		localBudgetDec     *types.BudgetDecision
-		budgetReleaseOnce  sync.Once
+		gatewayDec         *ModelAccessDecision
 		returnedChatHandle bool
 	)
 	releaseLocalBudget := func() {
-		if localBudgetDec != nil {
-			budgetReleaseOnce.Do(localBudgetDec.ReleaseInflight)
+		if gatewayDec != nil {
+			gatewayDec.Release()
 		}
 	}
 	defer func() {
@@ -1531,20 +1566,18 @@ func (s *modelService) GetChatModel(ctx context.Context, modelId string) (chat.C
 			releaseLocalBudget()
 		}
 	}()
-	if b := s.getBudgetService(); b != nil && types.BudgetDecisionFromContext(ctx) == nil && !types.DirectModelPinningFromContext(ctx) {
-		caller := types.CallerFromContext(ctx)
-		if caller.UserID != "" && caller.TenantID != 0 {
-			if dec, evalErr := b.Evaluate(ctx, caller); evalErr == nil && dec != nil {
-				ctx = types.WithBudgetDecision(ctx, dec)
-				if dec.Blocked {
-					return nil, apperrors.NewTooManyRequestsError(dec.Message)
-				}
-				localBudgetDec = dec
-				if dec.DowngradePoolID != "" && !types.IsPoolRef(modelId) {
-					modelId = types.PoolRefPrefix + dec.DowngradePoolID
-				}
-			}
+	if gw := s.getModelGateway(); gw != nil {
+		var gwErr error
+		ctx, gatewayDec, gwErr = gw.PreFlight(ctx, ModelAccessRequest{
+			ModelType:            types.ModelTypeKnowledgeQA,
+			ModelID:              modelId,
+			AllowDowngrade:       true,
+			RespectDirectPinning: true,
+		})
+		if gwErr != nil {
+			return nil, gwErr
 		}
+		modelId = gatewayDec.EffectiveModelID
 	}
 
 	tenantID := s.modelScopeTenantID(ctx)
@@ -1560,7 +1593,7 @@ func (s *modelService) GetChatModel(ctx context.Context, modelId string) (chat.C
 		} else if pooled != nil {
 			logger.Infof(ctx, "Serving chat through model pool for ref=%q tenant=%d", modelId, tenantID)
 			returnedChatHandle = true
-			if localBudgetDec != nil && localBudgetDec.Release != nil {
+			if gatewayDec != nil && gatewayDec.OwnedInflight {
 				return wrapChatWithBudgetRelease(pooled, releaseLocalBudget), nil
 			}
 			return pooled, nil
@@ -1605,7 +1638,7 @@ func (s *modelService) GetChatModel(ctx context.Context, modelId string) (chat.C
 		chatModel = metering.WrapChat(chatModel, metering.New(s.meteringSink, model, types.ModelTypeKnowledgeQA))
 	}
 	returnedChatHandle = true
-	if localBudgetDec != nil && localBudgetDec.Release != nil {
+	if gatewayDec != nil && gatewayDec.OwnedInflight {
 		chatModel = wrapChatWithBudgetRelease(chatModel, releaseLocalBudget)
 	}
 
@@ -1658,6 +1691,20 @@ func (s *modelService) GetVLMModel(ctx context.Context, modelId string) (vlm.VLM
 	if modelId == "" {
 		return nil, errors.New("model ID cannot be empty")
 	}
+	if gw := s.getModelGateway(); gw != nil {
+		var gwDec *ModelAccessDecision
+		var gwErr error
+		ctx, gwDec, gwErr = gw.PreFlight(ctx, ModelAccessRequest{
+			ModelType:            types.ModelTypeVLLM,
+			ModelID:              modelId,
+			AllowDowngrade:       false,
+			RespectDirectPinning: true,
+		})
+		if gwErr != nil {
+			return nil, gwErr
+		}
+		defer gwDec.Release()
+	}
 
 	tenantID := s.modelScopeTenantID(ctx)
 	if s.pools != nil {
@@ -1703,6 +1750,20 @@ func (s *modelService) GetVLMModel(ctx context.Context, modelId string) (vlm.VLM
 func (s *modelService) GetASRModel(ctx context.Context, modelId string) (asr.ASR, error) {
 	if modelId == "" {
 		return nil, errors.New("model ID cannot be empty")
+	}
+	if gw := s.getModelGateway(); gw != nil {
+		var gwDec *ModelAccessDecision
+		var gwErr error
+		ctx, gwDec, gwErr = gw.PreFlight(ctx, ModelAccessRequest{
+			ModelType:            types.ModelTypeASR,
+			ModelID:              modelId,
+			AllowDowngrade:       false,
+			RespectDirectPinning: true,
+		})
+		if gwErr != nil {
+			return nil, gwErr
+		}
+		defer gwDec.Release()
 	}
 
 	tenantID := s.modelScopeTenantID(ctx)

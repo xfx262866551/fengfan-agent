@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
-	werrors "github.com/Tencent/WeKnora/internal/errors"
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/models/pool"
@@ -152,16 +152,57 @@ type marketingService struct {
 	alerter pool.Alerter
 	// metering 是任务149 的出图计量出口。nil = 不计量（单测/旧装配）。
 	metering pool.UsageRecorder
-	// budget 是 PROD-P1-11 的 FinOps 月度预算门禁。nil = 不拦截（单测/旧装配）。
-	budget *BudgetQuotaService
+	// budget 是 PROD-P1-11 的 FinOps 月度预算门禁；gateway 为 Arch #5 统一模型入口。
+	budget  *BudgetQuotaService
+	gateway *ModelGateway
 }
 
 // SetBudgetService injects the FinOps monthly budget quota guard (PROD-P1-11).
+// Does not mutate an externally shared gateway installed via SetModelGateway.
 func (s *marketingService) SetBudgetService(b *BudgetQuotaService) {
 	if s == nil {
 		return
 	}
+	s.mu.Lock()
 	s.budget = b
+	if b != nil {
+		s.gateway = NewModelGateway(b, nil)
+	} else {
+		s.gateway = nil
+	}
+	s.mu.Unlock()
+}
+
+// SetModelGateway injects a shared ModelGateway (Arch #5). Passing nil detaches governance.
+func (s *marketingService) SetModelGateway(g *ModelGateway) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.gateway = g
+	if g != nil {
+		s.budget = g.BudgetService()
+	} else {
+		s.budget = nil
+	}
+	s.mu.Unlock()
+}
+
+func (s *marketingService) getModelGateway() *ModelGateway {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	g := s.gateway
+	b := s.budget
+	s.mu.RUnlock()
+	if g != nil {
+		return g
+	}
+	if b != nil {
+		return NewModelGateway(b, nil)
+	}
+	return nil
 }
 
 // SetImagePoolSupport injects shared live ImageGen pool dependencies (任务152/P0-4).
@@ -335,6 +376,24 @@ func (s *marketingService) EnhancePrompt(
 	if err := in.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrMarketingInvalid, err.Error())
 	}
+	// Arch #5: Enforce FinOps budget pre-flight BEFORE brand KB search and model resolution.
+	if gw := s.getModelGateway(); gw != nil {
+		var gwDec *ModelAccessDecision
+		var gwErr error
+		ctx, gwDec, gwErr = gw.PreFlight(ctx, ModelAccessRequest{
+			Scene:          types.SceneMarketingImage,
+			ModelType:      types.ModelTypeKnowledgeQA,
+			ModelID:        strings.TrimSpace(in.ModelID),
+			AllowDowngrade: true,
+		})
+		if gwErr != nil {
+			return nil, gwErr
+		}
+		defer gwDec.Release()
+		if gwDec.EffectiveModelID != "" {
+			in.ModelID = gwDec.EffectiveModelID
+		}
+	}
 	// 品牌规范：可以从部门知识库检索，也可以由调用方直接给文本；两者合并。
 	if strings.TrimSpace(in.BrandKBID) != "" {
 		brandText, err := s.brandGuidelines(ctx, in.BrandKBID)
@@ -358,7 +417,14 @@ func (s *marketingService) EnhancePrompt(
 			ErrMarketingInvalid)
 	}
 	model, err := s.models.GetChatModel(ctx, modelID)
-	if err != nil || model == nil {
+	if err != nil {
+		var appErr *apperrors.AppError
+		if errors.As(err, &appErr) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: cannot load chat model %q", ErrMarketingInvalid, modelID)
+	}
+	if model == nil {
 		return nil, fmt.Errorf("%w: cannot load chat model %q", ErrMarketingInvalid, modelID)
 	}
 	resp, err := model.Chat(ctx, []chat.Message{
@@ -493,33 +559,19 @@ func (s *marketingService) GenerateImage(
 	if err := in.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrMarketingInvalid, err.Error())
 	}
-	// PROD-P1-11: Enforce FinOps 100% budget block gate inside the service layer
-	// so both HTTP handlers and internal agent/workflow/MCP callers are protected.
-	if s.budget != nil {
-		dec := types.BudgetDecisionFromContext(ctx)
-		if dec == nil {
-			caller := types.CallerFromContext(ctx)
-			if caller.TenantID == 0 {
-				if tid, ok := types.TenantIDFromContext(ctx); ok {
-					caller.TenantID = tid
-				}
-			}
-			if caller.UserID == "" {
-				if uid, ok := types.UserIDFromContext(ctx); ok {
-					caller.UserID = uid
-				}
-			}
-			if caller.TenantID != 0 && caller.UserID != "" {
-				if evalDec, evalErr := s.budget.Evaluate(ctx, caller); evalErr == nil && evalDec != nil {
-					dec = evalDec
-					defer dec.ReleaseInflight()
-					ctx = types.WithBudgetDecision(ctx, dec)
-				}
-			}
+	// PROD-P1-11 + Arch #5: Enforce FinOps budget governance via unified ModelGateway.
+	if gw := s.getModelGateway(); gw != nil {
+		var gwDec *ModelAccessDecision
+		var gwErr error
+		ctx, gwDec, gwErr = gw.PreFlight(ctx, ModelAccessRequest{
+			Scene:          types.SceneMarketingImage,
+			ModelType:      types.ModelTypeImageGen,
+			AllowDowngrade: false,
+		})
+		if gwErr != nil {
+			return nil, gwErr
 		}
-		if dec != nil && dec.Blocked {
-			return nil, werrors.NewTooManyRequestsError(dec.Message)
-		}
+		defer gwDec.Release()
 	}
 	// 实时解析 ImageGen 默认池；无池/无可用成员时退回静态/环境变量通道。
 	var (
