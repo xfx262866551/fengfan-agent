@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "hash_mode": "sha256-lf-normalized",
+  "description": "Deterministic SHA-256 supply-chain & security-contract manifest (P3-02 / ADR-0001). Regenerate via: python scripts/supply-chain-manifest.py --generate",
+  "files": {
+    "go.mod": {
+      "sha256": "cc9f1511b37d2ac46a57f4809365c1954b16f0ddf53ec67508baa8f5a87bba6d",
+      "lf_bytes": 18429
+    },
+    "go.sum": {
+      "sha256": "a7a6651821860d8905af7efa772ecb2e19bd25faa50bae2967b2076c31f8d75f",
+      "lf_bytes": 176278
+    },
+    "third_party/anydoc-go/go.mod": {
+      "sha256": "f9abff1124157d9192b1cef9969cae9803eba3dcbee2b5324bba2d5ebda317ec",
+      "lf_bytes": 47
+    },
+    "frontend/package-lock.json": {
+      "sha256": "910ddf41be1416e477ba6979e89987c7475b5d53412ab5cab477da66a33dc81c",
+      "lf_bytes": 188588
+    },
+    "docreader/pyproject.toml": {
+      "sha256": "4393ccdfba6286e2ba6f0f501fc24ec30661f41aaa9598fad6da61612e7ae8e8",
+      "lf_bytes": 1069
+    },
+    "docreader/uv.lock": {
+      "sha256": "0de0c6a7afc5af295d6b104d7765b0dd73d44576d6e39eed3d923b8338bcc3fd",
+      "lf_bytes": 457636
+    },
+    "mcp-server/pyproject.toml": {
+      "sha256": "f579fbdb2503a9435971062976a6f0443d4098e9ae62df589ce1514d86488bfc",
+      "lf_bytes": 2796
+    },
+    "mcp-server/uv.lock": {
+      "sha256": "6c9c37eded8d71df730956ad8f8c4367210d91c3e080e2d15e8bf6adfee8f87e",
+      "lf_bytes": 343210
+    },
+    "docker/Dockerfile.app": {
+      "sha256": "68de9821860cf0b0dac3b1d73d4125cff68b3e6dad70f761d32d5195b1ffe85a",
+      "lf_bytes": 10331
+    },
+    "docker/Dockerfile.docreader": {
+      "sha256": "4bd7c7c96b336f781961188469cdac1bde50ea61af789ee48590582eef67a147",
+      "lf_bytes": 9912
+    },
+    "frontend/Dockerfile": {
+      "sha256": "470005da70648d85ca99cd52d9f26e8ef0965d54ffa1d2a17e8b8e1acacc25d5",
+      "lf_bytes": 3319
+    },
+    "scripts/browserskill-release.json": {
+      "sha256": "f437972763070063b1483ba767fac49f156b937850ecc645edf11867f3ea8ba3",
+      "lf_bytes": 272
+    },
+    "scripts/supply-chain-manifest.py": {
+      "sha256": "b1531425c5889b4522578c3daa52180daea4f6b33a906624fa782ca4e5fb27af",
+      "lf_bytes": 9978
+    },
+    "testdata/contracts/security_contract_vectors.json": {
+      "sha256": "8e81da567eb4908ee6a5f392d5c5f1c87c49776e435e7e0ebe1c7afc44c7d2b3",
+      "lf_bytes": 5049
+    },
+    "docreader/tests/testdata/security_contract_vectors.json": {
+      "sha256": "8e81da567eb4908ee6a5f392d5c5f1c87c49776e435e7e0ebe1c7afc44c7d2b3",
+      "lf_bytes": 5049
+    }
+  }
+}

@@ -54,16 +54,15 @@ func init() {
 // individually and routes scanned ones through OCR/VLM, so it is the better
 // default for the one type anydoc cannot model.
 func preferAnydocWhenAvailable(fileType string) string {
-	// Arch #1b: On stateless RoleAPI pods, keep heavy office parsing out-of-process
+	// Arch #1b / #2: On stateless RoleAPI pods, keep heavy office parsing out-of-process
 	// on remote DocReader rather than executing Rust anydoc cgo FFI in the API process.
 	if !appruntime.ActiveProcessRole().AllowInProcessFFIParser() {
 		return ""
 	}
-	ft := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(fileType), "."))
-	if IsSimpleFormat(ft) || ft == "pdf" {
+	if ClassifyParserTier("", fileType, false) != ParserTierMediumFFI {
 		return ""
 	}
-	if anydoc.Available() && anydoc.Supports(ft, "") {
+	if anydoc.Available() {
 		return AnydocEngineName
 	}
 	return ""

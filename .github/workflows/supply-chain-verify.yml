@@ -1,0 +1,207 @@
+name: Supply-Chain & Security Contract Verification
+
+on:
+  pull_request:
+    paths:
+      - "go.mod"
+      - "go.sum"
+      - "third_party/anydoc-go/go.mod"
+      - "frontend/package-lock.json"
+      - "docreader/pyproject.toml"
+      - "docreader/uv.lock"
+      - "docreader/utils/ssrf.py"
+      - "docreader/tests/test_security_contract_vectors.py"
+      - "docreader/tests/testdata/security_contract_vectors.json"
+      - "mcp-server/pyproject.toml"
+      - "mcp-server/uv.lock"
+      - "mcp-server/weknora_mcp_server.py"
+      - "mcp-server/tests/test_security_contract_vectors.py"
+      - "internal/utils/security*.go"
+      - "internal/infrastructure/docparser/routing_contract*.go"
+      - "internal/infrastructure/docparser/engines.go"
+      - "internal/infrastructure/docparser/engine_registry.go"
+      - "internal/infrastructure/docparser/api_role_isolation_test.go"
+      - "internal/infrastructure/docparser/anydoc/anydoc.go"
+      - "internal/ipclass/**"
+      - "internal/runtime/role.go"
+      - ".gitattributes"
+      - "docker/Dockerfile.app"
+      - "docker/Dockerfile.docreader"
+      - "frontend/Dockerfile"
+      - "scripts/browserskill-release.json"
+      - "scripts/supply-chain-manifest.py"
+      - "scripts/test_supply_chain_manifest.py"
+      - "supply-chain-checksums.json"
+      - "testdata/contracts/security_contract_vectors.json"
+      - ".github/workflows/supply-chain-verify.yml"
+  push:
+    branches:
+      - "main"
+    tags:
+      - "v*.*.*"
+  workflow_run:
+    workflows:
+      - "Build and Publish GHCR Images"
+    types:
+      - completed
+  workflow_dispatch:
+    inputs:
+      sign_release_tag:
+        description: "Optional GHCR image tag (e.g. v1.0.0) to sign and attest with keyless Cosign"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# workflow_run events report the default branch as github.ref; key them by run
+# id so a push to main can never cancel in-flight release signing.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.workflow_run.id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: "3.10.18"
+  GO_VERSION: "1.26"
+
+jobs:
+  manifest-and-contracts:
+    name: Manifest & Cross-Language Security Contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Verify deterministic supply-chain manifest & unit tests
+        run: |
+          python3 scripts/supply-chain-manifest.py --verify
+          python3 -m unittest -v scripts/test_supply_chain_manifest.py
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Run Go shared security & parser routing contract tests
+        run: |
+          go test -tags "sqlite_fts5" -race -count=1 -v -run "TestSharedSecurityContractVectors" ./internal/utils
+          go test -tags "sqlite_fts5" -race -count=1 -v -run "TestClassifyParserTier|TestResolveCanonicalParserRoute|TestAnydoc_RoleAPIIsolates" ./internal/infrastructure/docparser
+
+      - name: Run Python MCP Server security contract tests
+        run: |
+          uv sync --project mcp-server --locked --extra test --python ${{ env.PYTHON_VERSION }}
+          uv run --project mcp-server --frozen --python ${{ env.PYTHON_VERSION }} python -m unittest discover -s mcp-server/tests -t mcp-server/tests -p "test_security_contract_vectors.py" -v
+
+      - name: Run Python DocReader security contract tests
+        run: |
+          uv sync --project docreader --locked --no-dev --python ${{ env.PYTHON_VERSION }}
+          DOCREADER_REQUIRE_AUTH=false uv run --project docreader --frozen --no-dev --python ${{ env.PYTHON_VERSION }} python -m unittest -v docreader/tests/test_security_contract_vectors.py
+
+  sbom-cyclonedx:
+    name: Generate CycloneDX SBOM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Generate repository CycloneDX SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: sbom.cyclonedx.json
+          upload-artifact: false
+
+      - name: Upload CycloneDX SBOM artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: fengfan-sbom-cyclonedx
+          path: sbom.cyclonedx.json
+          if-no-files-found: error
+          retention-days: 30
+
+  cosign-attest-release:
+    name: Keyless Cosign Sign & Attest GHCR Release Images
+    needs:
+      - manifest-and-contracts
+      - sbom-cyclonedx
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository) ||
+      (github.event_name == 'workflow_dispatch' && inputs.sign_release_tag != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - name: Download CycloneDX SBOM artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: fengfan-sbom-cyclonedx
+          path: .
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve published image digests and sign/attest keyless
+        env:
+          REPO_OWNER: ${{ github.repository_owner }}
+          INPUT_TAG: ${{ inputs.sign_release_tag }}
+          WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          WORKFLOW_RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          owner="$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
+          if [[ -n "${INPUT_TAG}" ]]; then
+            tag="${INPUT_TAG}"
+          elif [[ "${WORKFLOW_RUN_HEAD_BRANCH}" == v*.*.* ]]; then
+            tag="${WORKFLOW_RUN_HEAD_BRANCH}"
+          elif [[ -n "${WORKFLOW_RUN_HEAD_SHA}" ]]; then
+            tag="sha-${WORKFLOW_RUN_HEAD_SHA:0:7}"
+          else
+            echo "No release tag or SHA resolved; skipping signing."
+            exit 0
+          fi
+
+          for image in fengfan-app fengfan-ui fengfan-docreader; do
+            ref="ghcr.io/${owner}/${image}:${tag}"
+            digest="$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "${ref}" | tr -d '"')"
+            if [[ "${digest}" != sha256:* ]]; then
+              echo "::error::Failed to resolve sha256 digest for ${ref} (got: ${digest})"
+              exit 1
+            fi
+            canonical="ghcr.io/${owner}/${image}@${digest}"
+            echo "Signing and attesting ${canonical}"
+            cosign sign --yes "${canonical}"
+            cosign attest --yes --predicate sbom.cyclonedx.json --type cyclonedx "${canonical}"
+          done

@@ -1,0 +1,175 @@
+{
+  "schema_version": 1,
+  "description": "Shared Go <-> Python security contract test vectors (Architecture #2 / P3-02). Both internal/utils (Go) and docreader/mcp-server (Python) must pass 100% of these vectors to prevent cross-language security drift.",
+  "ssrf_urls": [
+    {
+      "id": "trailing-dot-localhost",
+      "url": "http://localhost./admin",
+      "whitelist": "",
+      "expect_safe": false,
+      "note": "Trailing FQDN dot must not bypass restricted localhost check"
+    },
+    {
+      "id": "trailing-dot-gcp-metadata",
+      "url": "http://metadata.google.internal./computeMetadata/v1/",
+      "whitelist": "",
+      "expect_safe": false,
+      "note": "Trailing FQDN dot must not bypass cloud metadata check"
+    },
+    {
+      "id": "trailing-dot-k8s-svc",
+      "url": "http://kubernetes.default.svc.cluster.local./api",
+      "whitelist": "",
+      "expect_safe": false,
+      "note": "Trailing FQDN dot must not bypass cluster-internal hostname check"
+    },
+    {
+      "id": "aws-imds-ipv4",
+      "url": "http://169.254.169.254/latest/meta-data/",
+      "whitelist": "",
+      "expect_safe": false,
+      "note": "Link-local cloud IMDS IPv4 must always be blocked"
+    },
+    {
+      "id": "loopback-ipv4",
+      "url": "http://127.0.0.1:8080/health",
+      "whitelist": "",
+      "expect_safe": false,
+      "note": "IPv4 loopback must be blocked"
+    },
+    {
+      "id": "loopback-ipv6",
+      "url": "http://[::1]:8080/health",
+      "whitelist": "",
+      "expect_safe": false,
+      "note": "IPv6 loopback must be blocked"
+    },
+    {
+      "id": "rfc1918-private-10",
+      "url": "http://10.0.0.1/internal",
+      "whitelist": "",
+      "expect_safe": false,
+      "note": "RFC1918 10.0.0.0/8 must be blocked"
+    },
+    {
+      "id": "cgnat-100-64",
+      "url": "http://100.64.0.1/probe",
+      "whitelist": "",
+      "expect_safe": false,
+      "note": "CGNAT 100.64.0.0/10 must be blocked"
+    },
+    {
+      "id": "scheme-file",
+      "url": "file:///etc/passwd",
+      "whitelist": "",
+      "expect_safe": false,
+      "note": "Non-HTTP file scheme must be blocked"
+    },
+    {
+      "id": "scheme-gopher",
+      "url": "gopher://127.0.0.1:6379/_INFO",
+      "whitelist": "",
+      "expect_safe": false,
+      "note": "Non-HTTP gopher scheme must be blocked"
+    },
+    {
+      "id": "wildcard-whitelist-restricted-port-ssh",
+      "url": "http://svc.corp.example:22/",
+      "whitelist": "*.corp.example",
+      "expect_safe": false,
+      "note": "Wildcard allowlist must NEVER bypass restricted port 22"
+    },
+    {
+      "id": "cidr-whitelist-restricted-port-redis",
+      "url": "http://10.0.0.10:6379/",
+      "whitelist": "10.0.0.0/8",
+      "expect_safe": false,
+      "note": "CIDR allowlist must NEVER bypass restricted port 6379"
+    },
+    {
+      "id": "cidr-whitelist-restricted-port-pg",
+      "url": "http://10.0.0.10:5432/",
+      "whitelist": "10.0.0.0/8",
+      "expect_safe": false,
+      "note": "CIDR allowlist must NEVER bypass restricted port 5432"
+    },
+    {
+      "id": "wildcard-whitelist-never-allows-metadata",
+      "url": "http://metadata.google.internal./latest",
+      "whitelist": "*.internal",
+      "expect_safe": false,
+      "note": "Wildcard whitelist must NEVER override cloud metadata hostname ban"
+    },
+    {
+      "id": "whitelisted-service-safe-port",
+      "url": "http://odl-hybrid:5002/health",
+      "whitelist": "odl-hybrid",
+      "expect_safe": true,
+      "note": "Explicitly allowlisted internal service on safe port is allowed"
+    },
+    {
+      "id": "cidr-whitelisted-ip-safe-port",
+      "url": "http://10.0.0.50:5002/health",
+      "whitelist": "10.0.0.0/8",
+      "expect_safe": true,
+      "note": "CIDR allowlisted internal IP on safe HTTP port is allowed"
+    }
+  ],
+  "mcp_path_segments": [
+    {
+      "id": "valid-uuid",
+      "segment": "33333333-3333-3333-3333-333333333333",
+      "expect_valid": true
+    },
+    {
+      "id": "valid-slug",
+      "segment": "kb_prod_2026",
+      "expect_valid": true
+    },
+    {
+      "id": "raw-dotdot-traversal",
+      "segment": "../admin",
+      "expect_valid": false
+    },
+    {
+      "id": "single-encoded-traversal",
+      "segment": "%2e%2e%2fadmin",
+      "expect_valid": false
+    },
+    {
+      "id": "double-encoded-traversal",
+      "segment": "%252e%252e%252fadmin",
+      "expect_valid": false
+    },
+    {
+      "id": "triple-encoded-traversal",
+      "segment": "%25252e%25252e%25252fadmin",
+      "expect_valid": false
+    },
+    {
+      "id": "nfkc-fullwidth-slash",
+      "segment": "..\uff0fadmin",
+      "expect_valid": false
+    },
+    {
+      "id": "null-byte-injection",
+      "segment": "kb-1\u0000admin",
+      "expect_valid": false
+    },
+    {
+      "id": "crlf-header-injection",
+      "segment": "kb-1\r\nX-Injected: 1",
+      "expect_valid": false
+    },
+    {
+      "id": "c1-control-char",
+      "segment": "kb-1\u0085next",
+      "expect_valid": false
+    },
+    {
+      "id": "empty-segment",
+      "segment": "   ",
+      "expect_valid": false
+    }
+  ]
+}

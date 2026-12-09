@@ -5,6 +5,8 @@
 # acceptance/contract envelope tests.
 *.go text eol=lf
 cli/acceptance/testdata/**/*.json text eol=lf
+testdata/contracts/*.json text eol=lf
+docreader/tests/testdata/*.json text eol=lf
 
 # License manifests are parsed line-by-line by check-license-bundle.sh, whose
 # 64-hex checksum test breaks if a Windows checkout rewrites them to CRLF.
