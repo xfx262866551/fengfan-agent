@@ -45,7 +45,9 @@ type patternRule struct {
 var patternRules []patternRule
 
 func init() {
-	patternRules = []patternRule{
+	// append (not assign): catalog_*.go files may register patterns from their
+	// own init() functions, which can run before this file's init.
+	patternRules = append(patternRules, []patternRule{
 		// StorageQuotaExceededError – knowledge base
 		{
 			re:   regexp.MustCompile(`^该知识库存储空间已达上限（已用 (.+?) / 上限 (.+?)），请联系管理员扩容或清理文档$`),
@@ -76,7 +78,7 @@ func init() {
 			re:   regexp.MustCompile(`^文件大小超过限制(.*)$`),
 			tmpl: "File size exceeds the limit$1",
 		},
-	}
+	}...)
 }
 
 // ---------------------------------------------------------------------------
@@ -96,25 +98,27 @@ func init() {
 // The errors.ErrorCode parameter is accepted for future per-code overrides
 // but is currently unused; passing 0 is safe.
 func LocalizeErrorMessage(ctx context.Context, _ errors.ErrorCode, msg string) string {
-	locale := LocaleFromContext(ctx)
+	return translate(LocaleFromContext(ctx), msg)
+}
 
-	// Chinese or unset → keep original message.
-	if IsChineseLocale(locale) {
+// translate is the shared lookup: Chinese/unset locale keeps msg; otherwise
+// exact match, then pattern match, then msg unchanged (never drop info).
+func translate(locale, msg string) string {
+	if IsChineseLocale(locale) || msg == "" {
 		return msg
 	}
-
-	// 1. Exact match
+	regMu.RLock()
+	defer regMu.RUnlock()
 	if en, ok := exactErrorEN[msg]; ok {
 		return en
 	}
-
-	// 2. Pattern / template match
+	if en, ok := exactErrorEN[strings.TrimSpace(msg)]; ok {
+		return en
+	}
 	for _, pr := range patternRules {
 		if pr.re.MatchString(msg) {
 			return pr.re.ReplaceAllString(msg, pr.tmpl)
 		}
 	}
-
-	// 3. Fallback: return original message unchanged (never drop info).
 	return msg
 }
