@@ -16,6 +16,7 @@ import { fmtUiPolish, getUiPolishCopy } from './uiPolishCopy.ts'
 import { fmtOfficeCatalog, getOfficeCatalogCopy } from './officeCatalogCopy.ts'
 import { fmtWorkflowModel, getWorkflowModelCopy } from './workflowModelCopy.ts'
 import { fmtAssistantSmall, getAssistantSmallCopy } from './assistantSmallCopy.ts'
+import { fmtAssistantGuidance, getAssistantGuidanceCopy } from './assistantGuidanceCopy.ts'
 
 const NON_HAN_LOCALES: readonly BrandLocale[] = ['en-US', 'ko-KR', 'ru-RU']
 const HAN_RE = /[\u4e00-\u9fff]/
@@ -59,6 +60,7 @@ const BUNDLE_GETTERS: Array<{ name: string; get: (locale: BrandLocale) => unknow
   { name: 'officeCatalogCopy', get: (loc) => getOfficeCatalogCopy(loc) },
   { name: 'workflowModelCopy', get: (loc) => getWorkflowModelCopy(loc) },
   { name: 'assistantSmallCopy', get: (loc) => getAssistantSmallCopy(loc) },
+  { name: 'assistantGuidanceCopy', get: (loc) => getAssistantGuidanceCopy(loc) },
 ]
 
 test('all 6 locales have identical leaf keys, non-empty strings, and matching placeholders', () => {

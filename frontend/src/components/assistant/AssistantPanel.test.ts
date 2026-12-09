@@ -18,6 +18,7 @@ const groupingScript = readFileSync(new URL('../sessionGrouping.ts', import.meta
 // 任务191/A102：会话历史纯函数（分组/置顶/导出）直接以真实实现注入。
 const sessionHistoryScript = readFileSync(new URL('../../utils/sessionHistory.ts', import.meta.url), 'utf8')
 const smartGuidanceScript = readFileSync(new URL('../../utils/assistantSmartGuidance.ts', import.meta.url), 'utf8')
+import * as assistantGuidanceCopy from '../../i18n/assistantGuidanceCopy.ts'
 const pageContextPayloadScript = readFileSync(new URL('../../utils/assistantPageContextPayload.ts', import.meta.url), 'utf8')
 const assistantApiScript = readFileSync(new URL('../../api/assistant.ts', import.meta.url), 'utf8')
 const dragScript = readFileSync(new URL('../../composables/useFloatingPreviewDrag.ts', import.meta.url), 'utf8')
@@ -140,7 +141,7 @@ async function fixture(
     '@/components/sessionGrouping': evaluate(groupingScript, {}),
     // 任务191/A102：日期分组/置顶/导出是纯函数，直接加载真实实现。
     '@/utils/sessionHistory': evaluate(sessionHistoryScript, {}),
-    '@/utils/assistantSmartGuidance': evaluate(smartGuidanceScript, {}),
+    '@/utils/assistantSmartGuidance': evaluate(smartGuidanceScript, { '../i18n/assistantGuidanceCopy.ts': assistantGuidanceCopy }),
     '@/api/agent': { BUILTIN_WEKNORA_ASSISTANT_ID: 'builtin-weknora-assistant' },
     '@/stores/menu': { useMenuStore: () => ({ updataMenuChildren: (entry: unknown) => menuEntries.push(entry) }) },
     '@/stores/auth': { useAuthStore: () => auth },

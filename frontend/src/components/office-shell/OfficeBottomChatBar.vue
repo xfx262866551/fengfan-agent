@@ -542,7 +542,7 @@ const guidanceIdentity = computed<GuidanceIdentity>(() => ({
   isAdmin: authStore.hasRole('admin'),
 }))
 
-const availableTemplates = computed(() => visiblePromptTemplates(guidanceIdentity.value))
+const availableTemplates = computed(() => visiblePromptTemplates(guidanceIdentity.value, locale.value))
 
 const currentTemplate = computed(
   () =>
@@ -611,9 +611,9 @@ const guidanceInput = computed<OfficeGuidanceInput>(() => {
   }
 })
 
-const smartBriefing = computed(() => buildSmartBriefing(guidanceInput.value))
-const quickChips = computed(() => buildContextualQuickActions(guidanceInput.value))
-const liveIntentHint = computed(() => matchLiveDraftIntent(draft.value, guidanceIdentity.value))
+const smartBriefing = computed(() => buildSmartBriefing(guidanceInput.value, locale.value))
+const quickChips = computed(() => buildContextualQuickActions(guidanceInput.value, locale.value))
+const liveIntentHint = computed(() => matchLiveDraftIntent(draft.value, guidanceIdentity.value, locale.value))
 
 function onboardingDoneKey(): string {
   const uid = authStore.user?.id || 'anon'
@@ -640,6 +640,7 @@ const onboardingDialogue = computed(() =>
     deptName: guidanceInput.value.deptName || authStore.tenant?.name || '',
     isUnassigned: guidanceInput.value.isUnassigned,
     identity: guidanceIdentity.value,
+    locale: locale.value,
   }),
 )
 
@@ -781,6 +782,7 @@ const composedPreview = computed(() =>
     templateSlotValues,
     templateTopic.value,
     selectedTarget.value?.name,
+    locale.value,
   ),
 )
 

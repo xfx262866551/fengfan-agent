@@ -518,6 +518,7 @@ const welcomeContent = computed(() => {
         ? (auth as { hasRole: (r: string) => boolean }).hasRole('admin')
         : Boolean((auth as { isCompanyAdmin?: boolean }).isCompanyAdmin),
     },
+    locale: locale?.value,
   })
   if (enterprise) return enterprise
   return general
@@ -571,6 +572,7 @@ const onboardingDialogue = computed(() => {
           ? (auth as { hasRole: (r: string) => boolean }).hasRole('admin')
           : Boolean((auth as { isCompanyAdmin?: boolean }).isCompanyAdmin),
     },
+    locale: locale?.value,
   })
 })
 
