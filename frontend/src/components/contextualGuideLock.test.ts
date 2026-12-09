@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
 import { reactive } from 'vue'
 import { fixture, flush } from '../test-utils/vueFixture.ts'
+import * as assistantSmallCopy from '../i18n/assistantSmallCopy.ts'
 
 /**
  * 任务175/P1-3：引导独占互斥。
@@ -21,7 +22,9 @@ function setup(t: TestContext, options: { newUser?: boolean; settings?: boolean 
     setItem: (key, value) => { saved.set(key, value) },
     removeItem: key => { saved.delete(key) },
   })
-  const guides = f.evaluate(readFileSync(new URL('../config/contextualGuides.ts', import.meta.url), 'utf8'), {})
+  const guides = f.evaluate(readFileSync(new URL('../config/contextualGuides.ts', import.meta.url), 'utf8'), {
+    '../i18n/assistantSmallCopy.ts': assistantSmallCopy,
+  })
   if (!options.newUser) saved.set(guides.GLOBAL_USER_GUIDE_KEY, '1')
   saved.set(guides.ASSISTANT_ENTRY_GUIDE_KEY, '1')
   const assistant = reactive({ visible: false, entry: 'sidebar' as const })
