@@ -94,7 +94,7 @@
 | `internal/i18n/registry.go` | 新增 `RegisterEnglishToChinese`，新增 `exactErrorZH` map |
 | `internal/i18n/errors.go` | `translate()` 改为双分支：zh locale 查反查表，非 zh 保持原路径 |
 | `internal/i18n/errors_catalog.go` | 声明 `exactErrorZH` |
-| `internal/i18n/catalog_en_to_zh.go` | **新增**，130+ 条 en→zh 映射（含审计点名案例） |
+| `internal/i18n/catalog_en_to_zh.go` | **新增**，127 条 en→zh 映射（含审计点名案例） |
 | `internal/i18n/reverse_catalog_test.go` | **新增**，3 个测试（方向性 / 未命中回退 / 正向不受影响） |
 | `internal/i18n/catalog_r5.go` | **修复预先存在的 bug**：重复注册存储配额 pattern |
 | `internal/i18n/errors_test.go` | 更新 `TestLocalize_InternalServerError_Fallback` 预期 |
@@ -107,11 +107,13 @@
 | 指标 | 数值 |
 |------|------|
 | 源码英文 AppError 消息总数（去重） | 872 |
-| 反查表覆盖 | **130+** |
+| 反查表覆盖 | **127（14.6%）** |
 | Top 25 高频覆盖 | **100%（25/25）** |
 | 审计报告点名案例 | **100% 覆盖** |
 
-> 未覆盖的 740 条多为低频内部消息（1-2 个调用点）、或含动态参数的 fmt.Sprintf 片段。
+> 未覆盖的 745 条多为低频内部消息（1-2 个调用点）、或含动态参数的 fmt.Sprintf 片段。
+> **已知局限**：中文 locale 下仍有 85% 的英文错误消息会原样透出。按 spec 原定
+> 「Top 25 + 审计点名案例」范围判定为达成；若要全量覆盖需另行排期。
 > 按 spec 原定目标「Top 20 + 高杠杆路由族」判定为达成。
 
 ### 门禁证据
