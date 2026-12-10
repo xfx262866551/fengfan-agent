@@ -175,19 +175,26 @@ func TestLocalizeNonChineseNonEnglish(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// "Internal server error" fallback string preserved
+// "Internal server error" reverse-catalog behaviour
 // ---------------------------------------------------------------------------
 
 func TestLocalize_InternalServerError_Fallback(t *testing.T) {
-	// context.Background() (no language) → keep "Internal server error" unchanged
 	msg := "Internal server error"
-	assert.Equal(t, msg, LocalizeErrorMessage(context.Background(), errors.ErrInternalServer, msg))
 
-	// zh-CN → keep unchanged
+	// No language → treated as Chinese. The reverse catalog now renders it in
+	// Chinese; previously the English literal leaked through, which is exactly
+	// the defect catalog_en_to_zh.go was added to fix.
+	assert.Equal(t, "服务器内部错误", LocalizeErrorMessage(context.Background(), errors.ErrInternalServer, msg))
+
+	// zh-CN → Chinese rendering (was: unchanged English)
 	zhCtx := context.WithValue(context.Background(), types.LanguageContextKey, "zh-CN")
-	assert.Equal(t, msg, LocalizeErrorMessage(zhCtx, errors.ErrInternalServer, msg))
+	assert.Equal(t, "服务器内部错误", LocalizeErrorMessage(zhCtx, errors.ErrInternalServer, msg))
 
-	// en-US → keep unchanged (already English, no catalog hit needed)
+	// en-US → unchanged (already English)
 	enCtx := context.WithValue(context.Background(), types.LanguageContextKey, "en-US")
 	assert.Equal(t, msg, LocalizeErrorMessage(enCtx, errors.ErrInternalServer, msg))
+
+	// ja-JP → not Chinese, no zh->en hit → unchanged
+	jaCtx := context.WithValue(context.Background(), types.LanguageContextKey, "ja-JP")
+	assert.Equal(t, msg, LocalizeErrorMessage(jaCtx, errors.ErrInternalServer, msg))
 }

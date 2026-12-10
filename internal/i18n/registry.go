@@ -8,8 +8,8 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-// regMu guards exactErrorEN and patternRules. Registration happens from
-// package init() functions; lookups happen at request time.
+// regMu guards exactErrorEN, exactErrorZH and patternRules. Registration
+// happens from package init() functions; lookups happen at request time.
 var regMu sync.RWMutex
 
 // RegisterExact merges exact zh -> en catalog entries. Call it from an init()
@@ -20,6 +20,22 @@ func RegisterExact(m map[string]string) {
 	defer regMu.Unlock()
 	for k, v := range m {
 		exactErrorEN[k] = v
+	}
+}
+
+// RegisterEnglishToChinese merges exact en -> zh entries into the reverse
+// catalog. Use it for messages whose source literal is already English:
+// those never hit exactErrorEN (which is keyed by Chinese) and would
+// otherwise leak English to zh-CN users verbatim.
+//
+// Keep this physically separate from RegisterExact: the two directions have
+// independent keyspaces, and merging them would make a Chinese key and an
+// English key with the same text ambiguous.
+func RegisterEnglishToChinese(m map[string]string) {
+	regMu.Lock()
+	defer regMu.Unlock()
+	for k, v := range m {
+		exactErrorZH[k] = v
 	}
 }
 

@@ -101,14 +101,32 @@ func LocalizeErrorMessage(ctx context.Context, _ errors.ErrorCode, msg string) s
 	return translate(LocaleFromContext(ctx), msg)
 }
 
-// translate is the shared lookup: Chinese/unset locale keeps msg; otherwise
-// exact match, then pattern match, then msg unchanged (never drop info).
+// translate is the shared lookup.
+//
+// Two directions:
+//   - zh locale: look up the reverse (en -> zh) catalog so a message whose
+//     source literal is already English still renders as Chinese. Messages
+//     with no reverse entry fall through unchanged, preserving the historical
+//     "Chinese locale returns msg verbatim" behaviour for everything else.
+//   - non-zh locale: exact zh -> en, then pattern rules, then unchanged
+//     (never drop information).
 func translate(locale, msg string) string {
-	if IsChineseLocale(locale) || msg == "" {
+	if msg == "" {
 		return msg
 	}
 	regMu.RLock()
 	defer regMu.RUnlock()
+
+	if IsChineseLocale(locale) {
+		if zh, ok := exactErrorZH[msg]; ok {
+			return zh
+		}
+		if zh, ok := exactErrorZH[strings.TrimSpace(msg)]; ok {
+			return zh
+		}
+		return msg
+	}
+
 	if en, ok := exactErrorEN[msg]; ok {
 		return en
 	}

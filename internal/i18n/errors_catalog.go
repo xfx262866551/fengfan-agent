@@ -17,6 +17,20 @@ package i18n
 //     internal/handler/ and internal/application/service/
 // ──────────────────────────────────────────────────────────────────────
 
+// ──────────────────────────────────────────────────────────────────────
+// exactErrorZH is the reverse catalog: English literal -> Chinese rendering.
+//
+// Why it exists: a large share of AppError call sites pass an English literal
+// (e.g. NewNotFoundError("knowledge base not found")). Those keys are absent
+// from exactErrorEN (which is keyed by Chinese), so before this catalog existed
+// zh-CN users saw the English string verbatim.
+//
+// Populated by RegisterEnglishToChinese from catalog_en_to_zh*.go. Kept
+// physically separate from exactErrorEN so the two keyspaces never collide.
+// ──────────────────────────────────────────────────────────────────────
+
+var exactErrorZH = map[string]string{}
+
 var exactErrorEN = map[string]string{
 	// ── internal/errors/errors.go defaults ──────────────────────────
 	"服务器内部错误": "Internal server error",
