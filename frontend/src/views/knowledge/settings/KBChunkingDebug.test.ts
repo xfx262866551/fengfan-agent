@@ -26,10 +26,19 @@ function mount(t: TestContext, previewChunking: (input: PreviewChunkingRequest) 
   })
   const errors = t.mock.fn()
   const { vm } = fixture(t).component(new URL('./KBChunkingDebug.vue', import.meta.url), {
-    'vue-i18n': { useI18n: () => ({ t: (key: string) => key }) },
+    // The component reads locale.value when picking per-locale chunking samples,
+    // so the i18n stub has to expose a real ref, not just `t`.
+    'vue-i18n': { useI18n: () => ({ t: (key: string) => key, locale: { value: 'zh-CN' } }) },
     'tdesign-vue-next': { MessagePlugin: { error: errors } },
     'tdesign-icons-vue-next': {},
     '@/api/chunker': { previewChunking },
+    // The component now resolves presets through chunkingSamplesI18n (per-locale
+    // sample documents) instead of the static CHUNKING_SAMPLES export; the old
+    // path is kept so any surviving import still resolves.
+    './chunkingSamplesI18n': {
+      getChunkingSamples: () => [{ id: 'preset', text: 'Preset text' }],
+      DEFAULT_SAMPLE_ID: 'preset',
+    },
     './chunkingSamples': { CHUNKING_SAMPLES: [{ id: 'preset', text: 'Preset text' }], DEFAULT_SAMPLE_ID: 'preset' },
   }, { config })
   return { vm, config, errors }

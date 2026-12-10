@@ -31,8 +31,19 @@ function installBrowser(pathname = '/chat') {
     writable: true,
   })
   const location = { pathname, href: `http://localhost${pathname}` }
+  // authRefresh dispatches a 'weknora:token-refreshed' CustomEvent after a
+  // successful refresh so subscribers (blob caches, stores) can react. The
+  // shim must expose a real EventTarget, not a bare object, otherwise every
+  // test that reaches the refresh path dies with "dispatchEvent is not a
+  // function".
+  const events = new EventTarget()
   Object.defineProperty(globalThis, 'window', {
-    value: { location },
+    value: {
+      location,
+      dispatchEvent: (e: Event) => events.dispatchEvent(e),
+      addEventListener: (t: string, l: EventListener) => events.addEventListener(t, l),
+      removeEventListener: (t: string, l: EventListener) => events.removeEventListener(t, l),
+    },
     configurable: true,
     writable: true,
   })

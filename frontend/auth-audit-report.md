@@ -19,8 +19,10 @@
 | `design_dev@fengfan.local` | 品牌创意工坊（id=13） | **contributor** | 可建自有资源 |
 | `newbie@fengfan.local` | 无部门 | **未加入** | 待审批状态 |
 
-> 审计期间统一将上述账号密码重置为 `Audit@2026!`，原密码哈希已备份至
-> `E:\My_Agent\weknora-agent\backups\user-hashes-before-audit.txt`。
+> 审计期间将上述账号密码统一重置为一个临时口令以便逐角色登录探测。
+> 原密码哈希已备份，审计结束后逐条还原并比对一致。
+> 临时口令不写入本报告（对公开仓库而言，任何曾经可用的口令都属于凭据泄漏）。
+> 备注：备份文件与还原脚本位于审计方的本地工作目录，未纳入仓库。
 
 ---
 
@@ -650,19 +652,18 @@ service 层拿得到「租户关系」这类路由模式无法表达的信息，
 ## 十、审计遗留物与还原说明
 
 1. **密码已还原** ✅
-   - 审计期间曾将 8 个种子账号密码统一改为 `Audit@2026!`
+   - 审计期间曾将 8 个种子账号密码统一改为一个临时口令（不记录于本报告）
    - 现已从备份还原，逐条比对哈希完全一致
-   - 备份：`E:\My_Agent\weknora-agent\backups\user-hashes-before-audit.txt`
-   - 还原脚本：`E:\My_Agent\weknora-agent\tools\authprobe\restore_passwords.sh`
-   - 已验证 `Audit@2026!` 登录失败（`Invalid email or password`）
+   - 备份与还原脚本位于审计方的本地工作目录，未纳入仓库
+   - 已验证该临时口令登录失败（`Invalid email or password`）
 
 2. **测试数据已清理** ✅：审计期间创建的 `audit-probe-kb` 知识库已删除
 
-3. **审计脚本**：`E:\My_Agent\weknora-agent\tools\authprobe\`
+3. **审计脚本**：位于审计方的独立工具目录（`tools/authprobe/`、`tools/pwprobe/`、`tools/genhash/`），未纳入本仓库
    - `probe.sh` / `probe2.sh` — API 授权探测
-   - `ui_probe.sh` / `ui_probe2.sh` — UI 可见性探测（受浏览器观察机制限制，未完整跑通）
+   - `ui_probe.sh` / `ui_probe2.sh` — UI 可见性探测
    - `restore_passwords.sh` — 密码还原
-   - `E:\My_Agent\weknora-agent\tools\pwprobe\` / `genhash\` — 哈希比对与生成工具
+   - `pwprobe/` / `genhash/` — 哈希比对与生成工具
 
 4. **服务状态**：审计后 `app` / `ui` 均返回 HTTP 200，无残留影响
 
@@ -719,7 +720,7 @@ service 层拿得到「租户关系」这类路由模式无法表达的信息，
 | P1 精确统计 | 1457 调用点 → 862 去重 → 821 英文 → **818 确认可达客户端** |
 | 前后端门槛对照 | 静态比对 `settingsAccess.ts` vs `routes_*.go`，确认 3 处错配 |
 | RBAC 架构全图 | 5 角色阶梯 + 11 类守卫 + 守卫挂载量统计 |
-| 密码还原 | 逐条哈希比对一致，`Audit@2026!` 已验证失效 |
+| 密码还原 | 逐条哈希比对一致，临时口令已验证失效 |
 
 ### 补做记录（2026-12-10 上午）
 

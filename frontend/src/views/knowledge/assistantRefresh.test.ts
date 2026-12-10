@@ -52,6 +52,9 @@ test('refreshes the FAQ entries and tags once per burst for its own KB only', as
       listFAQEntries, listKnowledgeTags,
       getKnowledgeBaseById: async () => ({ data: { id: 'kb', type: 'faq' } }),
     },
+    // FAQEntryManager now resolves row permissions through kbPermission
+    // helpers instead of inline role checks.
+    '@/utils/kbPermission': { permissionCanEditKB: () => true, permissionCanManageKB: () => true },
     xlsx: {}, papaparse: {},
   }, { kbId: 'kb' })
   await flush()
@@ -94,6 +97,10 @@ test('refreshes Wiki pages, selected content and statistics for its own KB only'
     },
     '@/utils/security': { sanitizeMarkdownHTML: (html: string) => html, hydrateProtectedFileImages: async () => {} },
     '@/utils/markedLiteralTilde': literalTilde,
+    // WikiBrowser now sources its copy from the uiPolishCopy bundle rather than
+    // inline literals; stub with an identity translator so this fixture stays
+    // focused on refresh behaviour.
+    '@/i18n/uiPolishCopy': { getUiPolishCopy: () => ({}), fmtUiPolish: (s: string) => s },
     'vue-virtual-scroller': {}, '@/api/knowledge-base': {}, '@/api/chat': {},
   }, { knowledgeBaseId: 'kb' })
   await flush()
