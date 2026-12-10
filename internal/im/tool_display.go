@@ -1,12 +1,19 @@
 package im
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/Tencent/WeKnora/internal/i18n"
 )
+
+// imL is a shorthand for i18n.LocalizeDefault with background context,
+// used by tool display functions that have no request ctx in scope.
+func imL(msg string) string { return i18n.LocalizeDefault(context.Background(), msg) }
 
 // IMToolStep tracks one tool invocation for IM display (mirrors Web agent stream events).
 type IMToolStep struct {
@@ -19,10 +26,10 @@ type IMToolStep struct {
 	Output     string
 }
 
-// imLocalizedToolName returns zh-CN labels aligned with frontend agentStream.tools.
+// imLocalizedToolName returns localized labels aligned with frontend agentStream.tools.
 func imLocalizedToolName(toolName string) string {
 	if name, ok := imToolNameLabels[toolName]; ok {
-		return name
+		return imL(name)
 	}
 	if strings.HasPrefix(toolName, "mcp_") {
 		return formatMCPToolName(toolName)
@@ -277,28 +284,28 @@ func FormatIMRagPipelineLine(step IMToolStep) string {
 	switch toolName {
 	case "query_understand":
 		if step.Pending {
-			return "正在理解问题..."
+			return imL("正在理解问题...")
 		}
-		return "已完成问题理解"
+		return imL("已完成问题理解")
 	case "knowledge_search", "search_knowledge":
 		source := imRetrievalSearchSource(step)
 		if step.Pending {
 			switch source {
 			case imRetrievalSourceWeb:
 				if query != "" {
-					return fmt.Sprintf("正在检索网络：「%s」", query)
+					return fmt.Sprintf(imL("正在检索网络：「%s」"), query)
 				}
-				return "正在检索网络..."
+				return imL("正在检索网络...")
 			case imRetrievalSourceMixed:
 				if query != "" {
-					return fmt.Sprintf("正在检索知识库和网络：「%s」", query)
+					return fmt.Sprintf(imL("正在检索知识库和网络：「%s」"), query)
 				}
-				return "正在检索知识库和网络..."
+				return imL("正在检索知识库和网络...")
 			default:
 				if query != "" {
-					return fmt.Sprintf("正在检索知识库：「%s」", query)
+					return fmt.Sprintf(imL("正在检索知识库：「%s」"), query)
 				}
-				return "正在检索知识库..."
+				return imL("正在检索知识库...")
 			}
 		}
 		base := imRetrievalDoneTitle(source, step.Success)
@@ -369,13 +376,13 @@ func imAgentToolTitle(step IMToolStep) string {
 	if step.Pending {
 		switch step.ToolName {
 		case "image_analysis":
-			return "正在查看图片内容..."
+			return imL("正在查看图片内容...")
 		case "wiki_search", "wiki_read_page":
 			return imLocalizedToolName(step.ToolName) + "..."
 		case "write_sandbox_file", "edit_sandbox_file":
 			return imSandboxMutationTitle(step, true)
 		default:
-			return fmt.Sprintf("正在调用 %s...", imLocalizedToolName(step.ToolName))
+			return fmt.Sprintf(imL("正在调用 %s..."), imLocalizedToolName(step.ToolName))
 		}
 	}
 
@@ -434,66 +441,66 @@ func imToolStatusDescription(step IMToolStep) string {
 	switch toolName {
 	case "search_knowledge", "knowledge_search":
 		if success {
-			return "检索知识库"
+			return imL("检索知识库")
 		}
-		return "检索知识库失败"
+		return imL("检索知识库失败")
 	case "wiki_search", "wiki_read_page":
 		name := imLocalizedToolName(toolName)
 		if success {
 			return name
 		}
-		return fmt.Sprintf("调用 %s 失败", name)
+		return fmt.Sprintf(imL("调用 %s 失败"), name)
 	case "web_search":
 		if success {
-			return "网络搜索"
+			return imL("网络搜索")
 		}
-		return "网络搜索失败"
+		return imL("网络搜索失败")
 	case "grep_chunks":
 		if success {
-			return "搜索关键词"
+			return imL("搜索关键词")
 		}
-		return "搜索关键词失败"
+		return imL("搜索关键词失败")
 	case "get_document_info":
 		if success {
-			return "获取文档信息"
+			return imL("获取文档信息")
 		}
-		return "获取文档信息失败"
+		return imL("获取文档信息失败")
 	case "get_document_content", "wiki_read_source_doc", "read_document":
 		if success {
-			return "阅读文档"
+			return imL("阅读文档")
 		}
-		return "阅读文档失败"
+		return imL("阅读文档失败")
 	case "list_documents":
 		if success {
-			return "浏览文档列表"
+			return imL("浏览文档列表")
 		}
-		return "浏览文档列表失败"
+		return imL("浏览文档列表失败")
 	case "thinking":
 		if success {
-			return "完成思考"
+			return imL("完成思考")
 		}
-		return "思考失败"
+		return imL("思考失败")
 	case "todo_write":
 		if success {
-			return "更新任务列表"
+			return imL("更新任务列表")
 		}
-		return "更新任务列表失败"
+		return imL("更新任务列表失败")
 	case "image_analysis":
 		if success {
-			return "已查看图片内容"
+			return imL("已查看图片内容")
 		}
-		return "图片内容查看失败"
+		return imL("图片内容查看失败")
 	case "query_understand":
 		if success {
-			return "已完成问题理解"
+			return imL("已完成问题理解")
 		}
-		return fmt.Sprintf("调用 %s 失败", imLocalizedToolName(toolName))
+		return fmt.Sprintf(imL("调用 %s 失败"), imLocalizedToolName(toolName))
 	default:
 		name := imLocalizedToolName(toolName)
 		if success {
-			return fmt.Sprintf("调用 %s", name)
+			return fmt.Sprintf(imL("调用 %s"), name)
 		}
-		return fmt.Sprintf("调用 %s 失败", name)
+		return fmt.Sprintf(imL("调用 %s 失败"), name)
 	}
 }
 
@@ -510,22 +517,22 @@ func imToolHeaderSummary(step IMToolStep) string {
 	case "get_document_info":
 		if data != nil {
 			if title, ok := data["title"].(string); ok && strings.TrimSpace(title) != "" {
-				return fmt.Sprintf("获取文档：%s", strings.TrimSpace(title))
+				return fmt.Sprintf(imL("获取文档：%s"), strings.TrimSpace(title))
 			}
 		}
 	case "list_knowledge_chunks", "read_document":
 		if data != nil {
 			if question, ok := data["faq_question"].(string); ok && strings.TrimSpace(question) != "" {
-				return fmt.Sprintf("查看 FAQ：%s", strings.TrimSpace(question))
+				return fmt.Sprintf(imL("查看 FAQ：%s"), strings.TrimSpace(question))
 			}
 			if _, ok := data["fetched_chunks"]; ok {
-				title := "文档"
+				title := imL("文档")
 				if t, ok := data["knowledge_title"].(string); ok && strings.TrimSpace(t) != "" {
 					title = strings.TrimSpace(t)
 				} else if id, ok := data["knowledge_id"].(string); ok && strings.TrimSpace(id) != "" {
 					title = strings.TrimSpace(id)
 				}
-				return fmt.Sprintf("查看 %s", title)
+				return fmt.Sprintf(imL("查看 %s"), title)
 			}
 		}
 	}

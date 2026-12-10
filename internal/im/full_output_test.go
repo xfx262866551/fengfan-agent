@@ -370,13 +370,13 @@ func TestFormatIMOutboundAnswerOrFallbackAfterCleanup(t *testing.T) {
 }
 
 func TestIMQAFailureReply(t *testing.T) {
-	if got := imQAFailureReply(context.Canceled); got != imCancelledFallback {
+	if got := imQAFailureReply(context.Background(), context.Canceled); got != imCancelledFallback {
 		t.Fatalf("canceled = %q, want %q", got, imCancelledFallback)
 	}
-	if got := imQAFailureReply(context.DeadlineExceeded); got != imCancelledFallback {
+	if got := imQAFailureReply(context.Background(), context.DeadlineExceeded); got != imCancelledFallback {
 		t.Fatalf("deadline = %q, want %q", got, imCancelledFallback)
 	}
-	if got := imQAFailureReply(errors.New("boom")); got != imErrorFallback {
+	if got := imQAFailureReply(context.Background(), errors.New("boom")); got != imErrorFallback {
 		t.Fatalf("other error = %q, want %q", got, imErrorFallback)
 	}
 }

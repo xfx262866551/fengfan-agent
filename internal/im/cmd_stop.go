@@ -1,6 +1,10 @@
 package im
 
-import "context"
+import (
+	"context"
+
+	"github.com/Tencent/WeKnora/internal/i18n"
+)
 
 // StopCommand implements /stop.
 // It cancels the in-flight QA request for the current user+chat, allowing the
@@ -13,9 +17,9 @@ func newStopCommand() *StopCommand { return &StopCommand{} }
 func (c *StopCommand) Name() string        { return "stop" }
 func (c *StopCommand) Description() string { return "中止当前正在进行的回答" }
 
-func (c *StopCommand) Execute(_ context.Context, _ *CommandContext, _ []string) (*CommandResult, error) {
+func (c *StopCommand) Execute(ctx context.Context, _ *CommandContext, _ []string) (*CommandResult, error) {
 	return &CommandResult{
-		Content: "✅ 已请求中止当前回答。",
+		Content: i18n.LocalizeDefault(ctx, "✅ 已请求中止当前回答。"),
 		Action:  ActionStop,
 	}, nil
 }

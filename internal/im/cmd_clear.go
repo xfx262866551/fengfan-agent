@@ -1,6 +1,10 @@
 package im
 
-import "context"
+import (
+	"context"
+
+	"github.com/Tencent/WeKnora/internal/i18n"
+)
 
 // ClearCommand implements /clear.
 // It soft-deletes the current ChannelSession and clears the LLM context so
@@ -14,9 +18,9 @@ func (c *ClearCommand) Description() string {
 	return "清空对话记忆，下次消息将开始全新会话"
 }
 
-func (c *ClearCommand) Execute(_ context.Context, _ *CommandContext, _ []string) (*CommandResult, error) {
+func (c *ClearCommand) Execute(ctx context.Context, _ *CommandContext, _ []string) (*CommandResult, error) {
 	return &CommandResult{
-		Content: "✅ 对话已清空，下次消息将开始全新会话。",
+		Content: i18n.LocalizeDefault(ctx, "✅ 对话已清空，下次消息将开始全新会话。"),
 		Action:  ActionClear,
 	}, nil
 }

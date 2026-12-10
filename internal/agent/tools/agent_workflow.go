@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/utils"
@@ -108,12 +109,13 @@ func (t *AgentWorkflowTool) Execute(ctx context.Context, args json.RawMessage) (
 		if len(items) == 0 {
 			return &types.ToolResult{
 				Success: true,
-				Output:  "当前工作区暂无已发布的可视化工作流。",
+				Output:  i18n.Localize(ctx, "当前工作区暂无已发布的可视化工作流。"),
 				Data:    map[string]any{"workflows": []any{}},
 			}, nil
 		}
 		var sb strings.Builder
-		sb.WriteString(fmt.Sprintf("当前工作区共有 %d 条已发布工作流：\n", len(items)))
+		sb.WriteString(i18n.Localize(ctx, fmt.Sprintf("当前工作区共有 %d 条已发布工作流：", len(items))))
+		sb.WriteByte('\n')
 		for _, item := range items {
 			sb.WriteString(fmt.Sprintf("- %s (id: %s, v%d, trigger: %s): %s\n",
 				item.Name, item.ID, item.Version, item.TriggerType, item.Description))
@@ -134,13 +136,13 @@ func (t *AgentWorkflowTool) Execute(ctx context.Context, args json.RawMessage) (
 			return &types.ToolResult{Success: false, Error: err.Error()}, nil
 		}
 		rawOut, _ := json.Marshal(res.Output)
-		summary := fmt.Sprintf("工作流「%s」运行状态：%s（run_id: %s）", res.WorkflowName, res.Status, res.RunID)
+		summary := i18n.Localize(ctx, fmt.Sprintf("工作流「%s」运行状态：%s（run_id: %s）", res.WorkflowName, res.Status, res.RunID))
 		if res.Status == types.WorkflowRunWaitingApproval {
-			summary += "。流程已暂停在人工审批节点，请审批人前往工作流编排器完成审批后续跑。"
+			summary += i18n.Localize(ctx, "。流程已暂停在人工审批节点，请审批人前往工作流编排器完成审批后续跑。")
 		} else if res.ErrorMessage != "" {
-			summary += "。错误：" + res.ErrorMessage
+			summary += i18n.Localize(ctx, "。错误：") + res.ErrorMessage
 		} else if len(res.Output) > 0 {
-			summary += "\n输出：" + string(rawOut)
+			summary += i18n.Localize(ctx, "\n输出：") + string(rawOut)
 		}
 		resultData := map[string]any{
 			"run_id":        res.RunID,

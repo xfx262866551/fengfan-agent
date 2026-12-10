@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/agent/tools"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -36,9 +37,11 @@ func (c *SearchCommand) Description() string {
 }
 
 func (c *SearchCommand) Execute(ctx context.Context, cmdCtx *CommandContext, args []string) (*CommandResult, error) {
+	L := func(msg string) string { return i18n.LocalizeDefault(ctx, msg) }
+
 	if len(args) == 0 {
 		return &CommandResult{
-			Content: "请输入搜索内容，例如：`/search 退款政策`",
+			Content: L("请输入搜索内容，例如：`/search 退款政策`"),
 		}, nil
 	}
 
@@ -92,7 +95,7 @@ func (c *SearchCommand) Execute(ctx context.Context, cmdCtx *CommandContext, arg
 
 	if len(results) == 0 {
 		return &CommandResult{
-			Content: fmt.Sprintf("未在知识库中找到与「%s」相关的内容。", query),
+			Content: fmt.Sprintf(L("未在知识库中找到与「%s」相关的内容。"), query),
 		}, nil
 	}
 
@@ -103,9 +106,9 @@ func (c *SearchCommand) Execute(ctx context.Context, cmdCtx *CommandContext, arg
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("🔍 **搜索「%s」** — 找到 %d 条结果\n\n", query, len(results)))
+	sb.WriteString(fmt.Sprintf(L("🔍 **搜索「%s」** — 找到 %d 条结果\n\n"), query, len(results)))
 
-	for i, r := range shown {
+	for idx, r := range shown {
 		// Trim content to a readable length.
 		content := []rune(r.Content)
 		suffix := ""
@@ -120,16 +123,16 @@ func (c *SearchCommand) Execute(ctx context.Context, cmdCtx *CommandContext, arg
 			source = r.KnowledgeFilename
 		}
 
-		sb.WriteString(fmt.Sprintf("**[%d]** %s\n> %s%s\n", i+1, source, string(content), suffix))
+		sb.WriteString(fmt.Sprintf("**[%d]** %s\n> %s%s\n", idx+1, source, string(content), suffix))
 
 		if r.Score > 0 {
-			sb.WriteString(fmt.Sprintf("匹配度：%.0f%%\n", r.Score*100))
+			sb.WriteString(fmt.Sprintf(L("匹配度：%.0f%%\n"), r.Score*100))
 		}
 		sb.WriteString("\n")
 	}
 
 	if len(results) > searchMaxResults {
-		sb.WriteString(fmt.Sprintf("_（仅显示前 %d 条，共 %d 条）_", searchMaxResults, len(results)))
+		sb.WriteString(fmt.Sprintf(L("_（仅显示前 %d 条，共 %d 条）_"), searchMaxResults, len(results)))
 	}
 
 	return &CommandResult{Content: sb.String()}, nil

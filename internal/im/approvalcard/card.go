@@ -2,6 +2,7 @@ package approvalcard
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
@@ -22,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -73,22 +75,23 @@ func BuildApprovalCardPayload(spec types.IMApprovalCardSpec) (map[string]any, er
 	if strings.TrimSpace(spec.ActionNonce) == "" {
 		return nil, fmt.Errorf("build approval card: action_nonce is required")
 	}
+	ctx := context.Background()
 	title := strings.TrimSpace(spec.Title)
 	if title == "" {
-		title = "待审批事项"
+		title = i18n.LocalizeDefault(ctx, "待审批事项")
 	}
 	summary := strings.TrimSpace(spec.Summary)
 	applicant := strings.TrimSpace(spec.ApplicantName)
 
 	bodyMD := fmt.Sprintf("### %s\n", escapeCardMarkdown(title))
 	if applicant != "" {
-		bodyMD += fmt.Sprintf("- 申请人：%s\n", escapeCardMarkdown(applicant))
+		bodyMD += fmt.Sprintf(i18n.LocalizeDefault(ctx, "- 申请人：%s\n"), escapeCardMarkdown(applicant))
 	}
 	if summary != "" {
-		bodyMD += fmt.Sprintf("- 说明：%s\n", escapeCardMarkdown(summary))
+		bodyMD += fmt.Sprintf(i18n.LocalizeDefault(ctx, "- 说明：%s\n"), escapeCardMarkdown(summary))
 	}
 	if spec.BusinessID != "" {
-		bodyMD += fmt.Sprintf("- 申请单号：%s\n", escapeCardMarkdown(spec.BusinessID))
+		bodyMD += fmt.Sprintf(i18n.LocalizeDefault(ctx, "- 申请单号：%s\n"), escapeCardMarkdown(spec.BusinessID))
 	}
 
 	approveActionURL := buildCardActionURL(spec.CallbackURL, spec.Channel, spec.ActionNonce, types.IMApprovalDecisionApprove)

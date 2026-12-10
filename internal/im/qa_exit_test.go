@@ -59,7 +59,7 @@ func startQAExitHandler(
 		}
 		answer, err := service.runQA(ctx, session, "question", customAgent, nil, nil, nil, "user", nil)
 		if err != nil {
-			answer = imQAFailureReply(err)
+			answer = imQAFailureReply(context.Background(), err)
 		}
 		result <- qaExitResult{answer: answer, err: err}
 	}()
@@ -117,11 +117,11 @@ func TestIMQAAgentReturnClosesReply(t *testing.T) {
 			}},
 			{
 				name: "initialization error", err: errors.New("model unavailable"), failed: true,
-				want: imQAFailureReply(errors.New("QA execution error: model unavailable")),
+				want: imQAFailureReply(context.Background(), errors.New("QA execution error: model unavailable")),
 			},
 			{
 				name: "error event", failed: true,
-				want: imQAFailureReply(errors.New("QA pipeline error: upstream failed")),
+				want: imQAFailureReply(context.Background(), errors.New("QA pipeline error: upstream failed")),
 				events: []event.Event{
 					{Type: event.EventError, Data: event.ErrorData{Error: "upstream failed"}},
 				},
@@ -187,7 +187,7 @@ func TestIMQACompleteBeforeError(t *testing.T) {
 				default:
 				}
 				close(releaseError)
-				want := imQAFailureReply(errors.New("QA pipeline error: upstream failed"))
+				want := imQAFailureReply(context.Background(), errors.New("QA pipeline error: upstream failed"))
 				checkQAExitResult(t, result, stream, true, want)
 			})
 		})

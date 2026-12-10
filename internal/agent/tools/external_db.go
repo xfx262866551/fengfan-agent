@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/utils"
@@ -165,7 +166,7 @@ func (t *ExternalDBQueryTool) Execute(ctx context.Context, args json.RawMessage)
 
 	return &types.ToolResult{
 		Success: true,
-		Output:  formatExternalDBResult(res),
+		Output:  formatExternalDBResult(ctx, res),
 		// 任务125 返工 P1-4：结构化结果必须进 Data，否则 SSE 的 tool_result
 		// 只带 Output 文本，前端 useChatStreamHandler 的
 		// pushExternalDBResultToCanvas 找不到 columns 会直接 return——
@@ -235,13 +236,13 @@ func externalDBResultData(res *ExternalDBRunResult, question string) map[string]
 }
 
 // formatExternalDBResult 组装给模型看的文本：表格 + 来源 + 截断提示。
-func formatExternalDBResult(res *ExternalDBRunResult) string {
+func formatExternalDBResult(ctx context.Context, res *ExternalDBRunResult) string {
 	if res == nil {
-		return "（查询未返回结果）"
+		return i18n.Localize(ctx, "（查询未返回结果）")
 	}
 	var sb strings.Builder
 	if res.RowCount == 0 {
-		sb.WriteString("查询成功，但没有符合条件的记录。\n")
+		sb.WriteString(i18n.Localize(ctx, "查询成功，但没有符合条件的记录。\n"))
 	} else {
 		sb.WriteString(res.Data)
 		if !strings.HasSuffix(res.Data, "\n") {
@@ -249,28 +250,28 @@ func formatExternalDBResult(res *ExternalDBRunResult) string {
 		}
 	}
 	// 来源标注（A25）：模型据此在回答里写明数据来自哪里。
-	sb.WriteString("\n[数据来源] ")
+	sb.WriteString(i18n.Localize(ctx, "\n[数据来源] "))
 	if res.DataSourceName != "" {
 		sb.WriteString(res.DataSourceName)
 	} else {
-		sb.WriteString("外部数据源")
+		sb.WriteString(i18n.Localize(ctx, "外部数据源"))
 	}
 	if len(res.Tables) > 0 {
-		sb.WriteString("；表: ")
+		sb.WriteString(i18n.Localize(ctx, "；表: "))
 		sb.WriteString(strings.Join(res.Tables, ", "))
 	}
 	if res.SQLDigest != "" {
-		sb.WriteString("；SQL摘要: ")
+		sb.WriteString(i18n.Localize(ctx, "；SQL摘要: "))
 		sb.WriteString(res.SQLDigest)
 	}
 	sb.WriteByte('\n')
 	if res.Truncated {
-		reason := "行数上限"
+		reason := i18n.Localize(ctx, "行数上限")
 		if res.TruncateReason == "bytes" {
-			reason = "结果体积上限"
+			reason = i18n.Localize(ctx, "结果体积上限")
 		}
-		fmt.Fprintf(&sb, "[注意] 结果因%s被截断，只看到前 %d 行；回答时须说明这一点。\n",
-			reason, res.RowCount)
+		sb.WriteString(i18n.Localize(ctx, fmt.Sprintf("[注意] 结果因%s被截断，只看到前 %d 行；回答时须说明这一点。", reason, res.RowCount)))
+		sb.WriteByte('\n')
 	}
 	return sb.String()
 }

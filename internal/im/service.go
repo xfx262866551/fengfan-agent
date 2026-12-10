@@ -24,6 +24,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/config"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
 	"github.com/Tencent/WeKnora/internal/logger"
 	mcppkg "github.com/Tencent/WeKnora/internal/mcp"
@@ -156,7 +157,7 @@ func formatIMOutboundAnswerOrFallback(
 ) string {
 	content := formatIMOutboundAnswer(ctx, raw, resolver)
 	if strings.TrimSpace(content) == "" {
-		return imNoAnswerFallback
+		return i18n.LocalizeDefault(ctx, imNoAnswerFallback)
 	}
 	return content
 }
@@ -169,14 +170,14 @@ func imOutboundContext(ctx context.Context) context.Context {
 }
 
 // imQAFailureReply maps a QA error onto the user-visible IM fallback text.
-func imQAFailureReply(err error) string {
+func imQAFailureReply(ctx context.Context, err error) string {
 	if err == nil {
-		return imNoAnswerFallback
+		return i18n.LocalizeDefault(ctx, imNoAnswerFallback)
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return imCancelledFallback
+		return i18n.LocalizeDefault(ctx, imCancelledFallback)
 	}
-	return imErrorFallback
+	return i18n.LocalizeDefault(ctx, imErrorFallback)
 }
 
 // cleanIMContent applies all IM-specific content transformations:
@@ -645,13 +646,13 @@ func (s *Service) buildIMMCPAuthNotice(ctx context.Context, services []imMCPAuth
 			}
 		}
 		if authURL != "" {
-			lines = append(lines, fmt.Sprintf("• %s：%s", name, authURL))
+			lines = append(lines, fmt.Sprintf(i18n.LocalizeDefault(ctx, "• %s：%s"), name, authURL))
 		} else {
-			lines = append(lines, fmt.Sprintf("• %s（请在 WeKnora 管理后台完成 OAuth 授权）", name))
+			lines = append(lines, fmt.Sprintf(i18n.LocalizeDefault(ctx, "• %s（请在 WeKnora 管理后台完成 OAuth 授权）"), name))
 		}
 	}
 
-	return "⚠️ 以下 MCP 服务需要授权后才能使用，请点击链接完成授权，然后重新发送你的消息：\n" +
+	return i18n.LocalizeDefault(ctx, "⚠️ 以下 MCP 服务需要授权后才能使用，请点击链接完成授权，然后重新发送你的消息：\n") +
 		strings.Join(lines, "\n")
 }
 
@@ -1869,7 +1870,7 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 		if !s.rateLimiter.Allow(ctx, rateLimitKey, s.rateLimitMax) {
 			logger.Warnf(ctx, "[IM] Rate limited: channel=%s user=%s chat=%s", channelID, msg.UserID, msg.ChatID)
 			_ = adapter.SendReply(ctx, msg, &ReplyMessage{
-				Content: "您的消息发送过于频繁，请稍后再试。",
+				Content: i18n.LocalizeDefault(ctx, "您的消息发送过于频繁，请稍后再试。"),
 				IsFinal: true,
 			})
 			return nil
@@ -1901,7 +1902,7 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 		logger.Infof(ctx, "[IM] Skipping QA for message without content: type=%s raw_type=%s",
 			msg.MessageType, msg.Extra["raw_msgtype"])
 		if err := adapter.SendReply(ctx, msg, &ReplyMessage{
-			Content: hint,
+			Content: i18n.LocalizeDefault(ctx, hint),
 			IsFinal: true,
 		}); err != nil {
 			logger.Warnf(ctx, "[IM] Failed to send empty-message hint reply: %v", err)
@@ -1925,6 +1926,7 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 		if replyText == "" {
 			replyText = "⚠️ 您的账号暂无权限使用该 IM 机器人。"
 		}
+		replyText = i18n.LocalizeDefault(ctx, replyText)
 		if sendErr := adapter.SendReply(ctx, msg, &ReplyMessage{
 			Content: replyText,
 			IsFinal: true,
@@ -1974,7 +1976,7 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 	// Unrecognised slash-word: show help hint instead of sending to QA.
 	if LooksLikeCommand(msg.Content) {
 		_ = adapter.SendReply(ctx, msg, &ReplyMessage{
-			Content: "未知指令，发送 `/help` 查看所有可用指令。",
+			Content: i18n.LocalizeDefault(ctx, "未知指令，发送 `/help` 查看所有可用指令。"),
 			IsFinal: true,
 		})
 		return nil
@@ -2046,7 +2048,7 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 		qaCancel()
 		logger.Warnf(ctx, "[IM] Queue rejected: user=%s reason=%v", msg.UserID, enqueueErr)
 		_ = adapter.SendReply(ctx, msg, &ReplyMessage{
-			Content: "当前排队人数较多，请稍后再试。",
+			Content: i18n.LocalizeDefault(ctx, "当前排队人数较多，请稍后再试。"),
 			IsFinal: true,
 		})
 		return nil
@@ -2056,9 +2058,9 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 		logger.Infof(ctx, "[IM] Enqueued: user=%s pos=%d depth=%d", msg.UserID, pos, s.qaQueue.Metrics().Depth)
 		// In multi-instance mode the local queue position does not reflect global
 		// depth, so use a generic "queued" hint instead of an exact number.
-		queueMsg := fmt.Sprintf("收到，前面还有 %d 条消息在处理，请稍候 ⏳", pos)
+		queueMsg := fmt.Sprintf(i18n.LocalizeDefault(ctx, "收到，前面还有 %d 条消息在处理，请稍候 ⏳"), pos)
 		if s.redis != nil {
-			queueMsg = "收到，当前排队中，请稍候 ⏳"
+			queueMsg = i18n.LocalizeDefault(ctx, "收到，当前排队中，请稍候 ⏳")
 		}
 		_ = adapter.SendReply(ctx, msg, &ReplyMessage{
 			Content: queueMsg,
@@ -2131,7 +2133,7 @@ func (s *Service) executeQARequest(req *qaRequest) {
 	attachments, imageURLs, downloaded, err := s.prepareIMAttachments(ctx, req.msg, req.adapter)
 	if err != nil {
 		logger.Warnf(ctx, "[IM] attachment preparation failed: %v", err)
-		if sendErr := req.adapter.SendReply(ctx, req.msg, &ReplyMessage{Content: "❌ 无法读取此附件，请重试或改用文字描述。", IsFinal: true}); sendErr != nil {
+		if sendErr := req.adapter.SendReply(ctx, req.msg, &ReplyMessage{Content: i18n.LocalizeDefault(ctx, "❌ 无法读取此附件，请重试或改用文字描述。"), IsFinal: true}); sendErr != nil {
 			logger.Warnf(ctx, "[IM] Failed to send attachment error reply: %v", sendErr)
 		}
 		return
@@ -2174,7 +2176,7 @@ func (s *Service) executeQARequest(req *qaRequest) {
 	answer, err := s.runQA(ctx, req.session, req.msg.Content, req.agent, kbIDs, attachments, imageURLs, req.userKey, req.msg.Quote)
 	if err != nil {
 		logger.Errorf(ctx, "[IM] QA failed: %v, sending fallback reply", err)
-		answer = imQAFailureReply(err)
+		answer = imQAFailureReply(ctx, err)
 	}
 
 	outCtx := imOutboundContext(ctx)
@@ -2222,7 +2224,7 @@ func (s *Service) handleMessageFullOutput(
 	)
 	if qaErr != nil {
 		logger.Errorf(ctx, "[IM] Full-output QA failed: %v, sending fallback reply", qaErr)
-		answer = imQAFailureReply(qaErr)
+		answer = imQAFailureReply(ctx, qaErr)
 	}
 
 	// QA (and /stop) may have cancelled ctx. Platform updates must still run so
@@ -2294,7 +2296,7 @@ func (s *Service) handleCommand(
 	if err != nil {
 		logger.Errorf(ctx, "[IM] Command /%s error: %v", cmd.Name(), err)
 		_ = adapter.SendReply(ctx, msg, &ReplyMessage{
-			Content: "抱歉，执行指令时出现了异常，请稍后再试。",
+			Content: i18n.LocalizeDefault(ctx, "抱歉，执行指令时出现了异常，请稍后再试。"),
 			IsFinal: true,
 		})
 		return err
@@ -3072,9 +3074,9 @@ loop:
 	outCtx := imOutboundContext(ctx)
 	finalDisplay := cleanIMContent(outCtx, FormatIMFinalFromParts(parts), fileResolver)
 	if noVisibleContent || finalDisplay == "" {
-		fallback := imNoAnswerFallback
+		fallback := i18n.LocalizeDefault(ctx, imNoAnswerFallback)
 		if finalErr != nil {
-			fallback = imQAFailureReply(finalErr)
+			fallback = imQAFailureReply(ctx, finalErr)
 		}
 		finalDisplay = fallback
 		if answer == "" {
@@ -3129,7 +3131,7 @@ func (s *Service) fallbackNonStream(ctx context.Context, msg *IncomingMessage, s
 	answer, err := s.runQA(ctx, session, msg.Content, customAgent, kbIDs, attachments, imageURLs, userKey, msg.Quote)
 	if err != nil {
 		logger.Errorf(ctx, "[IM] QA fallback failed: %v", err)
-		answer = imQAFailureReply(err)
+		answer = imQAFailureReply(ctx, err)
 	}
 
 	outCtx := imOutboundContext(ctx)

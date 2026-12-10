@@ -125,10 +125,10 @@ func TestHandleMessageStreamPreservesTerminalPaths(t *testing.T) {
 			})
 		}},
 		{
-			name: "QA error", want: imQAFailureReply(errors.New("QA execution error: upstream failed")),
+			name: "QA error", want: imQAFailureReply(context.Background(), errors.New("QA execution error: upstream failed")),
 			run: func(context.Context, *event.EventBus) error { return errors.New("upstream failed") },
 		},
-		{name: "error event", want: imQAFailureReply(errors.New("QA pipeline error: upstream failed")), run: func(
+		{name: "error event", want: imQAFailureReply(context.Background(), errors.New("QA pipeline error: upstream failed")), run: func(
 			ctx context.Context, bus *event.EventBus,
 		) error {
 			return bus.Emit(ctx, event.Event{Type: event.EventError, Data: event.ErrorData{Error: "upstream failed"}})
