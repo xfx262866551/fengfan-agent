@@ -54,7 +54,7 @@ func knowledgeWriteKB(
 		return nil, err
 	}
 	if kb == nil || kb.ID != knowledge.KnowledgeBaseID || kb.TenantID != knowledge.TenantID {
-		return nil, apperrors.NewForbiddenError("knowledge does not belong to its knowledge base")
+		return nil, apperrors.NewInternalServerError("knowledge does not belong to its knowledge base")
 	}
 	return kb, nil
 }

@@ -24,7 +24,7 @@ func (s *chunkService) writableChunk(ctx context.Context, id string) (*types.Chu
 		return nil, err
 	}
 	if chunk.KnowledgeBaseID != knowledge.KnowledgeBaseID {
-		return nil, apperrors.NewForbiddenError("chunk does not belong to its knowledge base")
+		return nil, apperrors.NewInternalServerError("chunk does not belong to its knowledge base")
 	}
 	copyOfChunk := *chunk
 	return &copyOfChunk, nil
@@ -72,12 +72,12 @@ func (s *chunkService) validateChunkWrites(ctx context.Context, chunks []*types.
 	for _, chunk := range chunks {
 		parent := parents[chunk.KnowledgeID]
 		if parent == nil || parent.TenantID != chunk.TenantID || parent.KnowledgeBaseID != chunk.KnowledgeBaseID {
-			return apperrors.NewForbiddenError("chunk does not belong to its knowledge document")
+			return apperrors.NewInternalServerError("chunk does not belong to its knowledge document")
 		}
 		if !create {
 			stored := storedByID[chunk.ID]
 			if stored == nil || stored.ID != chunk.ID || !sameChunkDocument(stored, chunk) {
-				return apperrors.NewForbiddenError("chunk ownership cannot be changed")
+				return apperrors.NewInternalServerError("chunk ownership cannot be changed")
 			}
 		}
 	}
@@ -124,7 +124,7 @@ func (s *chunkService) validateDocumentChunkRelations(ctx context.Context, chunk
 			return err
 		}
 		if parent == nil || parent.ID != chunk.ParentChunkID || !sameChunkDocument(chunk, parent) {
-			return apperrors.NewForbiddenError("parent chunk does not belong to its document")
+			return apperrors.NewInternalServerError("parent chunk does not belong to its document")
 		}
 		parents = append(parents, parent)
 	}
@@ -135,7 +135,7 @@ func (s *chunkService) validateDocumentChunkRelations(ctx context.Context, chunk
 		}
 		for _, child := range children {
 			if !sameChunkDocument(chunk, child) || child.ParentChunkID != parent.ID {
-				return apperrors.NewForbiddenError("child chunk does not belong to its document")
+				return apperrors.NewInternalServerError("child chunk does not belong to its document")
 			}
 		}
 	}

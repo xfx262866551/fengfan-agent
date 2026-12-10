@@ -2900,7 +2900,7 @@ func (s *knowledgeService) RegenerateChunkQuestions(
 		return nil, err
 	}
 	if knowledge.KnowledgeBaseID != chunk.KnowledgeBaseID || chunk.TenantID != knowledge.TenantID {
-		return nil, werrors.NewForbiddenError("chunk does not belong to its knowledge document")
+		return nil, werrors.NewInternalServerError("chunk does not belong to its knowledge document")
 	}
 	overrides, _ := knowledge.ProcessOverrides()
 	questionModelID, err := resolveQuestionGenerationModel(ctx, s.modelService, kb, overrides)
@@ -3724,7 +3724,7 @@ func (s *knowledgeService) UpdateImageInfo(
 	if chunk == nil || chunk.ID != chunkID || chunk.KnowledgeID != knowledge.ID ||
 		chunk.TenantID != knowledge.TenantID ||
 		chunk.KnowledgeBaseID != knowledge.KnowledgeBaseID {
-		return werrors.NewForbiddenError("chunk does not belong to its knowledge document")
+		return werrors.NewInternalServerError("chunk does not belong to its knowledge document")
 	}
 	chunk.ImageInfo = imageInfo
 	tenantID := ctx.Value(types.TenantIDContextKey).(uint64)
@@ -3738,7 +3738,7 @@ func (s *knowledgeService) UpdateImageInfo(
 	}
 	for _, child := range chunkChildren {
 		if !sameChunkDocument(chunk, child) {
-			return werrors.NewForbiddenError("image child does not belong to its document")
+			return werrors.NewInternalServerError("image child does not belong to its document")
 		}
 	}
 	logger.Infof(ctx, "Found %d chunks with parent chunk ID: %s", len(chunkChildren), chunkID)

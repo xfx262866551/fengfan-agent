@@ -156,7 +156,7 @@ func TestDataTableSummaryHandlePreservesDownstreamFailures(t *testing.T) {
 
 		err := worker.Handle(context.Background(), tableSummaryTask(t, 7, "doc"))
 
-		requireForbiddenWrite(t, err)
+		requireInternalInvariantWrite(t, err)
 	})
 }
 

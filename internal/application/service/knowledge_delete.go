@@ -833,9 +833,25 @@ func (s *knowledgeService) ProcessKnowledgeListDelete(ctx context.Context, t *as
 	}
 	ctx = withKnowledgeCleanup(ctx, payload.TenantID, bindings)
 	if err := s.DeleteKnowledgeList(ctx, ids); err != nil {
+		// Deterministic failures are abandoned immediately: retrying a rejected
+		// scope or a broken cleanup binding can never succeed, it only burns
+		// MaxRetry attempts.
+		//
+		// 500 is in this set because the data-integrity invariants
+		// (chunk/knowledge "does not belong to", "cleanup resource binding
+		// changed") were reclassified from 403 to 500 — they describe corrupt
+		// state, not a permission fact. Without 500 here they would fall
+		// through to `return err` and become retryable.
 		var appErr *apperrors.AppError
-		if errors.As(err, &appErr) && (appErr.HTTPCode == 403 || appErr.HTTPCode == 400 || appErr.HTTPCode == 409) {
-			return fmt.Errorf("invalid delete task scope: %v: %w", err, asynq.SkipRetry)
+		if errors.As(err, &appErr) &&
+			(appErr.HTTPCode == 403 || // Forbidden
+				appErr.HTTPCode == 400 || // BadRequest
+				appErr.HTTPCode == 409 || // Conflict
+				appErr.HTTPCode == 500) { // InternalServer — data-integrity invariants
+			// Both %w: AppError must stay in the chain so errors.As can read
+			// its HTTPCode upstream, and asynq must see SkipRetry to abandon
+			// the task. Using %v for err would break the AppError chain.
+			return fmt.Errorf("invalid delete task scope: %w: %w", err, asynq.SkipRetry)
 		}
 		return err
 	}

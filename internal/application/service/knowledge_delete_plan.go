@@ -60,7 +60,7 @@ func deleteReferencedKnowledge(
 	for _, row := range rows {
 		if row == nil || !wanted[row.ID] || row.TenantID != tenant || row.KnowledgeBaseID == "" ||
 			(expectedKB != "" && row.KnowledgeBaseID != expectedKB) {
-			return apperrors.NewForbiddenError("cleanup resource binding changed")
+			return apperrors.NewInternalServerError("cleanup resource binding changed")
 		}
 		bindings[row.ID] = row.KnowledgeBaseID
 		remaining = append(remaining, row.ID)
@@ -102,11 +102,11 @@ func (s *knowledgeService) planKnowledgeDelete(ctx context.Context, ids []string
 	cleanup, isCleanup := ctx.Value(knowledgeCleanupKey{}).(knowledgeCleanupScope)
 	if isCleanup {
 		if cleanup.tenant != tenant || cleanup.caller != types.CallerFromContext(ctx) {
-			return nil, apperrors.NewForbiddenError("invalid cleanup scope")
+			return nil, apperrors.NewInternalServerError("invalid cleanup scope")
 		}
 		for _, id := range ids {
 			if cleanup.bindings[id] == "" {
-				return nil, apperrors.NewForbiddenError("knowledge outside cleanup scope")
+				return nil, apperrors.NewInternalServerError("knowledge outside cleanup scope")
 			}
 		}
 	}
@@ -130,7 +130,7 @@ func (s *knowledgeService) planKnowledgeDelete(ctx context.Context, ids []string
 			return nil, apperrors.NewNotFoundError("knowledge not found")
 		}
 		if isCleanup && cleanup.bindings[id] != row.KnowledgeBaseID {
-			return nil, apperrors.NewForbiddenError("cleanup resource binding changed")
+			return nil, apperrors.NewInternalServerError("cleanup resource binding changed")
 		}
 		if err := access.RejectMovingKnowledge(row); err != nil {
 			return nil, err

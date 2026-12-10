@@ -288,6 +288,16 @@ func requireForbiddenWrite(t *testing.T, err error) {
 	require.Equal(t, 403, appErr.HTTPCode)
 }
 
+// requireInternalInvariantWrite asserts that a broken persisted relationship is
+// surfaced as a server-side data-integrity violation (500), not as a permission
+// denial (403) that would mislead the caller into thinking they lack access.
+func requireInternalInvariantWrite(t *testing.T, err error) {
+	t.Helper()
+	var appErr *apperrors.AppError
+	require.ErrorAs(t, err, &appErr)
+	require.Equal(t, 500, appErr.HTTPCode)
+}
+
 func (f *documentWriteFixture) requireNoWrites(t *testing.T) {
 	t.Helper()
 	require.Zero(t, f.repo.writes)
@@ -463,7 +473,10 @@ func TestDeleteTaskScopeRejectsMovedDocumentsBeforeAnyMutation(t *testing.T) {
 			KnowledgeIDs:    []string{"doc", "other-doc"},
 		},
 	)
-	require.ErrorIs(t, f.svc.ProcessKnowledgeListDelete(context.Background(), task), asynq.SkipRetry)
+	// A persisted binding that no longer matches the admitted cleanup scope is a
+	// data-integrity violation (500), not a permission denial. It must still stop
+	// before any mutation.
+	requireInternalInvariantWrite(t, f.svc.ProcessKnowledgeListDelete(context.Background(), task))
 	f.requireNoWrites(t)
 	task = deleteDocumentTask(
 		t,
@@ -511,8 +524,8 @@ func TestKnowledgeCleanupScopeCannotAuthorizeGeneralWritesOrExtraIDs(t *testing.
 	ctx := withKnowledgeCleanup(context.Background(), 7, map[string]string{"doc": "kb"})
 	require.Zero(t, types.CallerFromContext(ctx).TenantID)
 	requireForbiddenWrite(t, f.svc.UpdateKnowledge(ctx, &types.Knowledge{ID: "doc", Title: "no"}))
-	requireForbiddenWrite(t, f.svc.DeleteKnowledgeList(ctx, []string{"doc", "other-doc"}))
-	requireForbiddenWrite(
+	requireInternalInvariantWrite(t, f.svc.DeleteKnowledgeList(ctx, []string{"doc", "other-doc"}))
+	requireInternalInvariantWrite(
 		t,
 		f.svc.DeleteKnowledgeList(types.WithCaller(ctx, types.Caller{TenantID: 7}), []string{"doc"}),
 	)
@@ -522,7 +535,7 @@ func TestKnowledgeCleanupScopeCannotAuthorizeGeneralWritesOrExtraIDs(t *testing.
 
 func TestReferencedKnowledgeCleanupPinsItsIndependentKB(t *testing.T) {
 	f := newDocumentWriteFixture(t)
-	requireForbiddenWrite(t, deleteReferencedKnowledge(f.ctx, f.svc, "kb", []string{"doc", "other-doc"}))
+	requireInternalInvariantWrite(t, deleteReferencedKnowledge(f.ctx, f.svc, "kb", []string{"doc", "other-doc"}))
 	f.requireNoWrites(t)
 	// Session cleanup authority comes from exact persisted references and can
 	// continue even when the caller has no permission to edit the history KB.
@@ -538,7 +551,7 @@ func TestChunkEditRejectsCrossDocumentParentBeforeSavingRevision(t *testing.T) {
 	)
 	body := "edit"
 	_, err := f.chunks.UpdateDocumentChunk(f.ctx, "chunk", &body, nil, nil)
-	requireForbiddenWrite(t, err)
+	requireInternalInvariantWrite(t, err)
 	f.requireNoWrites(t)
 }
 
@@ -550,7 +563,7 @@ func TestChunkEditRejectsCrossDocumentChildBeforeSavingRevision(t *testing.T) {
 	)
 	body := "edit"
 	_, err := f.chunks.UpdateDocumentChunk(f.ctx, "chunk", &body, nil, nil)
-	requireForbiddenWrite(t, err)
+	requireInternalInvariantWrite(t, err)
 	f.requireNoWrites(t)
 }
 
