@@ -261,45 +261,61 @@ fengfan-agent/
 
 | 部署方式 | 适用场景 | 准备耗时 | 说明 |
 | :--- | :--- | :---: | :--- |
-| **方式一：Docker Compose（GHCR 预构建）** | 快速体验 / 团队试用 / 单机部署 | **~1 分钟** | 默认免登录拉取 `ghcr.io/xfx262866551/fengfan-*` 双架构镜像 |
-| **方式二：Docker Compose 生产加固叠加** | 公网生产 / 私有化交付 | ~5–15 分钟 | 叠加 `docker-compose.prod.yml`，仅绑 `127.0.0.1` + 限额 + 日志滚动 + HTTPS 反代 |
-| **方式三：Kubernetes Helm Chart** | 多副本高可用集群 | ~10 分钟 | 含 `pg_advisory_lock` 串行迁移、独立 Migration Job、`NetworkPolicy` 与 `PDB` |
+| **方式一：Docker Compose 一键部署** | 快速体验 / 团队试用 / 单机部署 | **20–40 分钟**（首次构建） | `./scripts/deploy.sh` 自动生成密钥并本地构建镜像 |
+| **方式二：公网生产加固** | 公网生产 / 私有化交付 | 首次同上 + ~5 分钟配置 | 叠加 `docker-compose.prod.yml`，仅绑 `127.0.0.1` + 限额 + 日志滚动 + HTTPS 反代 |
+| **方式三：Kubernetes Helm Chart** | 多副本高可用集群 | ~10 分钟（镜像另备） | 含 `pg_advisory_lock` 串行迁移、独立 Migration Job、`NetworkPolicy` 与 `PDB` |
 | **方式四：本地源码开发** | 二次开发 / 贡献 PR | ~5 分钟 | Go 1.26（CGO）+ Node 20 + 本地 PG/Redis + `verify-enterprise.py` |
+
+> **关于预构建镜像**：GHCR 上的 `fengfan-{ui,app,docreader}` 只在推送
+> `v*.*.*` release tag 时由 CI 构建发布。本仓库当前尚未发布 release tag，
+> 因此 `deploy.sh` 默认走**本地源码构建**。硬件要求：4 核 / 8GB 内存 / 20GB 磁盘。
+> 如果你已经发布过 tag，或用自有镜像仓库，可加 `--pull` 复用预构建镜像。
 
 ---
 
-### 方式一：Docker Compose 一键启动（推荐 · 自动拉取 GHCR 多架构镜像）
+### 方式一：Docker Compose 一键部署（推荐）
 
 环境要求：Docker Engine 24+、Docker Compose v2+（兼容 Linux x86_64/ARM64、macOS Intel/Apple Silicon、Windows Docker Desktop）。
 
 ```bash
 git clone https://github.com/xfx262866551/fengfan-agent.git
 cd fengfan-agent
-cp .env.example .env
 
-# ⚠️ 必填 1：生产模式（GIN_MODE=release）启动期会强制校验两项安全密钥，留空将拒绝启动
-# 一键生成并写入随机强密钥（JWT_SECRET ≥16 字节，SYSTEM_AES_KEY 严格 32 字节）：
-JWT=$(openssl rand -hex 32)
-AES=$(openssl rand -hex 16)
-sed -i.bak "s/^JWT_SECRET=.*/JWT_SECRET=${JWT}/; s/^SYSTEM_AES_KEY=.*/SYSTEM_AES_KEY=${AES}/" .env && rm -f .env.bak
-
-# ⚠️ 必填 2：默认关闭公开注册（DISABLE_REGISTRATION=true），首次空库请配置初始超管账号
-# （如希望在页面自行注册，也可将 .env 中的 DISABLE_REGISTRATION 改为 false）
-cat >> .env <<'EOF'
-WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL=admin@fengfan.local
-WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD=ChangeMe@2026!
-EOF
-
-# 默认直接从 GHCR 拉取公开多架构镜像（ghcr.io/xfx262866551/fengfan-{ui,app,docreader}:latest）
-docker compose up -d
+# 一条命令：生成全部密钥 → 写 .env → 构建镜像 → 启动 → 健康检查
+./scripts/deploy.sh
 ```
 
-服务启动后访问：
-- **Web 工作台与 3D 数字办公室**：`http://localhost`（使用上方配置的初始超管邮箱与密码登录，建议首次登录后立即修改密码；默认 `FRONTEND_PORT=80`）
-- **后端 API 健康检查**：`http://localhost:8080/health` 与 `http://localhost:8080/health/ready`（默认 `APP_PORT=8080`）
+首次执行会构建三个镜像（app / frontend / docreader），约 20–40 分钟。
+**应用服务没有构建产物也能跑**，可以直接放着让它跑完。
+
+登录密码在首次空库启动时由服务端 CSPRNG 生成，写入容器内 600 权限文件（**不打印到日志**）：
+
+```bash
+docker compose exec app cat /data/files/.bootstrap_admin_credentials
+```
+
+拿到后请立即登录改密，并删除该文件。
+
+其他用法：
+
+```bash
+./scripts/deploy.sh --prepare-only          # 只生成 .env，暂不启动
+./scripts/deploy.sh --admin you@corp.com    # 指定初始超管邮箱
+./scripts/deploy.sh --dev                   # 开发模式（GIN_MODE=debug，开放注册）
+./scripts/deploy.sh --pull                  # 从 GHCR 拉预构建镜像（需已发布 release tag）
+```
+
+脚本是**幂等**的：已有 `.env` 的值一律不覆盖，可重复执行。它会自动生成 5 个密钥
+（`DB_PASSWORD` / `REDIS_PASSWORD` / `JWT_SECRET` / `SYSTEM_AES_KEY` / `GRPC_AUTH_TOKEN`），
+全部为 hex —— 长度确定、无特殊字符，不会在 DSN 或 shell 里被转义破坏。
+
+> **⚠️ `SYSTEM_AES_KEY` 必须离线备份。** 数据库里所有第三方凭据（模型 API Key、
+> 云存储密钥、IM Secret、用户保存的网站密码）都用它加密。丢失后无法解密，
+> 备份也救不回来 —— 因为备份里存的同样是密文。脚本会在结束时提醒这一点。
+
 
 > **本地源码构建 / 私有化镜像仓库说明**：
-> - 如需从本地源码构建镜像（或所在网络访问 GHCR 较慢），在 `.env` 中设置 `FENGFAN_IMAGE_REGISTRY=`（空值）后执行 `docker compose up -d --build`；首次本地构建如希望跳过 Rust 工具链加快速度，可附加 `WITH_ANYDOC=0 WITH_BROWSERSKILL=0`。
+> - 想加快首次构建：`WITH_ANYDOC=0 WITH_BROWSERSKILL=0 ./scripts/deploy.sh` 可跳过 Rust 工具链（会失去进程内解析与浏览器技能）。
 > - 私有化内网可将 `FENGFAN_IMAGE_REGISTRY=harbor.example.com/ai/` 指向自有镜像仓库，并用 `FENGFAN_VERSION=v1.3.1` 锁定版本。
 
 ---
@@ -309,11 +325,19 @@ docker compose up -d
 叠加 `docker-compose.prod.yml` 后，所有服务端口默认仅绑定 `127.0.0.1`（前端默认 `127.0.0.1:8081`、后端 `127.0.0.1:8080`），强制开启生产安全基线、容器内存/进程数限额与 50MB×5 日志轮转，交由宿主机 Caddy 或 Nginx 终结公网 HTTPS（示例模板见 [deploy/Caddyfile.example](./deploy/Caddyfile.example) 与 [deploy/nginx-ssl.conf.example](./deploy/nginx-ssl.conf.example)）：
 
 ```bash
-# 生产叠加默认开启 DocReader gRPC 强鉴权（DOCREADER_REQUIRE_AUTH=true），请先写入 >=16 字节 GRPC_AUTH_TOKEN
-echo "GRPC_AUTH_TOKEN=$(openssl rand -hex 16)" >> .env
+# deploy.sh 默认就是生产加固模式（叠加 docker-compose.prod.yml）
+./scripts/deploy.sh
+```
 
-# 本地构建生产镜像并启动（如需直接拉取 GHCR 生产运行，可设置 FENGFAN_IMAGE_REGISTRY=ghcr.io/xfx262866551/ FENGFAN_PULL_POLICY=missing）
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+公网访问需要在宿主机反代上终结 HTTPS，因为应用端口只监听 `127.0.0.1`。
+配置示例见 `deploy/nginx-ssl.conf.example` 与 `deploy/Caddyfile.example`。
+
+初始化完成后，用以下命令确认生产基线生效：
+
+```bash
+curl -fsS http://127.0.0.1:8081/            # 前端可访问
+curl -fsS http://127.0.0.1:8080/health/ready # 期望 {"status":"ok"}
+curl -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/swagger/index.html  # 期望 401
 ```
 
 #### 可选：app ↔ docreader 之间启用 gRPC TLS / mTLS

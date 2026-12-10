@@ -137,6 +137,8 @@ curl -o /dev/null -w '%{http_code}' https://<host>/swagger/index.html    # 期�
 
 | 项 | 现状 | 建议 |
 |---|---|---|
+| **GHCR 预构建镜像不存在** | `README` 声称「默认免登录拉取 `ghcr.io/xfx262866551/fengfan-*`」，实测三个镜像**全部 404**。`.github/workflows/docker-image.yml` 仅在推送 `v*.*.*` tag 时构建，本仓库从未打过 tag | 首次部署走本地构建（`deploy.sh` 默认），需 4 核 / 8GB / 20GB。要恢复一键拉取：打 release tag 触发 CI，之后可 `--pull` |
+| **`container_name` 硬编码** | `docker-compose.yml` 给服务写死 `fengfan-*` 容器名。同机跑第二套实例会撞名，无法用 `-p` 隔离 | 当前单机单栈场景无影响；多实例需求出现时改为 `name:` 前缀变量 |
 | **无备份/恢复 Runbook** | `scripts/prod-backup.sh` 与 `prod-restore.sh` 实现完整（`pg_dump -Fc`、校验、保留策略、钉钉告警），但 `README.md:456` 指向的 runbook **零备份内容**，脚本处于孤儿状态 | 上线前手工确认备份 cron 与 **`SYSTEM_AES_KEY` 的独立保管**（没有 AES key，dump 恢复出来也解不开凭据） |
 | **无 PITR** | 只有每日逻辑备份，RPO = 24h | 接受则明确记录，否则开 WAL 归档 |
 | **备份与数据同主机** | `/var/backups/fengfan` 与数据同盘 | 上线后补异地/对象存储同步 |
