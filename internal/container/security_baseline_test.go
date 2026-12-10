@@ -71,6 +71,16 @@ func TestValidateStartupSecurity(t *testing.T) {
 	validJWT := "prod-strong-jwt-secret-key-2026-fengfan"
 	validAES := "0123456789abcdef0123456789abcdef" // 32 bytes
 
+	// Release mode now also validates datastore credentials
+	// (ValidateProductionDatastoreSecrets). Satisfy them up front so each subtest
+	// exercises the secret it is actually about instead of failing early on
+	// DB_PASSWORD. Subtests that clear JWT/AES still see their own error first,
+	// because those are validated before the datastore check.
+	t.Setenv("DB_PASSWORD", "test-strong-db-password-2026")
+	t.Setenv("REDIS_PASSWORD", "test-strong-redis-password-2026")
+	t.Setenv("NEO4J_PASSWORD", "")
+	t.Setenv("NEO4J_AUTH", "")
+
 	t.Run("release mode rejects missing or weak JWT_SECRET", func(t *testing.T) {
 		err := ValidateStartupSecurity("release", "", validAES)
 		require.Error(t, err)
