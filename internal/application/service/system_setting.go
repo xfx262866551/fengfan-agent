@@ -19,6 +19,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/config"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/limiter"
 	"github.com/Tencent/WeKnora/internal/sandbox"
@@ -1036,6 +1037,24 @@ func (s *systemSettingService) List(ctx context.Context) ([]*types.SystemSetting
 		out = append(out, byKey[key])
 	}
 	return out, nil
+}
+
+// LocalizeSettings translates Description fields of each SystemSetting
+// for the locale carried by ctx. Returns a shallow-copied slice with
+// shallow-copied setting structs so the caller's originals are untouched.
+// The handler should call this after List (and enrichSettingsModifiedBy)
+// before serialising to JSON.
+func LocalizeSettings(ctx context.Context, rows []*types.SystemSetting) []*types.SystemSetting {
+	out := make([]*types.SystemSetting, len(rows))
+	for idx, r := range rows {
+		if r == nil {
+			continue
+		}
+		cp := *r
+		cp.Description = i18n.Localize(ctx, cp.Description)
+		out[idx] = &cp
+	}
+	return out
 }
 
 // Get returns one row by key. Used by the management UI's "load before

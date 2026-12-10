@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
@@ -98,12 +99,12 @@ func (n *DirectiveIMNotifier) NotifyDirective(
 		return nil
 	}
 	// 指令摘要只带标题与类型，**不带正文**——IM 渠道的可见范围可能比站内更宽。
-	summary := "上级" + directiveTypeLabel(directive.DirectiveType) + "：" + directive.Title
+	summary := i18n.LocalizeDefault(ctx, "上级"+directiveTypeLabel(directive.DirectiveType)+"："+directive.Title)
 	if err := n.dispatcher.DispatchApprovalCard(ctx, DispatchApprovalCardRequest{
 		ApprovalType:  types.IMApprovalTypeSupervisorDirective,
 		BusinessID:    directive.ID,
 		TenantID:      directive.TargetDeptTenantID,
-		Title:         "上级批示",
+		Title:         i18n.LocalizeDefault(ctx, "上级批示"),
 		Summary:       summary,
 		ApplicantName: directive.SenderUserID,
 		// 任务188/A99：免登直达该条批示（未配公网前缀时不带链接）。

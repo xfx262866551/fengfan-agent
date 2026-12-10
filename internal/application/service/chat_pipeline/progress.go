@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/event"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/google/uuid"
 )
@@ -214,9 +215,9 @@ func EndRetrievalProgress(
 	if success {
 		switch {
 		case count > 0:
-			output = fmt.Sprintf("检索到 %d 条相关内容", count)
+			output = i18n.LocalizeDefault(ctx, fmt.Sprintf("检索到 %d 条相关内容", count))
 		case candidateCount > 0:
-			output = fmt.Sprintf("命中 %d 条候选，相关性不足，未用于回答", candidateCount)
+			output = i18n.LocalizeDefault(ctx, fmt.Sprintf("命中 %d 条候选，相关性不足，未用于回答", candidateCount))
 		default:
 			output = "未检索到相关内容"
 		}

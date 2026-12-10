@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -855,7 +857,7 @@ func (a *TeamPresenceAggregator) snapshotLocked(
 	if a.focusByUser != nil && a.focusByUser[userID] {
 		item.FocusMode = true
 		if status == types.OfficeStatusIdle {
-			item.ScreenBadge = "专注勿扰"
+			item.ScreenBadge = i18n.LocalizeDefault(context.Background(), "专注勿扰")
 		}
 	}
 	return item

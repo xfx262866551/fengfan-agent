@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -90,7 +91,7 @@ func (s *TenantSkillService) runHostInstall(ctx context.Context, r hostInstallRu
 	release := installer.Bind(sess.ID, versionDir)
 	defer release()
 	s.publishProgress(ctx, r.tenantID, r.configID, r.skillID, SkillProgress{
-		Percent: 25, Stage: "sandbox_ready", Log: "已准备本机目录",
+		Percent: 25, Stage: "sandbox_ready", Log: i18n.LocalizeDefault(ctx, "已准备本机目录"),
 	})
 
 	if err := writeHostSkillFiles(versionDir, r.bundle); err != nil {

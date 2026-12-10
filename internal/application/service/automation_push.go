@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/utils"
@@ -274,8 +275,8 @@ func (s *AutomationService) pushRunResult(ctx context.Context, a *types.Automati
 	switch run.Status {
 	case types.AutomationRunFailed, types.AutomationRunNeedsAttention:
 		msg = AutomationPushMessage{
-			Title: "自动化失败：" + a.Name,
-			Body:  "原因：" + clipRunes(run.Error, 500),
+			Title: i18n.LocalizeDefault(ctx, "自动化失败：") + a.Name,
+			Body:  i18n.LocalizeDefault(ctx, "原因：") + clipRunes(run.Error, 500),
 		}
 	case types.AutomationRunSucceeded:
 		if a.Threshold != nil {
@@ -286,7 +287,7 @@ func (s *AutomationService) pushRunResult(ctx context.Context, a *types.Automati
 			}
 		}
 		msg = AutomationPushMessage{
-			Title: "自动化结果：" + a.Name,
+			Title: i18n.LocalizeDefault(ctx, "自动化结果：") + a.Name,
 			// 企业微信群机器人 markdown 有 4KB 上限；中文按字节算，
 			// 按 rune 截断可能超限，这里按 UTF-8 字节截。
 			Body: clipPushBody(strings.TrimSpace(run.Answer), 3500),

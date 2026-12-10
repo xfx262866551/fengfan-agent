@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/types"
 	"gorm.io/gorm"
 )
@@ -131,7 +132,7 @@ func (r *OfficeAISeatReaderDB) ListOfficeAISeats(
 		out = append(out, &OfficeAISeatProjection{
 			EntityID: agent.ID, TenantID: agent.TenantID, SeatKind: types.OfficeSeatKindAIAgent,
 			Name: agent.Name, Status: types.OfficeStatusIdle,
-			ScreenBadge: "AI 待命", TopicLabel: "部门共享智能体",
+			ScreenBadge: i18n.LocalizeDefault(ctx, "AI 待命"), TopicLabel: i18n.LocalizeDefault(ctx, "部门共享智能体"),
 		})
 	}
 	if len(agentIDs) > 0 {
@@ -160,8 +161,8 @@ func (r *OfficeAISeatReaderDB) ListOfficeAISeats(
 		for _, seat := range out {
 			if tr, ok := latestTraj[seat.EntityID]; ok {
 				seat.Status = types.OfficeStatusDrafting
-				seat.ScreenBadge = "AI 执行中"
-				seat.TopicLabel = "共享智能体正在推进任务"
+				seat.ScreenBadge = i18n.LocalizeDefault(ctx, "AI 执行中")
+				seat.TopicLabel = i18n.LocalizeDefault(ctx, "共享智能体正在推进任务")
 				seat.ProgressPct = computeAgentStepProgress(tr.TotalSteps, maxIterByAgent[seat.EntityID])
 				seat.LatestOutputSummary = SanitizeAIOutputSummary(
 					ctx, nil, summarizeTrajectoryStep(tr.TotalSteps, tr.ToolSequence),
@@ -185,7 +186,7 @@ func (r *OfficeAISeatReaderDB) ListOfficeAISeats(
 		out = append(out, &OfficeAISeatProjection{
 			EntityID: automation.ID, TenantID: automation.TenantID, SeatKind: types.OfficeSeatKindAIAutomation,
 			Name: automation.Name, Status: types.OfficeStatusIdle,
-			ScreenBadge: "自动化待命", TopicLabel: "部门定时自动化",
+			ScreenBadge: i18n.LocalizeDefault(ctx, "自动化待命"), TopicLabel: i18n.LocalizeDefault(ctx, "部门定时自动化"),
 		})
 	}
 	if len(automationIDs) > 0 {
@@ -219,20 +220,20 @@ func (r *OfficeAISeatReaderDB) ListOfficeAISeats(
 				switch run.Status {
 				case types.AutomationRunQueued:
 					seat.Status = types.OfficeStatusDrafting
-					seat.ScreenBadge = "自动化排队"
-					seat.TopicLabel = "定时任务已排队等待执行"
+					seat.ScreenBadge = i18n.LocalizeDefault(ctx, "自动化排队")
+					seat.TopicLabel = i18n.LocalizeDefault(ctx, "定时任务已排队等待执行")
 					seat.ProgressPct = 15
-					seat.LatestOutputSummary = "定时任务已入队等待执行"
+					seat.LatestOutputSummary = i18n.LocalizeDefault(ctx, "定时任务已入队等待执行")
 				case types.AutomationRunAwaitingApproval:
 					seat.Status = types.OfficeStatusWaitingApproval
-					seat.ScreenBadge = "待审批"
-					seat.TopicLabel = "定时任务等待人工确认"
+					seat.ScreenBadge = i18n.LocalizeDefault(ctx, "待审批")
+					seat.TopicLabel = i18n.LocalizeDefault(ctx, "定时任务等待人工确认")
 					seat.ProgressPct = 75
-					seat.LatestOutputSummary = "已生成阶段结果，等待人工审批确认"
+					seat.LatestOutputSummary = i18n.LocalizeDefault(ctx, "已生成阶段结果，等待人工审批确认")
 				default:
 					seat.Status = types.OfficeStatusDrafting
-					seat.ScreenBadge = "自动化执行中"
-					seat.TopicLabel = "定时任务正在执行"
+					seat.ScreenBadge = i18n.LocalizeDefault(ctx, "自动化执行中")
+					seat.TopicLabel = i18n.LocalizeDefault(ctx, "定时任务正在执行")
 					pct := 45
 					if run.ExecutionDurationMS > 0 {
 						pct = min(85, 30+int(run.ExecutionDurationMS/2000)*10)
@@ -240,7 +241,7 @@ func (r *OfficeAISeatReaderDB) ListOfficeAISeats(
 					seat.ProgressPct = pct
 					summary := SanitizeAIOutputSummary(ctx, nil, run.Answer)
 					if summary == "" {
-						summary = "正在执行部门定时自动化任务"
+						summary = i18n.LocalizeDefault(ctx, "正在执行部门定时自动化任务")
 					}
 					seat.LatestOutputSummary = summary
 				}
@@ -248,10 +249,10 @@ func (r *OfficeAISeatReaderDB) ListOfficeAISeats(
 			}
 			if run := latest[seat.EntityID]; run != nil && run.Status == types.AutomationRunFailed {
 				seat.Status = types.OfficeStatusError
-				seat.ScreenBadge = "自动化异常"
-				seat.TopicLabel = "最近一次执行失败"
+				seat.ScreenBadge = i18n.LocalizeDefault(ctx, "自动化异常")
+				seat.TopicLabel = i18n.LocalizeDefault(ctx, "最近一次执行失败")
 				seat.ProgressPct = 0
-				seat.LatestOutputSummary = "最近一次定时任务执行未成功"
+				seat.LatestOutputSummary = i18n.LocalizeDefault(ctx, "最近一次定时任务执行未成功")
 			}
 		}
 	}
@@ -278,16 +279,16 @@ func (r *OfficeAISeatReaderDB) ListOfficeAISeats(
 				if _, ok := execSet[string(seat.SeatKind)+":"+seat.EntityID]; ok {
 					seat.Status = types.OfficeStatusDrafting
 					if seat.SeatKind == types.OfficeSeatKindAIAutomation {
-						seat.ScreenBadge = "自动化执行中"
+						seat.ScreenBadge = i18n.LocalizeDefault(ctx, "自动化执行中")
 					} else {
-						seat.ScreenBadge = "AI 执行中"
+						seat.ScreenBadge = i18n.LocalizeDefault(ctx, "AI 执行中")
 					}
-					seat.TopicLabel = "正在执行确认指令"
+					seat.TopicLabel = i18n.LocalizeDefault(ctx, "正在执行确认指令")
 					if seat.ProgressPct == 0 {
 						seat.ProgressPct = 35
 					}
 					if seat.LatestOutputSummary == "" {
-						seat.LatestOutputSummary = "正在执行已确认的协作指令"
+						seat.LatestOutputSummary = i18n.LocalizeDefault(ctx, "正在执行已确认的协作指令")
 					}
 				}
 			}

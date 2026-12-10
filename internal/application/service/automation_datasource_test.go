@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -52,7 +53,7 @@ func TestFormatAutomationAnswer(t *testing.T) {
 		},
 		Metric: 5,
 	}
-	answer := formatAutomationAnswer(a, res)
+	answer := formatAutomationAnswer(context.Background(), a, res)
 	for _, want := range []string{"数据源：OA", "命中 5 行", "阈值：行数 gt 3", "满足"} {
 		if !strings.Contains(answer, want) {
 			t.Fatalf("answer missing %q:\n%s", want, answer)

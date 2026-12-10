@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -76,7 +77,7 @@ func (s *AutomationService) runDatasourceQuery(
 
 	return runOutcome{
 		status:  types.AutomationRunSucceeded,
-		answer:  formatAutomationAnswer(a, result),
+		answer:  formatAutomationAnswer(ctx, a, result),
 		metrics: metrics,
 		elapsed: time.Since(started),
 	}
@@ -84,25 +85,25 @@ func (s *AutomationService) runDatasourceQuery(
 
 // formatAutomationAnswer 生成运行详情里的一段摘要 + 数据。
 // 结果本身是给 owner 看的，不是给模型看的；仍受 maxStoredAnswerRunes 截断。
-func formatAutomationAnswer(a *types.Automation, r *ExternalDBAutomationResult) string {
+func formatAutomationAnswer(ctx context.Context, a *types.Automation, r *ExternalDBAutomationResult) string {
 	if r == nil || r.Result == nil {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "数据源：%s\n", r.Result.DataSourceName)
-	fmt.Fprintf(&b, "表：%s\n", strings.Join(r.Result.Tables, ", "))
-	fmt.Fprintf(&b, "命中 %d 行", r.Result.RowCount)
+	fmt.Fprintf(&b, i18n.LocalizeDefault(ctx, "数据源：%s\n"), r.Result.DataSourceName)
+	fmt.Fprintf(&b, i18n.LocalizeDefault(ctx, "表：%s\n"), strings.Join(r.Result.Tables, ", "))
+	fmt.Fprintf(&b, i18n.LocalizeDefault(ctx, "命中 %d 行"), r.Result.RowCount)
 	if r.Result.Truncated {
-		b.WriteString("（已截断）")
+		b.WriteString(i18n.LocalizeDefault(ctx, "（已截断）"))
 	}
-	fmt.Fprintf(&b, "，耗时 %dms，SQL 摘要 %s\n", r.Duration.Milliseconds(), r.Result.SQLDigest)
+	fmt.Fprintf(&b, i18n.LocalizeDefault(ctx, "，耗时 %dms，SQL 摘要 %s\n"), r.Duration.Milliseconds(), r.Result.SQLDigest)
 	if a.Threshold != nil {
-		verdict := "未满足"
+		verdict := i18n.LocalizeDefault(ctx, "未满足")
 		if a.Threshold.Met(r.Metric) {
-			verdict = "满足"
+			verdict = i18n.LocalizeDefault(ctx, "满足")
 		}
-		fmt.Fprintf(&b, "阈值：%s %s %g，实际 %.4g → %s\n",
-			thresholdMetricLabel(a.Threshold), a.Threshold.Operator, a.Threshold.Value,
+		fmt.Fprintf(&b, i18n.LocalizeDefault(ctx, "阈值：%s %s %g，实际 %.4g → %s\n"),
+			thresholdMetricLabel(ctx, a.Threshold), a.Threshold.Operator, a.Threshold.Value,
 			r.Metric, verdict)
 	}
 	b.WriteString("\n")
@@ -111,12 +112,12 @@ func formatAutomationAnswer(a *types.Automation, r *ExternalDBAutomationResult) 
 }
 
 // thresholdMetricLabel 描述阈值比较的对象，便于运行详情与推送里自解释。
-func thresholdMetricLabel(t *types.AutomationThreshold) string {
+func thresholdMetricLabel(ctx context.Context, t *types.AutomationThreshold) string {
 	if t == nil {
 		return ""
 	}
 	if strings.TrimSpace(t.Column) == "" {
-		return "行数"
+		return i18n.LocalizeDefault(ctx, "行数")
 	}
-	return "列 " + t.Column
+	return i18n.LocalizeDefault(ctx, "列 ") + t.Column
 }
