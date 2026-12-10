@@ -246,7 +246,11 @@ func TestPatchAgentSkillsRequireSandbox(t *testing.T) {
 			lister := &fakeUsableSkillLister{}
 			rec := servePatchWithSkills(t, repo, body, lister)
 			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-			assert.Contains(t, rec.Body.String(), "Choose a sandbox in the agent editor")
+			// The test router carries no Language() middleware, so the i18n layer
+			// treats the request as zh-CN and the reverse catalog renders this
+			// message in Chinese. Assert on the localized text; the English
+			// wording is what en-US callers get.
+			assert.Contains(t, rec.Body.String(), "选择技能前请先在智能体编辑器中选定沙箱")
 			assert.Zero(t, repo.writes)
 			assert.Zero(t, lister.tenantID)
 		})

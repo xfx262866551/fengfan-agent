@@ -1,5 +1,5 @@
 import { fetchEventSource } from '@microsoft/fetch-event-source'
-import { del, get, post, put } from '@/utils/request'
+import { del, get, getCurrentLanguage, post, put } from '@/utils/request'
 import { getApiBaseUrl } from '@/utils/api-base'
 import { refreshAccessTokenShared } from '@/utils/authRefresh'
 import type { ReleaseGateVerdict } from '@/api/eval'
@@ -348,6 +348,10 @@ export function streamWorkflowRun(
 
     const headers: Record<string, string> = {
       Accept: 'text/event-stream',
+      // Every other SSE surface (chat, office presence, skill install) carries
+      // the UI locale so the backend Language() middleware can pick the right
+      // error catalog. Without it this stream falls back to zh-CN for everyone.
+      'Accept-Language': getCurrentLanguage(),
     }
     const token = overrideToken || localStorage.getItem('weknora_token')
     if (token) {
