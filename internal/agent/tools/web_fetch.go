@@ -147,7 +147,12 @@ func (t *WebFetchTool) readPage(ctx context.Context, rawURL string, offset int) 
 		go func(fCtx context.Context, u, p string, fl *pageFlight) {
 			defer func() {
 				if rec := recover(); rec != nil {
-					fl.err = fmt.Errorf("web_fetch store panic: %v", rec)
+					// The panic value can carry filesystem paths, URLs, or other
+					// internals, and fl.err ends up in the tool result the model
+					// sees (webfetch.ErrorDetails -> error_message). Keep the
+					// detail in the server log and hand the model a fixed string.
+					logger.Errorf(fCtx, "web_fetch store panic: %v", rec)
+					fl.err = fmt.Errorf("web_fetch internal error")
 					t.mu.Lock()
 					if t.inflight[u] == fl {
 						delete(t.inflight, u)
