@@ -1,0 +1,76 @@
+# 本地部署叠加：把宿主签发的 gRPC TLS 证书只读注入 app / docreader 容器。
+#
+# 背景与必要性：
+#   1. 证书由 scripts/gen-grpc-tls.sh 签发在宿主 E:/tmp/fengfan-grpc-tls，
+#      容器内读不到宿主 Windows 绝对路径，必须 bind 挂载到 /etc/docreader/tls；
+#   2. .env 里 GRPC_TLS_CERT / GRPC_TLS_KEY 是「一套变量两个语义」：
+#        - docreader 作为 gRPC 服务端，要用 server.crt / server.key；
+#        - app 作为 gRPC 客户端，要用 client.crt / client.key。
+#      若只在 .env 配一套，服务端就会加载到「仅客户端认证」的 client.crt，
+#      握手报 `No match found for server name` → 健康检查永远失败。
+#   3. docreader 的 healthcheck 会用 GRPC_TLS_CERT 作为「客户端证书」去自连
+#      （compose 里 GRPC_MTLS_REQUIRE_CLIENT_CERT=true 时）。而上面第 2 点已把
+#      该变量设为服务端 server.crt，无法再用作客户端证书。因此这里给健康检查
+#      单独提供一个客户端证书路径变量，并在 healthcheck 中改用它。
+#
+# 用法：
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+#     -f docker-compose.tls.override.yml up -d
+
+services:
+  app:
+    volumes:
+      - type: bind
+        source: E:/tmp/fengfan-grpc-tls
+        target: /etc/docreader/tls
+        read_only: true
+    environment:
+      # app 是 gRPC 客户端 → 用 client 证书
+      - GRPC_TLS_CERT=/etc/docreader/tls/client.crt
+      - GRPC_TLS_KEY=/etc/docreader/tls/client.key
+      - GRPC_TLS_CA=/etc/docreader/tls/ca.crt
+
+  docreader:
+    volumes:
+      - type: bind
+        source: E:/tmp/fengfan-grpc-tls
+        target: /etc/docreader/tls
+        read_only: true
+    environment:
+      # docreader 是 gRPC 服务端 → 用 server 证书
+      - GRPC_TLS_CERT=/etc/docreader/tls/server.crt
+      - GRPC_TLS_KEY=/etc/docreader/tls/server.key
+      - GRPC_TLS_CA=/etc/docreader/tls/ca.crt
+      # 供健康检查自连时使用的客户端证书（server.crt 的 EKU 是 serverAuth，
+      # 不能拿去当客户端证书，否则 grpc_health_probe 会被服务端拒绝）
+      - GRPC_HEALTH_CLIENT_CERT=/etc/docreader/tls/client.crt
+      - GRPC_HEALTH_CLIENT_KEY=/etc/docreader/tls/client.key
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          PORT="$${DOCREADER_GRPC_PORT:-50051}"
+          case "$${GRPC_TLS_ENABLED:-false}" in
+            true|TRUE|1)
+              set -- -addr="localhost:$${PORT}" -tls
+              if [ -n "$${GRPC_TLS_CA:-}" ]; then
+                set -- "$$@" -tls-ca-cert="$${GRPC_TLS_CA}"
+              else
+                set -- "$$@" -tls-no-verify
+              fi
+              if [ -n "$${GRPC_TLS_SERVER_NAME:-}" ]; then
+                set -- "$$@" -tls-server-name="$${GRPC_TLS_SERVER_NAME}"
+              fi
+              if [ -n "$${GRPC_HEALTH_CLIENT_CERT:-}" ] && [ -n "$${GRPC_HEALTH_CLIENT_KEY:-}" ]; then
+                set -- "$$@" -tls-client-cert="$${GRPC_HEALTH_CLIENT_CERT}" -tls-client-key="$${GRPC_HEALTH_CLIENT_KEY}"
+              fi
+              exec grpc_health_probe "$$@"
+              ;;
+            *)
+              exec grpc_health_probe -addr="localhost:$${PORT}"
+              ;;
+          esac
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
