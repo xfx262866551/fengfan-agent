@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
@@ -53,7 +54,7 @@ func (h *WeKnoraCloudHandler) SaveCredentials(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"success": true, "message": "凭证保存成功"})
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": i18n.Localize(c.Request.Context(), "凭证保存成功")})
 }
 
 // Status GET /api/v1/models/weknoracloud/status

@@ -7,6 +7,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 )
@@ -128,7 +129,7 @@ func (h *ExternalDataSourceHandler) Playground(c *gin.Context) {
 		if dsID == "" {
 			c.JSON(http.StatusConflict, gin.H{
 				"success": false,
-				"error":   "no enabled datasource; 一键装载演练库后再试",
+				"error":   i18n.Localize(c.Request.Context(), "no enabled datasource; 一键装载演练库后再试"),
 			})
 			return
 		}

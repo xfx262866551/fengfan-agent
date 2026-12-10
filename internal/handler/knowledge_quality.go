@@ -7,6 +7,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 )
@@ -46,7 +47,7 @@ func (h *KnowledgeQualityHandler) TriggerExpiryScan(c *gin.Context) {
 		var appErr *apperrors.AppError
 		if goerrors.As(err, &appErr) {
 			c.JSON(appErr.HTTPCode, gin.H{"success": false, "error": gin.H{
-				"code": appErr.Code, "message": appErr.Message, "details": appErr.Details,
+				"code": appErr.Code, "message": i18n.Localize(c.Request.Context(), appErr.Message), "details": appErr.Details,
 			}})
 			return
 		}
@@ -109,7 +110,7 @@ func (h *KnowledgeQualityHandler) ZeroHitDocs(c *gin.Context) {
 		var appErr *apperrors.AppError
 		if goerrors.As(err, &appErr) {
 			c.JSON(appErr.HTTPCode, gin.H{"success": false, "error": gin.H{
-				"code": appErr.Code, "message": appErr.Message, "details": appErr.Details,
+				"code": appErr.Code, "message": i18n.Localize(c.Request.Context(), appErr.Message), "details": appErr.Details,
 			}})
 			return
 		}

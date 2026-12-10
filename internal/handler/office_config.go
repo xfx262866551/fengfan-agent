@@ -12,6 +12,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/filetransport"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -51,7 +52,7 @@ func (h *OfficeConfigHandler) writeError(c *gin.Context, err error) {
 	ctx := c.Request.Context()
 	switch {
 	case errors.Is(err, service.ErrOfficeLogoTooLarge):
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": "Logo 文件不能超过 2MiB"})
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": i18n.Localize(ctx, "Logo 文件不能超过 2MiB")})
 	case errors.Is(err, service.ErrOfficeForbidden):
 		c.Error(apperrors.NewForbiddenError(service.ErrOfficeForbidden.Error()))
 	case errors.Is(err, service.ErrOfficeInvalid):
@@ -60,7 +61,7 @@ func (h *OfficeConfigHandler) writeError(c *gin.Context, err error) {
 		var appErr *apperrors.AppError
 		if errors.As(err, &appErr) {
 			if appErr.HTTPCode == http.StatusRequestEntityTooLarge {
-				c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": appErr.Message})
+				c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": i18n.Localize(ctx, appErr.Message)})
 				return
 			}
 			c.Error(appErr)
@@ -144,7 +145,7 @@ func (h *OfficeConfigHandler) UploadLogo(c *gin.Context) {
 		return
 	}
 	if c.Request.ContentLength > int64(officeLogoBodyLimit) {
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": "Logo 文件不能超过 2MiB"})
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": i18n.Localize(c.Request.Context(), "Logo 文件不能超过 2MiB")})
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, int64(officeLogoBodyLimit))
@@ -163,7 +164,7 @@ func (h *OfficeConfigHandler) UploadLogo(c *gin.Context) {
 		if partErr != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(partErr, &tooLarge) {
-				c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": "Logo 文件不能超过 2MiB"})
+				c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": i18n.Localize(c.Request.Context(), "Logo 文件不能超过 2MiB")})
 				return
 			}
 			c.Error(apperrors.NewValidationError("invalid multipart payload"))

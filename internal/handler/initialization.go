@@ -20,6 +20,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/handler/dto"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/middleware"
 	modelapi "github.com/Tencent/WeKnora/internal/models/api"
@@ -529,7 +530,7 @@ func (h *InitializationHandler) UpdateKBConfig(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"message": "配置更新成功",
+		"message": i18n.Localize(c.Request.Context(), "配置更新成功"),
 	})
 }
 
@@ -684,7 +685,7 @@ func (h *InitializationHandler) InitializeByKB(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"message": "知识库配置更新成功",
+		"message": i18n.Localize(c.Request.Context(), "知识库配置更新成功"),
 		"data": gin.H{
 			// Through the response DTO, like every other body carrying a
 			// model: types.Model marshals api_key in plaintext, and now that
@@ -1289,7 +1290,7 @@ func (h *InitializationHandler) DownloadOllamaModel(c *gin.Context) {
 	if available {
 		c.JSON(http.StatusOK, gin.H{
 			"success": true,
-			"message": "模型已存在",
+			"message": i18n.Localize(c.Request.Context(), "模型已存在"),
 			"data": gin.H{
 				"modelName": req.ModelName,
 				"status":    "completed",
@@ -1306,7 +1307,7 @@ func (h *InitializationHandler) DownloadOllamaModel(c *gin.Context) {
 			tasksMutex.RUnlock()
 			c.JSON(http.StatusOK, gin.H{
 				"success": true,
-				"message": "模型下载任务已存在",
+				"message": i18n.Localize(c.Request.Context(), "模型下载任务已存在"),
 				"data": gin.H{
 					"taskId":    task.ID,
 					"modelName": task.ModelName,
@@ -1344,7 +1345,7 @@ func (h *InitializationHandler) DownloadOllamaModel(c *gin.Context) {
 	logger.Infof(ctx, "Created download task for model, task ID: %s", taskID)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"message": "模型下载任务已创建",
+		"message": i18n.Localize(c.Request.Context(), "模型下载任务已创建"),
 		"data": gin.H{
 			"taskId":    taskID,
 			"modelName": req.ModelName,
@@ -1383,9 +1384,11 @@ func (h *InitializationHandler) GetDownloadProgress(c *gin.Context) {
 		return
 	}
 
+	resp := *task
+	resp.Message = i18n.Localize(c.Request.Context(), resp.Message)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"data":    task,
+		"data":    &resp,
 	})
 }
 
@@ -1403,7 +1406,9 @@ func (h *InitializationHandler) ListDownloadTasks(c *gin.Context) {
 	tasksMutex.RLock()
 	tasks := make([]*DownloadTask, 0, len(downloadTasks))
 	for _, task := range downloadTasks {
-		tasks = append(tasks, task)
+		cp := *task
+		cp.Message = i18n.Localize(c.Request.Context(), cp.Message)
+		tasks = append(tasks, &cp)
 	}
 	tasksMutex.RUnlock()
 
@@ -2038,7 +2043,7 @@ func (h *InitializationHandler) CheckRemoteModel(c *gin.Context) {
 		"success": true,
 		"data": gin.H{
 			"available": available,
-			"message":   message,
+			"message":   i18n.Localize(ctx, message),
 		},
 	})
 }
@@ -2088,7 +2093,7 @@ func (h *InitializationHandler) TestEmbeddingModel(c *gin.Context) {
 				"success": true,
 				"data": gin.H{
 					"available": false,
-					"message":   "阿里云多模态 Embedding 模型暂不支持，请使用纯文本 Embedding 模型（如 text-embedding-v4）",
+					"message":   i18n.Localize(ctx, "阿里云多模态 Embedding 模型暂不支持，请使用纯文本 Embedding 模型（如 text-embedding-v4）"),
 					"dimension": 0,
 				},
 			})
@@ -2109,7 +2114,7 @@ func (h *InitializationHandler) TestEmbeddingModel(c *gin.Context) {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{"model": utils.SanitizeForLog(req.ModelName)})
 		c.JSON(http.StatusOK, gin.H{
 			"success": true,
-			"data":    gin.H{`available`: false, `message`: fmt.Sprintf("创建Embedder失败: %v", err), `dimension`: 0},
+			"data":    gin.H{`available`: false, `message`: i18n.Localize(ctx, fmt.Sprintf("创建Embedder失败: %v", err)), `dimension`: 0},
 		})
 		return
 	}
@@ -2119,7 +2124,7 @@ func (h *InitializationHandler) TestEmbeddingModel(c *gin.Context) {
 		logger.Error(ctx, "Failed to call embedder", err)
 		c.JSON(http.StatusOK, gin.H{
 			"success": true,
-			"data":    gin.H{`available`: false, `message`: fmt.Sprintf("调用Embedding失败: %v", err), `dimension`: 0},
+			"data":    gin.H{`available`: false, `message`: i18n.Localize(ctx, fmt.Sprintf("调用Embedding失败: %v", err)), `dimension`: 0},
 		})
 		return
 	}
@@ -2127,7 +2132,7 @@ func (h *InitializationHandler) TestEmbeddingModel(c *gin.Context) {
 	logger.Infof(ctx, "Embedding test succeeded, dimension: %d", len(vec))
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"data":    gin.H{`available`: true, `message`: fmt.Sprintf("测试成功，向量维度=%d", len(vec)), `dimension`: len(vec)},
+		"data":    gin.H{`available`: true, `message`: i18n.Localize(ctx, fmt.Sprintf("测试成功，向量维度=%d", len(vec))), `dimension`: len(vec)},
 	})
 }
 
@@ -2298,7 +2303,7 @@ func (h *InitializationHandler) CheckRerankModel(c *gin.Context) {
 		"success": true,
 		"data": gin.H{
 			"available": available,
-			"message":   message,
+			"message":   i18n.Localize(ctx, message),
 		},
 	})
 }
@@ -2350,7 +2355,7 @@ func (h *InitializationHandler) CheckASRModel(c *gin.Context) {
 			"success": true,
 			"data": gin.H{
 				"available": false,
-				"message":   fmt.Sprintf("创建ASR实例失败: %v", err),
+				"message":   i18n.Localize(ctx, fmt.Sprintf("创建ASR实例失败: %v", err)),
 			},
 		})
 		return
@@ -2404,7 +2409,7 @@ func (h *InitializationHandler) CheckASRModel(c *gin.Context) {
 		"success": true,
 		"data": gin.H{
 			"available": available,
-			"message":   message,
+			"message":   i18n.Localize(ctx, message),
 		},
 	})
 }
@@ -2550,7 +2555,7 @@ func (h *InitializationHandler) CheckImageGenModel(c *gin.Context) {
 		"success": true,
 		"data": gin.H{
 			"available": available,
-			"message":   message,
+			"message":   i18n.Localize(ctx, message),
 		},
 	})
 }

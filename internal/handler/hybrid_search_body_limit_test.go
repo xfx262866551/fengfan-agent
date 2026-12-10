@@ -22,8 +22,28 @@ func TestHybridSearchRejectsAnOversizedBody(t *testing.T) {
 	if svc.searchCalls != 0 {
 		t.Fatalf("an oversized body must not reach the search service, got %d calls", svc.searchCalls)
 	}
+	// The request carries no Accept-Language, so the i18n layer treats it as
+	// Chinese and the reverse catalog renders the size error in Chinese.
+	// Assert on the localized text; the English wording is covered by
+	// TestHybridSearchOversizedBodyEnglish below.
+	if !strings.Contains(response.Body.String(), "请求体过大") {
+		t.Fatalf("expected the localized size error, got body=%s", response.Body.String())
+	}
+}
+
+// Same oversized-body path with an explicit English locale: the message must
+// stay English (reverse catalog must not touch non-Chinese locales).
+func TestHybridSearchOversizedBodyEnglish(t *testing.T) {
+	svc := &hybridSearchTestService{}
+	body := `{"query_text":"` + strings.Repeat("a", hybridSearchJSONMaxBytes) + `"}`
+
+	response := performHybridSearchRequestWithLocale(svc, body, "en-US")
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for an oversized body, got %d", response.Code)
+	}
 	if !strings.Contains(response.Body.String(), "too large") {
-		t.Fatalf("expected the size error, got body=%s", response.Body.String())
+		t.Fatalf("expected the English size error, got body=%s", response.Body.String())
 	}
 }
 

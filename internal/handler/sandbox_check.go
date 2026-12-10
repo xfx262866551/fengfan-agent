@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Tencent/WeKnora/internal/application/service"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -86,6 +87,15 @@ func (r *SandboxCheckResponse) skip(name, reason string) {
 	r.Checks = append(r.Checks, SandboxCheckItem{Name: name, OK: nil, Reason: reason})
 }
 
+// localize translates every Message in the check items for the caller's locale.
+func (r *SandboxCheckResponse) localize(ctx context.Context) {
+	for idx := range r.Checks {
+		if r.Checks[idx].Message != "" {
+			r.Checks[idx].Message = i18n.Localize(ctx, r.Checks[idx].Message)
+		}
+	}
+}
+
 // CheckSandboxConfig tests a sandbox configuration without persisting it.
 // @Summary      测试沙箱连通性
 // @Description  使用当前填写的参数测试沙箱后端，不保存配置；deep=true 会执行临时脚本，远端后端还会创建并销毁一个沙箱
@@ -100,12 +110,12 @@ func (h *SystemHandler) CheckSandboxConfig(c *gin.Context) {
 
 	var req SandboxCheckRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "msg": "请求体格式错误"})
+		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "msg": i18n.Localize(c.Request.Context(), "请求体格式错误")})
 		return
 	}
 	tenant, _ := types.TenantInfoFromContext(c.Request.Context())
 	if tenant == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "msg": "空间为空"})
+		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "msg": i18n.Localize(c.Request.Context(), "空间为空")})
 		return
 	}
 
@@ -113,7 +123,7 @@ func (h *SystemHandler) CheckSandboxConfig(c *gin.Context) {
 	incoming := req.Config
 	if req.ConfigID != "" {
 		if h.sandboxConfigSvc == nil {
-			c.JSON(http.StatusBadRequest, gin.H{"code": 1, "msg": "沙箱配置服务不可用"})
+			c.JSON(http.StatusBadRequest, gin.H{"code": 1, "msg": i18n.Localize(c.Request.Context(), "沙箱配置服务不可用")})
 			return
 		}
 		entity, err := h.sandboxConfigSvc.Get(ctx, tenant.ID, req.ConfigID)
@@ -122,7 +132,7 @@ func (h *SystemHandler) CheckSandboxConfig(c *gin.Context) {
 			return
 		}
 		if entity == nil {
-			c.JSON(http.StatusBadRequest, gin.H{"code": 1, "msg": "沙箱配置不存在"})
+			c.JSON(http.StatusBadRequest, gin.H{"code": 1, "msg": i18n.Localize(c.Request.Context(), "沙箱配置不存在")})
 			return
 		}
 		stored = entity.Config
@@ -148,6 +158,7 @@ func (h *SystemHandler) CheckSandboxConfig(c *gin.Context) {
 	client, err := sandbox.NewRemoteClientForCheck(effective)
 	if err != nil {
 		result.add("client_build", false, err.Error(), 0)
+		result.localize(c.Request.Context())
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
 		return
 	}
@@ -180,11 +191,13 @@ func (h *SystemHandler) CheckSandboxConfig(c *gin.Context) {
 		result.skip("template_exists", reason)
 		result.skip("sandbox_exec", reason)
 		result.skip("egress_available", reason)
+		result.localize(c.Request.Context())
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
 		return
 	}
 
 	h.runDeepSandboxCheck(ctx, client, effective, result)
+	result.localize(c.Request.Context())
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
 }
 

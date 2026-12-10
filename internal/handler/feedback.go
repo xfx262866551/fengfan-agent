@@ -6,6 +6,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
@@ -191,7 +192,7 @@ func writeAppErrorOrInternal(c *gin.Context, err error, fallback string) {
 	var appErr *apperrors.AppError
 	if goerrors.As(err, &appErr) {
 		c.JSON(appErr.HTTPCode, gin.H{"success": false, "error": gin.H{
-			"code": appErr.Code, "message": appErr.Message, "details": appErr.Details,
+			"code": appErr.Code, "message": i18n.Localize(c.Request.Context(), appErr.Message), "details": appErr.Details,
 		}})
 		return
 	}

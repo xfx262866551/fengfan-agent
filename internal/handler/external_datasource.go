@@ -6,6 +6,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
@@ -359,7 +360,7 @@ func writeExternalDSError(c *gin.Context, err error) {
 		if status == 0 {
 			status = http.StatusInternalServerError
 		}
-		c.JSON(status, gin.H{"success": false, "error": appErr.Message})
+		c.JSON(status, gin.H{"success": false, "error": i18n.Localize(c.Request.Context(), appErr.Message)})
 		return
 	}
 	switch {

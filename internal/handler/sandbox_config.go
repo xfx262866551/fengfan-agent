@@ -11,6 +11,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -147,7 +148,7 @@ func respondSandboxesStillLive(c *gin.Context, inv service.SandboxInventory) {
 		"success": false,
 		"error": gin.H{
 			"code":    "sandboxes_still_live",
-			"message": "该配置仍有运行中或已暂停的沙箱，请先结束或删除相关会话，或新建一份配置",
+			"message": i18n.Localize(c.Request.Context(), "该配置仍有运行中或已暂停的沙箱，请先结束或删除相关会话，或新建一份配置"),
 			"data":    inv,
 		},
 	})
@@ -158,7 +159,7 @@ func respondSandboxInventoryUnverifiable(c *gin.Context) {
 		"success": false,
 		"error": gin.H{
 			"code":    "sandbox_inventory_unverifiable",
-			"message": "无法连接该后端核实是否仍有沙箱",
+			"message": i18n.Localize(c.Request.Context(), "无法连接该后端核实是否仍有沙箱"),
 		},
 	})
 }
@@ -168,7 +169,7 @@ func respondSkillSnapshotReleaseFailed(c *gin.Context, remaining []string) {
 		"success": false,
 		"error": gin.H{
 			"code":    "skill_snapshot_release_failed",
-			"message": "无法销毁该配置下的技能快照，已中止删除以免快照继续计费",
+			"message": i18n.Localize(c.Request.Context(), "无法销毁该配置下的技能快照，已中止删除以免快照继续计费"),
 			"data":    gin.H{"snapshot_ids": remaining},
 		},
 	})
@@ -179,7 +180,7 @@ func respondSkillSnapshotBlocksTemplate(c *gin.Context) {
 		"success": false,
 		"error": gin.H{
 			"code":    "skill_snapshot_blocks_template",
-			"message": "该配置已安装 Skill，不能更换连接、DNS 或重建运行模板。请新建一份沙箱后再装 Skill。",
+			"message": i18n.Localize(c.Request.Context(), "该配置已安装 Skill，不能更换连接、DNS 或重建运行模板。请新建一份沙箱后再装 Skill。"),
 		},
 	})
 }
@@ -189,7 +190,7 @@ func respondSandboxConfigCordoned(c *gin.Context) {
 		"success": false,
 		"error": gin.H{
 			"code":    "sandbox_config_cordoned",
-			"message": "该配置正在被其他人修改，请稍后重试",
+			"message": i18n.Localize(c.Request.Context(), "该配置正在被其他人修改，请稍后重试"),
 		},
 	})
 }

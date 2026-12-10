@@ -57,6 +57,9 @@ func (s *hybridSearchTestService) HybridSearchWithRerank(
 func newHybridSearchTestRouter(svc interfaces.KnowledgeBaseService) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
+	// Language() must precede ErrorHandler: it resolves Accept-Language into
+	// the request context so the i18n layer can pick the right catalog.
+	router.Use(middleware.Language())
 	router.Use(middleware.ErrorHandler())
 	router.Use(func(c *gin.Context) {
 		c.Set(types.TenantIDContextKey.String(), uint64(1))
@@ -192,6 +195,17 @@ func TestHybridSearchAcceptsPrecomputedVectorWithoutQueryText(t *testing.T) {
 }
 
 func performHybridSearchRequest(svc interfaces.KnowledgeBaseService, body string) *httptest.ResponseRecorder {
+	return performHybridSearchRequestWithLocale(svc, body, "")
+}
+
+// performHybridSearchRequestWithLocale is performHybridSearchRequest plus an
+// explicit Accept-Language header, so tests can pin the i18n output language.
+// An empty locale sends no header, which the i18n layer treats as Chinese.
+func performHybridSearchRequestWithLocale(
+	svc interfaces.KnowledgeBaseService,
+	body string,
+	locale string,
+) *httptest.ResponseRecorder {
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(
 		http.MethodPost,
@@ -199,6 +213,9 @@ func performHybridSearchRequest(svc interfaces.KnowledgeBaseService, body string
 		strings.NewReader(body),
 	)
 	request.Header.Set("Content-Type", "application/json")
+	if locale != "" {
+		request.Header.Set("Accept-Language", locale)
+	}
 	newHybridSearchTestRouter(svc).ServeHTTP(response, request)
 	return response
 }

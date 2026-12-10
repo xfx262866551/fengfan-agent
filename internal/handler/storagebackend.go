@@ -1,10 +1,12 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/storageallowlist"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -13,12 +15,13 @@ import (
 
 // storageTestErrorMessage returns a safe user-facing message for a storage
 // connectivity test failure. Validation/AppError messages are already
-// user-facing and are passed through, while raw driver/network errors are
-// sanitized so they don't leak internal hostnames, IPs, ports or TLS details.
-func storageTestErrorMessage(err error) string {
+// user-facing and are localized for the request's Accept-Language, while raw
+// driver/network errors are sanitized so they don't leak internal hostnames,
+// IPs, ports or TLS details.
+func storageTestErrorMessage(ctx context.Context, err error) string {
 	var appErr *apperrors.AppError
 	if errors.As(err, &appErr) {
-		return appErr.Message
+		return i18n.Localize(ctx, appErr.Message)
 	}
 	return sanitizeStorageCheckError(err)
 }
@@ -224,7 +227,7 @@ func (h *StorageBackendHandler) TestRaw(c *gin.Context) {
 		return
 	}
 	if err := h.service.Test(c.Request.Context(), backend); err != nil {
-		c.JSON(http.StatusOK, gin.H{"success": false, "error": storageTestErrorMessage(err)})
+		c.JSON(http.StatusOK, gin.H{"success": false, "error": storageTestErrorMessage(c.Request.Context(), err)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
@@ -253,7 +256,7 @@ func (h *StorageBackendHandler) TestByID(c *gin.Context) {
 		return
 	}
 	if err := h.service.Test(c.Request.Context(), backend); err != nil {
-		c.JSON(http.StatusOK, gin.H{"success": false, "error": storageTestErrorMessage(err)})
+		c.JSON(http.StatusOK, gin.H{"success": false, "error": storageTestErrorMessage(c.Request.Context(), err)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true})

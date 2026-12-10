@@ -21,6 +21,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/database"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
 	"github.com/Tencent/WeKnora/internal/logger"
 	modellimiter "github.com/Tencent/WeKnora/internal/models/limiter"
@@ -397,8 +398,8 @@ func (h *SystemHandler) GetSystemInfo(c *gin.Context) {
 		GoVersion:           GoVersion,
 		DocReaderVersion:    docReaderVersion,
 		DocReaderCommitID:   docReaderCommitID,
-		KeywordIndexEngine:  keywordIndexEngine,
-		VectorStoreEngine:   vectorStoreEngine,
+		KeywordIndexEngine:  i18n.Localize(c.Request.Context(), keywordIndexEngine),
+		VectorStoreEngine:   i18n.Localize(c.Request.Context(), vectorStoreEngine),
 		GraphDatabaseEngine: graphDatabaseEngine,
 		MinioEnabled:        minioEnabled,
 		DBVersion:           dbVersion,
@@ -482,26 +483,26 @@ func (h *SystemHandler) ReconnectDocReader(c *gin.Context) {
 	// 改写全局 DocReader 地址，属于公司级基础设施动作。原先只要求部门 admin，
 	// 与 CheckParserEngines 的口径不一致，等于留了改解析后端的旁路。
 	if !callerIsCompanyAdmin(c.Request.Context(), h.orgService) {
-		c.JSON(http.StatusForbidden, gin.H{"code": 1, "msg": "解析引擎配置仅公司管理员可操作"})
+		c.JSON(http.StatusForbidden, gin.H{"code": 1, "msg": i18n.Localize(c.Request.Context(), "解析引擎配置仅公司管理员可操作")})
 		return
 	}
 	var req struct {
 		Addr string `json:"addr" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(400, gin.H{"code": 1, "msg": "请提供 addr 参数"})
+		c.JSON(400, gin.H{"code": 1, "msg": i18n.Localize(c.Request.Context(), "请提供 addr 参数")})
 		return
 	}
 	addr := strings.TrimSpace(req.Addr)
 	if addr == "" {
-		c.JSON(400, gin.H{"code": 1, "msg": "addr 不能为空"})
+		c.JSON(400, gin.H{"code": 1, "msg": i18n.Localize(c.Request.Context(), "addr 不能为空")})
 		return
 	}
 
 	// SSRF validation for docreader address
 	if err := secutils.ValidateURLForSSRF(addr); err != nil {
 		logger.Warnf(c.Request.Context(), "SSRF validation failed for docreader addr: %v", err)
-		c.JSON(400, gin.H{"code": 1, "msg": secutils.FormatSSRFError("DocReader 地址", addr, err)})
+		c.JSON(400, gin.H{"code": 1, "msg": i18n.Localize(c.Request.Context(), secutils.FormatSSRFError("DocReader 地址", addr, err))})
 		return
 	}
 
@@ -512,7 +513,7 @@ func (h *SystemHandler) ReconnectDocReader(c *gin.Context) {
 
 	if err := h.documentReader.Reconnect(addr); err != nil {
 		logger.Errorf(c.Request.Context(), "Failed to reconnect docreader to %s: %v", addr, err)
-		c.JSON(200, gin.H{"code": 1, "msg": fmt.Sprintf("连接失败: %v", err)})
+		c.JSON(200, gin.H{"code": 1, "msg": i18n.Localize(c.Request.Context(), fmt.Sprintf("连接失败: %v", err))})
 		return
 	}
 
@@ -534,7 +535,7 @@ func (h *SystemHandler) ReconnectDocReader(c *gin.Context) {
 	engines := docparser.ListAllEngines(true, overrides, remoteEngines)
 
 	_, docreaderTransport := h.getDocReaderConnInfo()
-	c.JSON(200, gin.H{"code": 0, "msg": "连接成功", "data": engines, "docreader_addr": addr, "docreader_transport": docreaderTransport, "connected": true})
+	c.JSON(200, gin.H{"code": 0, "msg": i18n.Localize(c.Request.Context(), "连接成功"), "data": engines, "docreader_addr": addr, "docreader_transport": docreaderTransport, "connected": true})
 }
 
 // CheckParserEngines runs availability check with the given config overrides (e.g. current form values).
@@ -550,12 +551,12 @@ func (h *SystemHandler) CheckParserEngines(c *gin.Context) {
 	// 任务147/A73⑧：解析引擎检测会带自定义端点/密钥发起网络探测，属基础设施
 	// 配置动作，只允许公司管理员（原先只要求部门 admin）。
 	if !callerIsCompanyAdmin(c.Request.Context(), h.orgService) {
-		c.JSON(http.StatusForbidden, gin.H{"code": 1, "msg": "解析引擎配置仅公司管理员可操作"})
+		c.JSON(http.StatusForbidden, gin.H{"code": 1, "msg": i18n.Localize(c.Request.Context(), "解析引擎配置仅公司管理员可操作")})
 		return
 	}
 	var body types.ParserEngineConfig
 	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(400, gin.H{"code": 1, "msg": "请求体格式错误"})
+		c.JSON(400, gin.H{"code": 1, "msg": i18n.Localize(c.Request.Context(), "请求体格式错误")})
 		return
 	}
 	var existing *types.ParserEngineConfig
@@ -877,15 +878,16 @@ func (h *SystemHandler) GetStorageEngineStatus(c *gin.Context) {
 			allowedProviders = append(allowedProviders, provider)
 		}
 	}
+	lctx := c.Request.Context()
 	engines := []StorageEngineStatusItem{
-		{Name: "local", Allowed: allowed["local"], Available: true, Description: "本地文件系统存储，仅适合单机部署"},
-		{Name: "minio", Allowed: allowed["minio"], Available: minioConfigured || minioEnvAvailable, Description: "S3 兼容的自托管对象存储，适合内网和私有云部署"},
-		{Name: "cos", Allowed: allowed["cos"], Available: cosConfigured, Description: "腾讯云对象存储服务，适合公有云部署，支持 CDN 加速"},
-		{Name: "tos", Allowed: allowed["tos"], Available: tosConfigured, Description: "火山引擎对象存储服务，适合公有云部署"},
-		{Name: "s3", Allowed: allowed["s3"], Available: s3Configured, Description: "AWS S3 与兼容对象存储服务，适合公有云与混合云部署"},
-		{Name: "oss", Allowed: allowed["oss"], Available: ossConfigured, Description: "阿里云对象存储服务，适合公有云部署，支持 S3 兼容协议"},
-		{Name: "ks3", Allowed: allowed["ks3"], Available: ks3Configured, Description: "金山云对象存储服务，适合公有云部署"},
-		{Name: "obs", Allowed: allowed["obs"], Available: obsConfigured, Description: "华为云对象存储服务，适合公有云部署"},
+		{Name: "local", Allowed: allowed["local"], Available: true, Description: i18n.Localize(lctx, "本地文件系统存储，仅适合单机部署")},
+		{Name: "minio", Allowed: allowed["minio"], Available: minioConfigured || minioEnvAvailable, Description: i18n.Localize(lctx, "S3 兼容的自托管对象存储，适合内网和私有云部署")},
+		{Name: "cos", Allowed: allowed["cos"], Available: cosConfigured, Description: i18n.Localize(lctx, "腾讯云对象存储服务，适合公有云部署，支持 CDN 加速")},
+		{Name: "tos", Allowed: allowed["tos"], Available: tosConfigured, Description: i18n.Localize(lctx, "火山引擎对象存储服务，适合公有云部署")},
+		{Name: "s3", Allowed: allowed["s3"], Available: s3Configured, Description: i18n.Localize(lctx, "AWS S3 与兼容对象存储服务，适合公有云与混合云部署")},
+		{Name: "oss", Allowed: allowed["oss"], Available: ossConfigured, Description: i18n.Localize(lctx, "阿里云对象存储服务，适合公有云部署，支持 S3 兼容协议")},
+		{Name: "ks3", Allowed: allowed["ks3"], Available: ks3Configured, Description: i18n.Localize(lctx, "金山云对象存储服务，适合公有云部署")},
+		{Name: "obs", Allowed: allowed["obs"], Available: obsConfigured, Description: i18n.Localize(lctx, "华为云对象存储服务，适合公有云部署")},
 	}
 	c.JSON(200, gin.H{
 		"code": 0,
@@ -975,18 +977,18 @@ type StorageCheckResponse struct {
 // @Router       /system/storage-engine-check [post]
 func (h *SystemHandler) CheckStorageEngine(c *gin.Context) {
 	if !callerIsCompanyAdmin(c.Request.Context(), h.orgService) {
-		c.JSON(http.StatusForbidden, gin.H{"code": 1, "msg": "存储引擎配置仅公司管理员可操作"})
+		c.JSON(http.StatusForbidden, gin.H{"code": 1, "msg": i18n.Localize(c.Request.Context(), "存储引擎配置仅公司管理员可操作")})
 		return
 	}
 	ctx := logger.CloneContext(c.Request.Context())
 
 	var req StorageCheckRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(400, gin.H{"code": 1, "msg": "请求体格式错误"})
+		c.JSON(400, gin.H{"code": 1, "msg": i18n.Localize(c.Request.Context(), "请求体格式错误")})
 		return
 	}
 	if !isStorageProviderAllowed(req.Provider) {
-		c.JSON(403, gin.H{"code": 1, "msg": "该存储引擎已被禁用"})
+		c.JSON(403, gin.H{"code": 1, "msg": i18n.Localize(c.Request.Context(), "该存储引擎已被禁用")})
 		return
 	}
 
@@ -1006,7 +1008,7 @@ func (h *SystemHandler) CheckStorageEngine(c *gin.Context) {
 	case "obs":
 		h.checkOBS(c, ctx, req.OBS)
 	default:
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: true, Message: "本地存储无需检测"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: true, Message: i18n.Localize(c.Request.Context(), "本地存储无需检测")}})
 	}
 }
 
@@ -1021,13 +1023,14 @@ func (h *SystemHandler) isS3Configured(c *gin.Context) bool {
 }
 
 func (h *SystemHandler) checkMinio(c *gin.Context, ctx context.Context, cfg *types.MinIOEngineConfig) {
+	lctx := c.Request.Context()
 	if cfg == nil {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "未提供 MinIO 配置"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "未提供 MinIO 配置")}})
 		return
 	}
 
 	if cfg.BucketName != "" && !cosFieldPattern.MatchString(cfg.BucketName) {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "Bucket 名称格式不正确，仅允许字母、数字、点、连字符"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "Bucket 名称格式不正确，仅允许字母、数字、点、连字符")}})
 		return
 	}
 
@@ -1038,14 +1041,14 @@ func (h *SystemHandler) checkMinio(c *gin.Context, ctx context.Context, cfg *typ
 		secretAccessKey = os.Getenv("MINIO_SECRET_ACCESS_KEY")
 	}
 	if endpoint == "" || accessKeyID == "" || secretAccessKey == "" {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "Endpoint、Access Key、Secret Key 不能为空"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "Endpoint、Access Key、Secret Key 不能为空")}})
 		return
 	}
 
 	if cfg.Mode == "remote" {
 		if blocked, reason := isBlockedStorageEndpoint(endpoint); blocked {
 			logger.Warnf(ctx, "Storage check: MinIO endpoint blocked by SSRF protection, endpoint: %s", endpoint)
-			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: reason}})
+			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, reason)}})
 			return
 		}
 	}
@@ -1070,28 +1073,29 @@ func (h *SystemHandler) checkMinio(c *gin.Context, ctx context.Context, cfg *typ
 		return
 	}
 
-	msg := "连接成功"
+	msg := i18n.Localize(lctx, "连接成功")
 	if cfg.BucketName != "" {
-		msg = fmt.Sprintf("连接成功，Bucket「%s」已确认存在", cfg.BucketName)
+		msg = i18n.Localize(lctx, fmt.Sprintf("连接成功，Bucket「%s」已确认存在", cfg.BucketName))
 	}
 	c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: true, Message: msg}})
 }
 
 func (h *SystemHandler) checkCOS(c *gin.Context, ctx context.Context, cfg *types.COSEngineConfig) {
+	lctx := c.Request.Context()
 	if cfg == nil {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "未提供 COS 配置"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "未提供 COS 配置")}})
 		return
 	}
 	if cfg.SecretID == "" || cfg.SecretKey == "" || cfg.Region == "" || cfg.BucketName == "" {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "Secret ID、Secret Key、Region、Bucket 名称不能为空"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "Secret ID、Secret Key、Region、Bucket 名称不能为空")}})
 		return
 	}
 	if !cosFieldPattern.MatchString(cfg.Region) {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "Region 格式不正确，仅允许字母、数字、点、连字符"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "Region 格式不正确，仅允许字母、数字、点、连字符")}})
 		return
 	}
 	if !cosFieldPattern.MatchString(cfg.BucketName) {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "Bucket 名称格式不正确，仅允许字母、数字、点、连字符"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "Bucket 名称格式不正确，仅允许字母、数字、点、连字符")}})
 		return
 	}
 
@@ -1100,32 +1104,33 @@ func (h *SystemHandler) checkCOS(c *gin.Context, ctx context.Context, cfg *types
 		logger.Errorf(ctx, "Storage check: COS connectivity failed, bucket: %s, error: %v", cfg.BucketName, err)
 		errMsg := err.Error()
 		if strings.Contains(errMsg, "403") {
-			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "认证失败，请检查 Secret ID / Secret Key 是否正确"}})
+			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "认证失败，请检查 Secret ID / Secret Key 是否正确")}})
 			return
 		}
 		if strings.Contains(errMsg, "404") || strings.Contains(errMsg, "NoSuchBucket") {
-			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: fmt.Sprintf("Bucket「%s」不存在，请检查名称和 Region", cfg.BucketName)}})
+			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, fmt.Sprintf("Bucket「%s」不存在，请检查名称和 Region", cfg.BucketName))}})
 			return
 		}
 		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: sanitizeStorageCheckError(err)}})
 		return
 	}
-	c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: true, Message: fmt.Sprintf("连接成功，Bucket「%s」已确认存在", cfg.BucketName)}})
+	c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: true, Message: i18n.Localize(lctx, fmt.Sprintf("连接成功，Bucket「%s」已确认存在", cfg.BucketName))}})
 }
 
 func (h *SystemHandler) checkTOS(c *gin.Context, ctx context.Context, cfg *types.TOSEngineConfig) {
+	lctx := c.Request.Context()
 	if cfg == nil {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "未提供 TOS 配置"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "未提供 TOS 配置")}})
 		return
 	}
 	if cfg.Endpoint == "" || cfg.Region == "" || cfg.AccessKey == "" || cfg.SecretKey == "" || cfg.BucketName == "" {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "Endpoint、Region、Access Key、Secret Key、Bucket 名称不能为空"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "Endpoint、Region、Access Key、Secret Key、Bucket 名称不能为空")}})
 		return
 	}
 
 	if blocked, reason := isBlockedStorageEndpoint(cfg.Endpoint); blocked {
 		logger.Warnf(ctx, "Storage check: TOS endpoint blocked by SSRF protection, endpoint: %s", cfg.Endpoint)
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: reason}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, reason)}})
 		return
 	}
 
@@ -1134,37 +1139,38 @@ func (h *SystemHandler) checkTOS(c *gin.Context, ctx context.Context, cfg *types
 		logger.Errorf(ctx, "Storage check: TOS connectivity failed, bucket: %s, error: %v", cfg.BucketName, err)
 		errMsg := err.Error()
 		if strings.Contains(errMsg, "403") {
-			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "认证失败，请检查 Access Key / Secret Key 是否正确"}})
+			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "认证失败，请检查 Access Key / Secret Key 是否正确")}})
 			return
 		}
 		if strings.Contains(errMsg, "404") {
-			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: fmt.Sprintf("Bucket「%s」不存在，请检查名称和 Region", cfg.BucketName)}})
+			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, fmt.Sprintf("Bucket「%s」不存在，请检查名称和 Region", cfg.BucketName))}})
 			return
 		}
 		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: sanitizeStorageCheckError(err)}})
 		return
 	}
-	c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: true, Message: fmt.Sprintf("连接成功，Bucket「%s」已确认存在", cfg.BucketName)}})
+	c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: true, Message: i18n.Localize(lctx, fmt.Sprintf("连接成功，Bucket「%s」已确认存在", cfg.BucketName))}})
 }
 
 func (h *SystemHandler) checkS3(c *gin.Context, ctx context.Context, cfg *types.S3EngineConfig) {
+	lctx := c.Request.Context()
 	if cfg == nil {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "未提供 S3 配置"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "未提供 S3 配置")}})
 		return
 	}
 	if cfg.Region == "" || cfg.BucketName == "" {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "Region、Bucket 名称不能为空"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "Region、Bucket 名称不能为空")}})
 		return
 	}
 	if (cfg.AccessKey == "") != (cfg.SecretKey == "") {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "Access Key 与 Secret Key 必须同时填写或同时留空（使用 AWS 默认凭证链）"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "Access Key 与 Secret Key 必须同时填写或同时留空（使用 AWS 默认凭证链）")}})
 		return
 	}
 
 	if cfg.Endpoint != "" {
 		if blocked, reason := isBlockedStorageEndpoint(cfg.Endpoint); blocked {
 			logger.Warnf(ctx, "Storage check: S3 endpoint blocked by SSRF protection, endpoint: %s", cfg.Endpoint)
-			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: reason}})
+			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, reason)}})
 			return
 		}
 	}
@@ -1174,28 +1180,29 @@ func (h *SystemHandler) checkS3(c *gin.Context, ctx context.Context, cfg *types.
 		logger.Errorf(ctx, "Storage check: S3 connectivity failed, bucket: %s, error: %v", cfg.BucketName, err)
 		errMsg := err.Error()
 		if strings.Contains(errMsg, "403") {
-			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "认证失败，请检查静态密钥或 AWS IAM Role / 默认凭证链权限"}})
+			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "认证失败，请检查静态密钥或 AWS IAM Role / 默认凭证链权限")}})
 			return
 		}
 		if strings.Contains(errMsg, "404") || strings.Contains(errMsg, "NotFound") {
-			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: fmt.Sprintf("Bucket「%s」不存在，请检查名称和 Region", cfg.BucketName)}})
+			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, fmt.Sprintf("Bucket「%s」不存在，请检查名称和 Region", cfg.BucketName))}})
 			return
 		}
 		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: sanitizeStorageCheckError(err)}})
 		return
 	}
-	c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: true, Message: fmt.Sprintf("连接成功，Bucket「%s」已确认存在", cfg.BucketName)}})
+	c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: true, Message: i18n.Localize(lctx, fmt.Sprintf("连接成功，Bucket「%s」已确认存在", cfg.BucketName))}})
 }
 
 func (h *SystemHandler) checkOSS(c *gin.Context, ctx context.Context, cfg *types.OSSEngineConfig) {
+	lctx := c.Request.Context()
 	if cfg == nil {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "未提供 OSS 配置"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "未提供 OSS 配置")}})
 		return
 	}
 
 	endpoint, accessKey, secretKey := cfg.Endpoint, cfg.AccessKey, cfg.SecretKey
 	if endpoint == "" || accessKey == "" || secretKey == "" || cfg.BucketName == "" {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "Endpoint、Access Key、Secret Key、Bucket Name 不能为空"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "Endpoint、Access Key、Secret Key、Bucket Name 不能为空")}})
 		return
 	}
 
@@ -1203,15 +1210,15 @@ func (h *SystemHandler) checkOSS(c *gin.Context, ctx context.Context, cfg *types
 	ssrfEndpoint := strings.TrimPrefix(strings.TrimPrefix(endpoint, "https://"), "http://")
 	if blocked, reason := isBlockedStorageEndpoint(ssrfEndpoint); blocked {
 		logger.Warnf(ctx, "Storage check: OSS endpoint blocked by SSRF protection, endpoint: %s", endpoint)
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: reason}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, reason)}})
 		return
 	}
 	if !ossFieldPattern.MatchString(cfg.Region) {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "Region 格式不正确，仅允许字母、数字、点、连字符"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "Region 格式不正确，仅允许字母、数字、点、连字符")}})
 		return
 	}
 	if !ossFieldPattern.MatchString(cfg.BucketName) {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "Bucket 名称格式不正确，仅允许字母、数字、点、连字符"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "Bucket 名称格式不正确，仅允许字母、数字、点、连字符")}})
 		return
 	}
 
@@ -1220,37 +1227,38 @@ func (h *SystemHandler) checkOSS(c *gin.Context, ctx context.Context, cfg *types
 		errMsg := err.Error()
 		if strings.Contains(errMsg, "403") || strings.Contains(errMsg, "AccessDenied") {
 			logger.Errorf(ctx, "Storage check: OSS auth failed, endpoint: %s, bucket: %s", endpoint, cfg.BucketName)
-			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "认证失败，请检查 Access Key / Secret Key 是否正确"}})
+			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "认证失败，请检查 Access Key / Secret Key 是否正确")}})
 			return
 		}
 		if strings.Contains(errMsg, "404") || strings.Contains(errMsg, "NoSuchBucket") {
 			logger.Errorf(ctx, "Storage check: OSS bucket not found, bucket: %s", cfg.BucketName)
-			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: fmt.Sprintf("Bucket「%s」不存在", cfg.BucketName)}})
+			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, fmt.Sprintf("Bucket「%s」不存在", cfg.BucketName))}})
 			return
 		}
 		logger.Errorf(ctx, "Storage check: OSS connectivity failed, endpoint: %s, bucket: %s, error: %v", endpoint, cfg.BucketName, err)
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: fmt.Sprintf("OSS 连通性检测失败: %s", sanitizeStorageCheckError(err))}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, fmt.Sprintf("OSS 连通性检测失败: %s", sanitizeStorageCheckError(err)))}})
 		return
 	}
 
-	c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: true, Message: fmt.Sprintf("连接成功，Bucket「%s」已确认存在", cfg.BucketName)}})
+	c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: true, Message: i18n.Localize(lctx, fmt.Sprintf("连接成功，Bucket「%s」已确认存在", cfg.BucketName))}})
 }
 
 func (h *SystemHandler) checkKS3(c *gin.Context, ctx context.Context, cfg *types.KS3EngineConfig) {
+	lctx := c.Request.Context()
 	if cfg == nil {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "未提供 KS3 配置"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "未提供 KS3 配置")}})
 		return
 	}
 
 	endpoint, region, accessKey, secretKey := cfg.Endpoint, cfg.Region, cfg.AccessKey, cfg.SecretKey
 	if endpoint == "" || region == "" || accessKey == "" || secretKey == "" || cfg.BucketName == "" {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "Endpoint、Region、Access Key、Secret Key、Bucket 名称不能为空"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "Endpoint、Region、Access Key、Secret Key、Bucket 名称不能为空")}})
 		return
 	}
 
 	if blocked, reason := isBlockedStorageEndpoint(endpoint); blocked {
 		logger.Warnf(ctx, "Storage check: KS3 endpoint blocked by SSRF protection, endpoint: %s", endpoint)
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: reason}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, reason)}})
 		return
 	}
 
@@ -1259,44 +1267,45 @@ func (h *SystemHandler) checkKS3(c *gin.Context, ctx context.Context, cfg *types
 		logger.Errorf(ctx, "Storage check: KS3 connectivity failed, bucket: %s, error: %v", cfg.BucketName, err)
 		errMsg := err.Error()
 		if strings.Contains(errMsg, "403") || strings.Contains(errMsg, "AccessDenied") {
-			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "认证失败，请检查 Access Key / Secret Key 是否正确"}})
+			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "认证失败，请检查 Access Key / Secret Key 是否正确")}})
 			return
 		}
 		if strings.Contains(errMsg, "404") || strings.Contains(errMsg, "NoSuchBucket") {
-			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: fmt.Sprintf("Bucket「%s」不存在，请检查名称和 Region", cfg.BucketName)}})
+			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, fmt.Sprintf("Bucket「%s」不存在，请检查名称和 Region", cfg.BucketName))}})
 			return
 		}
 		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: sanitizeStorageCheckError(err)}})
 		return
 	}
-	c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: true, Message: fmt.Sprintf("连接成功，Bucket「%s」已确认存在", cfg.BucketName)}})
+	c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: true, Message: i18n.Localize(lctx, fmt.Sprintf("连接成功，Bucket「%s」已确认存在", cfg.BucketName))}})
 }
 
 func (h *SystemHandler) checkOBS(c *gin.Context, ctx context.Context, cfg *types.OBSEngineConfig) {
+	lctx := c.Request.Context()
 	if cfg == nil {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "未提供 OBS 配置"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "未提供 OBS 配置")}})
 		return
 	}
 
 	endpoint, region, accessKey, secretKey := cfg.Endpoint, cfg.Region, cfg.AccessKey, cfg.SecretKey
 	if endpoint == "" || region == "" || accessKey == "" || secretKey == "" || cfg.BucketName == "" {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "Endpoint、Region、Access Key、Secret Key、Bucket 名称不能为空"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "Endpoint、Region、Access Key、Secret Key、Bucket 名称不能为空")}})
 		return
 	}
 
 	ssrfEndpoint := strings.TrimPrefix(strings.TrimPrefix(endpoint, "https://"), "http://")
 	if blocked, reason := isBlockedStorageEndpoint(ssrfEndpoint); blocked {
 		logger.Warnf(ctx, "Storage check: OBS endpoint blocked by SSRF protection, endpoint: %s", endpoint)
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: reason}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, reason)}})
 		return
 	}
 
 	if !ossFieldPattern.MatchString(cfg.Region) {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "Region 格式不正确，仅允许字母、数字、点、连字符"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "Region 格式不正确，仅允许字母、数字、点、连字符")}})
 		return
 	}
 	if !ossFieldPattern.MatchString(cfg.BucketName) {
-		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "Bucket 名称格式不正确，仅允许字母、数字、点、连字符"}})
+		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "Bucket 名称格式不正确，仅允许字母、数字、点、连字符")}})
 		return
 	}
 
@@ -1305,17 +1314,17 @@ func (h *SystemHandler) checkOBS(c *gin.Context, ctx context.Context, cfg *types
 		logger.Errorf(ctx, "Storage check: OBS connectivity failed, bucket: %s, error: %v", cfg.BucketName, err)
 		errMsg := err.Error()
 		if strings.Contains(errMsg, "403") || strings.Contains(errMsg, "AccessDenied") {
-			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: "认证失败，请检查 Access Key / Secret Key 是否正确"}})
+			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, "认证失败，请检查 Access Key / Secret Key 是否正确")}})
 			return
 		}
 		if strings.Contains(errMsg, "404") || strings.Contains(errMsg, "NoSuchBucket") {
-			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: fmt.Sprintf("Bucket「%s」不存在，请检查名称和 Region", cfg.BucketName)}})
+			c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: i18n.Localize(lctx, fmt.Sprintf("Bucket「%s」不存在，请检查名称和 Region", cfg.BucketName))}})
 			return
 		}
 		c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: false, Message: sanitizeStorageCheckError(err)}})
 		return
 	}
-	c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: true, Message: fmt.Sprintf("连接成功，Bucket「%s」已确认存在", cfg.BucketName)}})
+	c.JSON(200, gin.H{"code": 0, "data": StorageCheckResponse{OK: true, Message: i18n.Localize(lctx, fmt.Sprintf("连接成功，Bucket「%s」已确认存在", cfg.BucketName))}})
 }
 
 func (h *SystemHandler) ResolveDocumentReader(ctx context.Context, addr string) interfaces.DocumentReader {

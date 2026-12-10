@@ -16,6 +16,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -363,7 +364,7 @@ func (h *OpenAIChatHandler) ChatCompletions(c *gin.Context) {
 	go h.recordUsage(apiKeyID, tenantID, agentID, sessionID, reqID, inTok, outTok, isEstimated, durationMs, err)
 
 	if err != nil {
-		code, errType, pubMsg := classifyOpenAIError(agentID, err)
+		code, errType, pubMsg := classifyOpenAIError(ctx, agentID, err)
 		if code >= http.StatusInternalServerError {
 			logger.Errorf(ctx, "S3 OpenAI chat error: %v", err)
 		}
@@ -548,7 +549,7 @@ func (h *OpenAIChatHandler) handleStreamingCompletion(
 	go h.recordUsage(apiKeyID, tenantID, agentID, sessionID, reqID, inTok, outTok, isEstimated, durationMs, err)
 
 	if err != nil {
-		code, errType, pubMsg := classifyOpenAIError(agentID, err)
+		code, errType, pubMsg := classifyOpenAIError(ctx, agentID, err)
 		writeMu.Lock()
 		alreadySentHeaders := headersSent
 		writeMu.Unlock()
@@ -699,20 +700,21 @@ func extractOpenAIRequestID(c *gin.Context, fallback string) string {
 	return fallback
 }
 
-func classifyOpenAIError(agentID string, err error) (int, string, string) {
+func classifyOpenAIError(ctx context.Context, agentID string, err error) (int, string, string) {
 	if errors.Is(err, service.ErrOpenAIAgentNotFound) {
 		return http.StatusNotFound, "invalid_request_error", fmt.Sprintf("agent %q not found", agentID)
 	}
 	if appErr, ok := apperrors.IsAppError(err); ok {
 		code := appErr.HTTPCode
+		msg := i18n.Localize(ctx, appErr.Message)
 		if code == http.StatusForbidden {
-			return http.StatusForbidden, "content_filter_error", appErr.Message
+			return http.StatusForbidden, "content_filter_error", msg
 		}
 		if code == http.StatusTooManyRequests {
-			return http.StatusTooManyRequests, "rate_limit_error", appErr.Message
+			return http.StatusTooManyRequests, "rate_limit_error", msg
 		}
 		if code >= 400 && code < 500 {
-			return code, "invalid_request_error", appErr.Message
+			return code, "invalid_request_error", msg
 		}
 	}
 	return http.StatusInternalServerError, "server_error", "internal server error"
@@ -873,18 +875,19 @@ func (h *OpenAIChatHandler) AgentAPIReference(c *gin.Context) {
 	}
 	baseURL := fmt.Sprintf("%s://%s", scheme, host)
 	modelID := "agent-" + agentDef.ID
+	demoMsg := i18n.Localize(c.Request.Context(), "你好，请介绍你的能力")
 
 	curlExample := fmt.Sprintf(
-		"curl -X POST %s/v1/chat/completions \\\n  -H \"Authorization: Bearer sk-YOUR_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"model\": %q, \"messages\": [{\"role\": \"user\", \"content\": \"你好，请介绍你的能力\"}], \"stream\": false}'",
-		baseURL, modelID,
+		"curl -X POST %s/v1/chat/completions \\\n  -H \"Authorization: Bearer sk-YOUR_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"model\": %q, \"messages\": [{\"role\": \"user\", \"content\": \"%s\"}], \"stream\": false}'",
+		baseURL, modelID, demoMsg,
 	)
 	streamCurlExample := fmt.Sprintf(
-		"curl -N -X POST %s/v1/chat/completions \\\n  -H \"Authorization: Bearer sk-YOUR_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"model\": %q, \"messages\": [{\"role\": \"user\", \"content\": \"你好，请介绍你的能力\"}], \"stream\": true}'",
-		baseURL, modelID,
+		"curl -N -X POST %s/v1/chat/completions \\\n  -H \"Authorization: Bearer sk-YOUR_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"model\": %q, \"messages\": [{\"role\": \"user\", \"content\": \"%s\"}], \"stream\": true}'",
+		baseURL, modelID, demoMsg,
 	)
 	pythonExample := fmt.Sprintf(
-		"from openai import OpenAI\n\nclient = OpenAI(\n    api_key=\"sk-YOUR_API_KEY\",\n    base_url=%q,\n)\nresp = client.chat.completions.create(\n    model=%q,\n    messages=[{\"role\": \"user\", \"content\": \"你好，请介绍你的能力\"}],\n    stream=False,\n)\nprint(resp.choices[0].message.content)",
-		baseURL+"/v1", modelID,
+		"from openai import OpenAI\n\nclient = OpenAI(\n    api_key=\"sk-YOUR_API_KEY\",\n    base_url=%q,\n)\nresp = client.chat.completions.create(\n    model=%q,\n    messages=[{\"role\": \"user\", \"content\": \"%s\"}],\n    stream=False,\n)\nprint(resp.choices[0].message.content)",
+		baseURL+"/v1", modelID, demoMsg,
 	)
 
 	c.JSON(http.StatusOK, gin.H{
@@ -898,8 +901,8 @@ func (h *OpenAIChatHandler) AgentAPIReference(c *gin.Context) {
 			"endpoint":        baseURL + "/v1/chat/completions",
 			"models_endpoint": baseURL + "/v1/models",
 			"api_v1_endpoint": baseURL + "/api/v1/chat/completions",
-			"authentication":  "Authorization: Bearer <tenant_api_key>（需具备 chat 能力或全权访问，且允许访问该智能体）",
-			"rate_limit":      "按 API Key 滑动窗口限流（默认 60 次/分钟，超限返回 HTTP 429 与 Retry-After）",
+			"authentication":  i18n.Localize(c.Request.Context(), "Authorization: Bearer <tenant_api_key>（需具备 chat 能力或全权访问，且允许访问该智能体）"),
+			"rate_limit":      i18n.Localize(c.Request.Context(), "按 API Key 滑动窗口限流（默认 60 次/分钟，超限返回 HTTP 429 与 Retry-After）"),
 			"supports_stream": true,
 			"curl_example":    curlExample,
 			"stream_example":  streamCurlExample,

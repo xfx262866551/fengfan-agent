@@ -6,6 +6,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 )
@@ -56,7 +57,7 @@ func (h *ExternalDataSourceHandler) SeedDemoERPDataCenter(c *gin.Context) {
 			if status == 0 {
 				status = http.StatusInternalServerError
 			}
-			c.JSON(status, gin.H{"success": false, "error": appErr.Message})
+			c.JSON(status, gin.H{"success": false, "error": i18n.Localize(c.Request.Context(), appErr.Message)})
 			return
 		}
 		writeExternalDSError(c, err)

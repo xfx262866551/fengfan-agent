@@ -7,6 +7,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -277,10 +278,10 @@ func writeMCPEndpointMgmtError(c *gin.Context, err error) {
 		if errors.As(err, &appErr) {
 			switch appErr.Code {
 			case apperrors.ErrNotFound:
-				c.JSON(http.StatusNotFound, gin.H{"error": appErr.Message})
+				c.JSON(http.StatusNotFound, gin.H{"error": i18n.Localize(c.Request.Context(), appErr.Message)})
 				return
 			case apperrors.ErrBadRequest, apperrors.ErrValidation:
-				c.JSON(http.StatusBadRequest, gin.H{"error": appErr.Message})
+				c.JSON(http.StatusBadRequest, gin.H{"error": i18n.Localize(c.Request.Context(), appErr.Message)})
 				return
 			}
 		}

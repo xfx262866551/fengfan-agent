@@ -8,6 +8,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -184,7 +185,7 @@ func (h *OperationsStatsHandler) GetDepartmentStats(c *gin.Context) {
 		scope, err := h.ops.ResolveScope(ctx, &tc)
 		if err != nil {
 			h.ops.EmitAccessDeniedAudit(ctx, "operations_departments", c.FullPath())
-			c.JSON(403, apperrors.NewForbiddenError("无权查看部门运营统计"))
+			c.JSON(403, apperrors.NewForbiddenError(i18n.Localize(ctx, "无权查看部门运营统计")))
 			return
 		}
 		var report *service.DepartmentUsageReport

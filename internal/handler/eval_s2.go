@@ -9,6 +9,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
@@ -137,7 +138,7 @@ func (h *EvalHandler) TriggerDeepRun(c *gin.Context) {
 				if code == 0 {
 					code = http.StatusBadRequest
 				}
-				c.JSON(code, gin.H{"success": false, "error": appErr.Message})
+				c.JSON(code, gin.H{"success": false, "error": i18n.Localize(ctx, appErr.Message)})
 				return
 			}
 			if errors.Is(err, repository.ErrEvalDeepRunRunning) {
@@ -158,7 +159,7 @@ func (h *EvalHandler) TriggerDeepRun(c *gin.Context) {
 			if code == 0 {
 				code = http.StatusBadRequest
 			}
-			c.JSON(code, gin.H{"success": false, "error": appErr.Message})
+			c.JSON(code, gin.H{"success": false, "error": i18n.Localize(ctx, appErr.Message)})
 			return
 		}
 		if errors.Is(err, repository.ErrEvalDeepRunRunning) {

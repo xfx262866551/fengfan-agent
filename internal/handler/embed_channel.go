@@ -15,6 +15,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/embedpolicy"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/handler/session"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/storageurl"
@@ -872,7 +873,7 @@ func writeEmbedMgmtError(c *gin.Context, err error) {
 	default:
 		var appErr *apperrors.AppError
 		if errors.As(err, &appErr) && appErr.Code == apperrors.ErrNotFound {
-			c.JSON(http.StatusNotFound, gin.H{"error": appErr.Message})
+			c.JSON(http.StatusNotFound, gin.H{"error": i18n.Localize(c.Request.Context(), appErr.Message)})
 			return
 		}
 		logger.Error(c.Request.Context(), "embed channel management failed", err)

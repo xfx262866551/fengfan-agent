@@ -6,6 +6,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 )
@@ -25,7 +26,7 @@ func writeBudgetQuotaError(c *gin.Context, appErr *apperrors.AppError) {
 		"success": false,
 		"error": gin.H{
 			"code":    appErr.Code,
-			"message": appErr.Message,
+			"message": i18n.Localize(c.Request.Context(), appErr.Message),
 			"details": appErr.Details,
 		},
 	})

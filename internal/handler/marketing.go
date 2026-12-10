@@ -8,6 +8,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	werrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/i18n"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 )
@@ -52,7 +53,7 @@ func (h *MarketingHandler) checkBudget(c *gin.Context) (bool, func()) {
 	if dec.Blocked {
 		dec.ReleaseInflight()
 		appErr := werrors.NewTooManyRequestsError(dec.Message)
-		c.JSON(appErr.HTTPCode, gin.H{"success": false, "error": appErr.Message})
+		c.JSON(appErr.HTTPCode, gin.H{"success": false, "error": i18n.Localize(c.Request.Context(), appErr.Message)})
 		c.Abort()
 		return true, nil
 	}
@@ -164,7 +165,7 @@ func (h *MarketingHandler) GenerateImage(c *gin.Context) {
 func writeMarketingError(c *gin.Context, err error) {
 	var appErr *werrors.AppError
 	if errors.As(err, &appErr) && appErr != nil && appErr.HTTPCode > 0 {
-		c.JSON(appErr.HTTPCode, gin.H{"success": false, "error": appErr.Message})
+		c.JSON(appErr.HTTPCode, gin.H{"success": false, "error": i18n.Localize(c.Request.Context(), appErr.Message)})
 		return
 	}
 	switch {
