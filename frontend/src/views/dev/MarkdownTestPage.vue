@@ -145,6 +145,17 @@ import {
 
 ensureMermaidInitialized();
 
+const { t } = useI18n();
+
+// Shimmer demo labels. Dev-only page: reuse the existing ragPipeline strings
+// for the two states that have keys, and keep a plain literal for "generating"
+// (no equivalent catalog entry exists; a dev page does not need one).
+const shimmerLabels = computed(() => ({
+  searching: t('agentStream.ragPipeline.searching'),
+  generating: '正在生成回答…',
+  done: t('agentStream.ragPipeline.searchDone'),
+}));
+
 const mermaidRenderer = createChatMarkdownRenderer({
   codeRenderer: createMermaidCodeRenderer('mermaid-test'),
 });
