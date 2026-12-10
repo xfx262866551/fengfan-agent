@@ -40,8 +40,20 @@ func TestSanitizeBody(t *testing.T) {
 		},
 		{
 			name: "secretKey camelCase",
+			// accessKeyId is the credential pair of secretKey on every cloud
+			// storage backend (S3/COS/TOS/OSS/OBS/MinIO). It identifies the key
+			// and was previously left in the clear; it must be masked too.
 			in:   `{"secretKey":"abc","accessKeyId":"id"}`,
-			want: `{"secretKey":"***","accessKeyId":"id"}`,
+			want: `{"secretKey":"***","accessKeyId":"***"}`,
+		},
+		{
+			name: "cloud storage and IM credential field names",
+			in: `{"access_key_id":"a","secret_access_key":"b","secret_id":"c",` +
+				`"app_secret":"d","encoding_aes_key":"e","tenant_access_token":"f",` +
+				`"webhook_secret":"g","name":"keep-me","enabled":true}`,
+			want: `{"access_key_id":"***","secret_access_key":"***","secret_id":"***",` +
+				`"app_secret":"***","encoding_aes_key":"***","tenant_access_token":"***",` +
+				`"webhook_secret":"***","name":"keep-me","enabled":true}`,
 		},
 		{
 			name: "refreshToken / accessToken camelCase",

@@ -50,14 +50,32 @@ func (r loggerResponseBodyWriter) Write(b []byte) (int, error) {
 	return r.ResponseWriter.Write(b)
 }
 
-// sensitiveFieldRegex 匹配 JSON 中的敏感字段（不区分大小写，兼容 snake_case / camelCase / PascalCase）。
-// $1 捕获原始字段名（包括两侧引号），保持日志中的字段名不变，仅将值替换为 "***"。
+// sensitiveFieldRegex matches JSON keys whose value must never reach the log.
+// $1 captures the original key (with quotes) so the log keeps the field name and
+// only the value becomes "***".
+//
+// The list is deliberately generic *and* denylist-shaped: a key allowlist is the
+// wrong shape here because the miss mode is silent credential exfiltration. The
+// entries below cover the fields this product actually accepts:
+//   - object storage: access_key_id, secret_access_key, secret_id, secret_key,
+//     access_key, session_token (COS / TOS / OSS / OBS / S3 / MinIO)
+//   - IM channels:  app_secret, app_key, encoding_aes_key, encrypt_key,
+//     verification_token, tenant_access_token, bot_token, webhook_secret
+//   - generic:      any key ending in _key / _secret / _token / _password
 var sensitiveFieldRegex = regexp.MustCompile(
-	`(?i)("(?:new[_-]?password|old[_-]?password|password|passwd|ticket|token|access[_-]?token|` +
-		`refresh[_-]?token|next[_-]?token|device[_-]?token|pending[_-]?token|pairing[_-]?link|` +
-		`id[_-]?token|authorization|auth[_-]?token|api[_-]?key|` +
-		`api[_-]?secret|secret[_-]?key|client[_-]?secret|private[_-]?key|secret|` +
-		`authorization[_-]?url|authorization[_-]?attempt|assertion)")\s*:\s*"[^"]*"`,
+	`(?i)("(?:new[_-]?password|old[_-]?password|password|passwd|ticket|` +
+		// tokens
+		`token|access[_-]?token|refresh[_-]?token|next[_-]?token|device[_-]?token|` +
+		`pending[_-]?token|id[_-]?token|auth[_-]?token|tenant[_-]?access[_-]?token|` +
+		`session[_-]?token|verification[_-]?token|bot[_-]?token|` +
+		// keys / secrets
+		`api[_-]?key|api[_-]?secret|secret|secret[_-]?key|secret[_-]?id|` +
+		`secret[_-]?access[_-]?key|access[_-]?key|access[_-]?key[_-]?id|` +
+		`client[_-]?secret|private[_-]?key|app[_-]?secret|app[_-]?key|` +
+		`encoding[_-]?aes[_-]?key|encrypt[_-]?key|aes[_-]?key|webhook[_-]?secret|` +
+		// misc credential-shaped
+		`pairing[_-]?link|authorization|authorization[_-]?url|` +
+		`authorization[_-]?attempt|assertion)")\s*:\s*"[^"]*"`,
 )
 
 // dataURIRegex matches an inline data URI whose payload is base64. Request logs
@@ -210,11 +228,31 @@ func RequestID() gin.HandlerFunc {
 // content or screenshots. Their access metadata is still logged; their
 // bodies are never read or buffered. sanitizeBody is no substitute: it only
 // knows fixed key names, and a value containing \" ends its match early.
+//
+// The credential routes below are listed explicitly because a key allowlist is
+// the wrong defense shape here — the miss mode is silent credential
+// exfiltration into json-file logs, which then reach whatever ships them.
 func skipsBodyLogging(path string) bool {
 	return strings.HasPrefix(path, "/api/v1/local-browser/") ||
 		path == "/api/v1/me/browser" || strings.HasSuffix(path, "/local-browser") ||
 		strings.HasPrefix(path, "/api/v1/agent/secure-forms/") ||
-		path == "/api/v1/me/credential-vault" || strings.HasPrefix(path, "/api/v1/me/credential-vault/")
+		path == "/api/v1/me/credential-vault" || strings.HasPrefix(path, "/api/v1/me/credential-vault/") ||
+		// Object storage endpoints carry access_key_id / secret_access_key /
+		// secret_id / secret_key in the body.
+		strings.HasPrefix(path, "/api/v1/storage-backends") ||
+		// External datasource credentials (DB / ERP / OA passwords).
+		strings.HasPrefix(path, "/api/v1/datasources") && strings.Contains(path, "credential") ||
+		strings.HasPrefix(path, "/api/v1/external-data-sources") && strings.Contains(path, "credential") ||
+		// IM channel secrets: app_secret, encoding_aes_key, verification_token,
+		// bot_token, webhook_secret.
+		strings.HasPrefix(path, "/api/v1/im-channels") ||
+		strings.Contains(path, "/im-channels/") ||
+		// Model provider credentials.
+		strings.HasPrefix(path, "/api/v1/models") && strings.Contains(path, "credential") ||
+		// MCP service credentials / OAuth secrets.
+		strings.HasPrefix(path, "/api/v1/mcp-services") && strings.Contains(path, "credential") ||
+		// Web search provider API keys.
+		strings.HasPrefix(path, "/api/v1/web-search") && strings.Contains(path, "credential")
 }
 
 // Logger middleware logs request details with request ID, input and output

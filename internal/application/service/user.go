@@ -157,6 +157,21 @@ func ValidateProductionSecrets(ginMode, rawJWTSecret, rawAESKey string) error {
 	); err != nil {
 		return err
 	}
+	// DB / Redis / Neo4j sit on the network, so a published example password is a
+	// live credential, not just a hygiene problem. .env.example ships
+	// `postgres123!@#` and `redis123!@#`, and start_all.sh copies that file
+	// verbatim — a first-run production deploy would authenticate with a password
+	// printed in a public repo. Nothing downstream caught it: neither password was
+	// validated anywhere, and prod-preflight.sh is not wired into any deploy path.
+	if err := ValidateProductionDatastoreSecrets(
+		ginMode,
+		os.Getenv("DB_PASSWORD"),
+		os.Getenv("REDIS_PASSWORD"),
+		os.Getenv("NEO4J_PASSWORD"),
+		os.Getenv("NEO4J_AUTH"),
+	); err != nil {
+		return err
+	}
 	activeRole := appruntime.ActiveProcessRole()
 	effectiveRole := string(activeRole)
 	if activeRole == "" || activeRole == appruntime.RoleAll {
@@ -228,6 +243,55 @@ func isWeakInternalToken(raw string) bool {
 		strings.Contains(lower, "your-secret") ||
 		strings.Contains(lower, "your-token") ||
 		strings.Contains(lower, "replace-me")
+}
+
+// ValidateProductionDatastoreSecrets 校验生产模式（GIN_MODE=release）下数据库与缓存的凭据强度。
+//
+// 为什么需要它：.env.example 里 DB_PASSWORD=postgres123!@#、REDIS_PASSWORD=redis123!@#，
+// 而 scripts/start_all.sh 会把 .env.example 原样复制成 .env。也就是说，一次「照文档
+// 首次部署」就会用公开仓库里印着的口令连库。此前没有任何一层拦住它——ValidateProductionSecrets
+// 只查 JWT/AES/MinIO，prod-preflight.sh 也没接进任何部署路径。
+//
+// 判定口径：空值、或在公开模板/常见占位里出现过的值，一律拒绝。
+func ValidateProductionDatastoreSecrets(ginMode, dbPassword, redisPassword, neo4jPassword, neo4jAuth string) error {
+	if !strings.EqualFold(strings.TrimSpace(ginMode), "release") {
+		return nil
+	}
+	if isPublishedOrWeakPassword(dbPassword) {
+		return errors.New("DB_PASSWORD must be set to a non-default value in production (GIN_MODE=release); the value shipped in .env.example is public")
+	}
+	if isPublishedOrWeakPassword(redisPassword) {
+		return errors.New("REDIS_PASSWORD must be set to a non-default value in production (GIN_MODE=release); the value shipped in .env.example is public")
+	}
+	// Neo4j is optional; only validate when it is configured. NEO4J_AUTH carries
+	// the "neo4j/<password>" form used by the compose file.
+	neo4jPW := strings.TrimSpace(neo4jPassword)
+	if neo4jPW == "" && strings.Contains(neo4jAuth, "/") {
+		_, neo4jPW, _ = strings.Cut(neo4jAuth, "/")
+	}
+	if strings.TrimSpace(neo4jAuth) != "" || neo4jPW != "" {
+		if isPublishedOrWeakPassword(neo4jPW) {
+			return errors.New("NEO4J_PASSWORD must be set to a non-default value in production (GIN_MODE=release)")
+		}
+	}
+	return nil
+}
+
+// isPublishedOrWeakPassword reports values that must never authenticate a
+// production datastore: empty, the literals published in .env.example and
+// docker-compose.yml, and the usual throwaway placeholders.
+func isPublishedOrWeakPassword(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return true
+	}
+	switch strings.ToLower(trimmed) {
+	case "postgres123!@#", "redis123!@#", // shipped in .env.example
+		"postgres", "redis", "password", "changeme", "change-me", // compose defaults
+		"minioadmin", "root", "admin", "123456", "000000":
+		return true
+	}
+	return false
 }
 
 // ValidateProductionStorageSecrets 校验生产模式对象存储凭据：

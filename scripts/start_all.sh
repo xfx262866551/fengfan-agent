@@ -153,7 +153,25 @@ check_env_file() {
     # 检查基础变量
     if [ -z "$DB_DRIVER" ]; then missing_vars+=("DB_DRIVER"); fi
     if [ -z "$STORAGE_TYPE" ]; then missing_vars+=("STORAGE_TYPE"); fi
-    
+
+    # .env.example 现在把 DB_PASSWORD / REDIS_PASSWORD 留空——历史上它们带着公开口令，
+    # 照文档「首次部署」就会用仓库里印着的密码连库。空值会让 postgres 容器直接起不来，
+    # 但报错不指向根因，所以这里提前拦下并给出生成命令。
+    local required_secrets=()
+    if [ -z "${DB_PASSWORD:-}" ]; then required_secrets+=("DB_PASSWORD"); fi
+    if [ -z "${REDIS_PASSWORD:-}" ]; then required_secrets+=("REDIS_PASSWORD"); fi
+    if [ -z "${JWT_SECRET:-}" ]; then required_secrets+=("JWT_SECRET"); fi
+    if [ -z "${SYSTEM_AES_KEY:-}" ]; then required_secrets+=("SYSTEM_AES_KEY"); fi
+
+    if [ ${#required_secrets[@]} -gt 0 ]; then
+        log_error "以下必填密钥为空：${required_secrets[*]}"
+        log_info "  请在 $PROJECT_ROOT/.env 中填入强密钥，例如："
+        log_info "    DB_PASSWORD / REDIS_PASSWORD : openssl rand -base64 24"
+        log_info "    JWT_SECRET                    : openssl rand -hex 32"
+        log_info "    SYSTEM_AES_KEY                : openssl rand -hex 16   # 必须恰好 32 字节"
+        return 1
+    fi
+
     return 0
 }
 
