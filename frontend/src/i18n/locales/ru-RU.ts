@@ -4291,88 +4291,6 @@ export default {
       test: 'Тест соединения'
     }
   },
-  conversationSettings: {
-    maxTokens: {
-      desc: 'Maximum number of tokens to generate in the response'
-    },
-    temperature: {
-      desc: 'Controls randomness in outputs. 0 is most deterministic; 1 is most random'
-    },
-    systemPrompt: {
-      desc: 'Системный промпт для обычного режима диалога'
-    },
-    contextTemplate: {
-      desc: 'Шаблон промпта для генерации ответов на основе результатов поиска в обычном режиме'
-    },
-    rerankModel: {
-      desc: 'Model for re-ranking search results (optional)'
-    },
-    chatModel: {
-      desc: 'Large language model used for summarization and abstract generation'
-    },
-    rewritePrompt: {
-      desc: 'System prompt used during query rewrite'
-    },
-    fallbackPrompt: {
-      desc: 'Prompt used when fallback strategy is "model"'
-    },
-    fallbackResponse: {
-      desc: 'Text returned when using the fixed fallback strategy'
-    },
-    fallbackStrategy: {
-      desc: 'How to respond when no relevant documents are found'
-    },
-    enableQueryExpansion: {
-      desc: 'При низкой выдаче обращаться к LLM для генерации дополнительных запросов (дороже и медленнее)'
-    },
-    enableRewrite: {
-      desc: 'Automatically rewrite multi-turn queries for better recall'
-    },
-    rerankThreshold: {
-      desc: 'Minimum score required after re-ranking'
-    },
-    rerankTopK: {
-      desc: 'Documents kept after re-ranking'
-    },
-    vectorThreshold: {
-      desc: 'Minimum similarity for vector retrieval'
-    },
-    keywordThreshold: {
-      desc: 'Minimum score for keyword retrieval'
-    },
-    embeddingTopK: {
-      desc: 'Number of documents kept after vector retrieval'
-    },
-    maxRounds: {
-      desc: 'Number of rounds kept for context and query rewrite'
-    },
-    models: {
-      chatGroupLabel: 'Thinking / Chat Models'
-    }
-  },
-  agentSettings: {
-    systemPrompt: {
-      desc: 'Настройте системный промпт Agent. Подстановки будут заменены во время выполнения.'
-    },
-    allowedTools: {
-      desc: 'Список инструментов, доступных Agent'
-    },
-    temperature: {
-      desc: 'Контролирует случайность ответа. 0 — детерминированно, 1 — максимально случайно'
-    },
-    rerankModel: {
-      desc: 'Повторная ранжировка результатов поиска и нормализация релевантности'
-    },
-    thinkingModel: {
-      desc: 'LLM для рассуждений и планирования'
-    },
-    maxIterations: {
-      desc: 'Ограничивает число шагов рассуждения за одну задачу. «Без ограничения» — цикл идёт, пока модель не остановится сама или вы не остановите её.'
-    },
-    modelRecommendation: {
-      title: 'Model Recommendation'
-    }
-  },
   upload: {
     uploadDocument: 'Загрузить документ',
     uploadFolder: 'Загрузить папку',
@@ -4759,24 +4677,6 @@ export default {
       refreshTokenFailed: 'Не удалось обновить токен',
       logoutFailed: 'Ошибка выхода',
       validateTokenFailed: 'Ошибка проверки токена'
-    }
-  },
-  mcp: {
-    testResult: {
-      title: 'Результат теста: {name}',
-      connectionSuccess: 'Соединение установлено',
-      connectionFailed: 'Соединение не удалось',
-      toolsTitle: 'Доступные инструменты',
-      resourcesTitle: 'Доступные ресурсы',
-      descriptionLabel: 'Описание',
-      schemaLabel: 'Структура параметров',
-      emptyDescription: 'Сервис не предоставил инструменты или ресурсы',
-      requireApproval: 'Требуется подтверждение',
-      requireApprovalTip: 'При включении агент ждёт подтверждения перед вызовом инструмента.',
-      approvalSaveFailed: 'Не удалось сохранить настройку',
-      toolEnabled: 'Включить инструмент',
-      toolEnabledTip: 'Если отключить, агент не увидит и не вызовет этот инструмент.',
-      toolEnabledSaveFailed: 'Не удалось сохранить настройку инструмента'
     }
   },
   system: {
@@ -6154,7 +6054,7 @@ export default {
       appendMode: 'Добавить',
       replaceMode: 'Заменить существующие записи',
       fileLabel: 'Выберите файл',
-      fileTip: 'Поддерживаются JSON / CSV / Excel. Заголовки CSV/Excel: 标签(必填), 问题(必填), 相似问题(选填-多个用##分隔), 反例问题(选填-多个用##分隔), 机器人回答(必填-多个用##分隔), 是否全部回复(选填-默认FALSE), 是否停用(选填-默认FALSE), 是否禁止被推荐(选填-默认False 可被推荐). Также поддерживаются старый заголовок «分类» и формат: standard_question, answers, similar_questions, negative_questions',
+      fileTip: 'Поддерживаются JSON / CSV / Excel. Заголовки CSV/Excel: Тег (обязательно), Вопрос (обязательно), Похожие вопросы (необязательно, разделяйте ##), Контрпримеры (необязательно, разделяйте ##), Ответы бота (обязательно, разделяйте ##), Отвечать на все (необязательно, по умолчанию FALSE), Отключён (необязательно, по умолчанию FALSE), Исключить из рекомендаций (необязательно, по умолчанию FALSE). Также поддерживаются устаревший заголовок «Категория» и формат: standard_question, answers, similar_questions, negative_questions',
       clickToUpload: 'Нажмите для загрузки файла',
       dragDropTip: 'или перетащите файл сюда',
       importButton: 'Импортировать FAQ',
@@ -7680,10 +7580,6 @@ export default {
     usernameRequired: 'Display name is required',
     passwordTooShort: 'Password must be at least 6 characters',
     passwordMismatch: 'Passwords do not match'
-  },
-  initialization: {
-    skip: 'Пропустить',
-    next: 'Далее'
   },
   graphSettings: {
     title: 'Настройки графа знаний',

@@ -92,17 +92,17 @@
       <div class="test-case shimmer-demo">
         <div class="action-card action-pending">
           <div class="action-title">
-            <span class="action-name">正在检索知识库…</span>
+            <span class="action-name">{{ shimmerLabels.searching }}</span>
           </div>
         </div>
         <div class="action-card action-pending">
           <div class="action-title">
-            <span class="action-name">正在生成回答…</span>
+            <span class="action-name">{{ shimmerLabels.generating }}</span>
           </div>
         </div>
         <div class="action-card">
           <div class="action-title">
-            <span class="action-name is-done">检索完成（静态对照）</span>
+            <span class="action-name is-done">{{ shimmerLabels.done }}</span>
           </div>
         </div>
       </div>
@@ -123,6 +123,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import 'katex/dist/katex.min.css';
 import { sanitizeMarkdownHTML } from '@/utils/security';
 import {

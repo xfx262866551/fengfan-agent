@@ -214,6 +214,7 @@ const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, str
     'embedPublish.originsHint': '填写允许嵌入的宿主网站来源（A），不是 {brand} 地址（B）。每行一个完整 Origin，如 https://shop.example.com；至少一项，支持 *.example.com 子域通配',
   },
   'zh-TW': {
+    'officeCollaboration.hud.title': '{brand}數位辦公室',
     'app.title': '{brand}',
     'app.description': '{brand}：大型語言模型驅動的企業知識問答、智慧代理與文件工作流平台。',
     'auth.productName': '{brand}',
@@ -268,6 +269,7 @@ const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, str
     'embedPublish.originsHint': '填寫允許內嵌的宿主網站來源（A），不是 {brand} 地址（B）。每行一個完整 Origin，如 https://shop.example.com；至少一項，支持 *.example.com 子域通配',
   },
   'en-US': {
+    'officeCollaboration.hud.title': '{brand} Digital Office',
     'app.title': '{brand}',
     'app.description': '{brand}: an LLM-powered enterprise platform for knowledge Q&A, agents and document workflows.',
     'auth.productName': '{brand}',
@@ -324,6 +326,7 @@ const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, str
     'embedPublish.originsHint': 'Enter the host websites allowed to embed this channel (A), not the {brand} address (B). One full origin per line, e.g. https://shop.example.com; at least one required. Supports *.example.com.',
   },
   'ja-JP': {
+    'officeCollaboration.hud.title': '{brand} デジタルオフィス',
     'app.title': '{brand}',
     'app.description':
       '{brand}：大規模言語モデルを活用した企業向けの知識问答、エージェント、ドキュメントワークフロープラットフォーム。',
@@ -380,6 +383,7 @@ const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, str
     'embedPublish.originsHint': '{brand} の URL（B）ではなく、埋め込みを許可するホストサイト（A）を入力します。1 行に 1 つの Origin（例: https://shop.example.com）。1 件以上必須。*.example.com に対応。',
   },
   'ko-KR': {
+    'officeCollaboration.hud.title': '{brand} 디지털 오피스',
     'app.title': '{brand}',
     'app.description': '{brand}: 대규모 언어 모델 기반의 기업 지식 Q&A, 에이전트, 문서 워크플로 플랫폼.',
     'auth.productName': '{brand}',
@@ -435,6 +439,7 @@ const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, str
     'embedPublish.originsHint': '{brand} 주소(B)가 아닌 임베드를 허용할 호스트 웹사이트(A)를 입력하세요. 한 줄에 하나의 Origin(예: https://shop.example.com), 최소 1개. *.example.com 지원.',
   },
   'ru-RU': {
+    'officeCollaboration.hud.title': 'Цифровой офис {brand}',
     'app.title': '{brand}',
     'app.description':
       '{brand}: корпоративная платформа на базе больших языковых моделей для вопросов и ответов по знаниям, агентов и документооборота.',

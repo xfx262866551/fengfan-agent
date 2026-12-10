@@ -221,7 +221,8 @@ import {
 import { previewChunking } from '@/api/chunker'
 import type { PreviewChunkingRequest, PreviewChunkingResponse, StrategyTier } from '@/types/chunker'
 import AssistantActionButton from '@/components/assistant/AssistantActionButton.vue'
-import { CHUNKING_SAMPLES, DEFAULT_SAMPLE_ID } from './chunkingSamples'
+import { DEFAULT_SAMPLE_ID } from './chunkingSamples'
+import { getChunkingSamples } from './chunkingSamplesI18n'
 
 interface Props {
   config: {
@@ -238,7 +239,7 @@ interface Props {
 }
 
 const props = defineProps<Props>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 // Mirrors handler.previewMaxChars on the backend. Keep in sync.
 const MAX_CHARS = 64 * 1024
@@ -271,7 +272,7 @@ const assistantPreviewSelection = computed(() => {
   }
 })
 
-const samples = CHUNKING_SAMPLES
+const samples = computed(() => getChunkingSamples(locale.value))
 
 // Auto-load the default preset the first time the user opens the drawer with
 // an empty textarea. We don't overwrite their input on subsequent opens, and
@@ -283,7 +284,7 @@ watch(open, (isOpen) => {
 })
 
 const loadSample = (id: string) => {
-  const preset = samples.find((s) => s.id === id)
+  const preset = samples.value.find((s) => s.id === id)
   if (!preset) return
   sample.value = preset.text
   // Clear any previous run so the user isn't looking at stale results

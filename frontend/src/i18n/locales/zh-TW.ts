@@ -4293,88 +4293,6 @@ export default {
       test: '測試連結'
     }
   },
-  conversationSettings: {
-    maxTokens: {
-      desc: '生成回答的最大Token數量'
-    },
-    temperature: {
-      desc: '控制模型輸出的隨機性，0最確定，1最隨機'
-    },
-    systemPrompt: {
-      desc: '用於普通模式對話的系統級Prompt'
-    },
-    contextTemplate: {
-      desc: '用於普通模式下基於檢索結果生成回答的Prompt模板'
-    },
-    rerankModel: {
-      desc: '用於搜尋結果重排序的模型（可選）'
-    },
-    chatModel: {
-      desc: '用於總結和摘要的大型語言模型'
-    },
-    rewritePrompt: {
-      desc: '控制問題改寫的系統提示語'
-    },
-    fallbackPrompt: {
-      desc: '當選擇模型兜底時使用的提示模板'
-    },
-    fallbackResponse: {
-      desc: '當兜底策略為固定回覆時返回的文字'
-    },
-    fallbackStrategy: {
-      desc: '檢索無結果時採用的處理方式'
-    },
-    enableQueryExpansion: {
-      desc: '召回不足時呼叫大型語言模型生成擴展查詢（增加時延與成本）'
-    },
-    enableRewrite: {
-      desc: '多輪對話自動改寫問題以獲得更優召回'
-    },
-    rerankThreshold: {
-      desc: '重排序階段的最低得分閾值'
-    },
-    rerankTopK: {
-      desc: '重排序後進入答案生成的文件數量'
-    },
-    vectorThreshold: {
-      desc: '向量召回的最低相似度閾值'
-    },
-    keywordThreshold: {
-      desc: '關鍵字檢索的最低得分閾值'
-    },
-    embeddingTopK: {
-      desc: '向量召回階段保留的文件數量'
-    },
-    maxRounds: {
-      desc: '用於多輪脈絡和問題改寫的歷史輪數'
-    },
-    models: {
-      chatGroupLabel: '思考 / 對話模型'
-    }
-  },
-  agentSettings: {
-    systemPrompt: {
-      desc: '設定 Agent 的系統提示語，支援預留位置模板。預留位置會在運行時自動取代為實際內容。'
-    },
-    allowedTools: {
-      desc: '當前 Agent 可使用的工具清單'
-    },
-    temperature: {
-      desc: '控制模型輸出的隨機性，0 最確定，1 最隨機'
-    },
-    rerankModel: {
-      desc: '搜尋結果重排序，統一不同來源的相關度分數'
-    },
-    thinkingModel: {
-      desc: '用於 Agent 推論和規劃的 LLM 模型'
-    },
-    maxIterations: {
-      desc: '限制 Agent 單次任務的推論步數。選「不限制」時會一直跑到模型自然結束或你手動停止。'
-    },
-    modelRecommendation: {
-      title: '模型推薦'
-    }
-  },
   upload: {
     uploadDocument: '上傳文件',
     uploadFolder: '上傳資料夾',
@@ -4761,24 +4679,6 @@ export default {
       refreshTokenFailed: '重新整理Token失敗',
       logoutFailed: '登出失敗',
       validateTokenFailed: 'Token驗證失敗'
-    }
-  },
-  mcp: {
-    testResult: {
-      title: '測試結果: {name}',
-      connectionSuccess: '連結成功',
-      connectionFailed: '連結失敗',
-      toolsTitle: '可用工具',
-      resourcesTitle: '可用資源',
-      descriptionLabel: '描述',
-      schemaLabel: '參數結構',
-      emptyDescription: '該服務未提供工具或資源',
-      requireApproval: '需人工審核',
-      requireApprovalTip: '開啟後，Agent 呼叫該工具前會暫停並等待確認，適用於可能改庫/刪檔案等高危操作',
-      approvalSaveFailed: '儲存審核設定失敗',
-      toolEnabled: '啟用工具',
-      toolEnabledTip: '關閉後，Agent 不會再看到或呼叫該工具',
-      toolEnabledSaveFailed: '儲存工具開關失敗'
     }
   },
   system: {
@@ -7679,10 +7579,6 @@ export default {
     usernameRequired: '請輸入姓名',
     passwordTooShort: '密碼至少 6 位',
     passwordMismatch: '兩次輸入的密碼不一致'
-  },
-  initialization: {
-    skip: '跳過',
-    next: '下一步'
   },
   graphSettings: {
     title: '知識圖譜設定',

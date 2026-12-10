@@ -1378,7 +1378,7 @@ export default {
     importTime: 'インポート日時',
     createTime: '作成日時',
     createdAt: '作成',
-    updatedAt: '更新',
+    updatedAt: '更新日',
     clickToViewFull: 'カードをクリックすると全文とチャンクを表示します',
     characters: '文字',
     segment: 'チャンク',
@@ -3349,10 +3349,6 @@ export default {
     disabledWarning: 'ナレッジグラフのデータベースが有効になっていないため、エンティティとリレーションの抽出は利用できません',
     howToEnable: 'ナレッジグラフを有効にするには？'
   },
-  initialization: {
-    skip: 'スキップ',
-    next: '次へ'
-  },
   inviteRegister: {
     bannerTitle: '「{tenant}」への参加に招待されています',
     bannerHint: '以下の項目を入力して登録してください。登録が完了すると自動的にチームに参加します。',
@@ -3854,7 +3850,7 @@ export default {
     },
     toolbar: {
       bold: '太字',
-      italic: '斜体',
+      italic: 'イタリック',
       strike: '取り消し線',
       inlineCode: 'インラインコード',
       heading1: '見出し1',
@@ -6254,24 +6250,6 @@ export default {
       }
     }
   },
-  mcp: {
-    testResult: {
-      title: 'テスト結果: {name}',
-      connectionSuccess: '接続に成功しました',
-      connectionFailed: '接続に失敗しました',
-      toolsTitle: '利用可能なツール',
-      resourcesTitle: '利用可能なリソース',
-      descriptionLabel: '説明',
-      schemaLabel: 'パラメータスキーマ',
-      emptyDescription: 'このサービスはツールもリソースも提供していません',
-      requireApproval: '人による承認を必須にする',
-      requireApprovalTip: '有効にすると、エージェントはこのツールを呼び出す前に停止し、承認を待ちます。DBへの書き込みや削除などに利用してください',
-      approvalSaveFailed: '承認設定の保存に失敗しました',
-      toolEnabled: 'ツールを有効化',
-      toolEnabledTip: '無効にすると、エージェントはこのツールを認識も呼び出しもしません',
-      toolEnabledSaveFailed: 'ツール設定の保存に失敗しました'
-    }
-  },
   error: {
     networkError: 'ネットワークエラーです。接続を確認してください',
     requestTimeout: 'リクエストがタイムアウトしました。大きなファイルや低速な回線では再試行してください',
@@ -6508,7 +6486,7 @@ export default {
       builtinTag: '組み込み'
     },
     language: {
-      zhCN: '简体中文',
+      zhCN: '簡体中文',
       zhTW: '繁体字中国語',
       enUS: 'English',
       ruRU: 'Русский',
@@ -6659,88 +6637,6 @@ export default {
       closeConfirm: '閉じると、残り{count}件のアップロードがキャンセルされます',
       closeConfirmOk: 'アップロードをキャンセル',
       closeConfirmKeep: 'アップロードを続ける'
-    },
-    agentSettings: {
-      modelRecommendation: {
-        title: '推奨モデル'
-      },
-      maxIterations: {
-        desc: '1つのタスクで実行できる推論ステップ数の上限です。無制限の場合、モデルが自ら停止するか手動で停止するまで実行を続けます。'
-      },
-      thinkingModel: {
-        desc: 'エージェントの推論と計画に使用するLLM'
-      },
-      rerankModel: {
-        desc: '検索結果をリランクし、関連度スコアを正規化します'
-      },
-      temperature: {
-        desc: '出力のランダム性を制御します。0が最も決定的で、1が最もランダムです'
-      },
-      allowedTools: {
-        desc: '現在エージェントで有効になっているツール'
-      },
-      systemPrompt: {
-        desc: 'エージェントのシステムプロンプトを設定します。プレースホルダは実行時に実際の内容へ自動的に置き換えられます。'
-      }
-    },
-    conversationSettings: {
-      models: {
-        chatGroupLabel: '思考／チャットモデル'
-      },
-      maxRounds: {
-        desc: 'コンテキストとクエリリライトのために保持する会話ターン数'
-      },
-      embeddingTopK: {
-        desc: 'ベクトル検索後に保持するドキュメント数'
-      },
-      keywordThreshold: {
-        desc: 'キーワード検索の最小スコア'
-      },
-      vectorThreshold: {
-        desc: 'ベクトル検索の最小類似度'
-      },
-      rerankTopK: {
-        desc: 'リランク後に保持するドキュメント数'
-      },
-      rerankThreshold: {
-        desc: 'リランク後に必要な最小スコア'
-      },
-      enableRewrite: {
-        desc: 'マルチターンのクエリを自動的にリライトし、リコールを向上させます'
-      },
-      enableQueryExpansion: {
-        desc: 'リコールが低い場合に推論モデルを呼び出して拡張クエリを生成します（レイテンシとコストが増加します）'
-      },
-      fallbackStrategy: {
-        desc: '関連するドキュメントが見つからない場合の応答方法'
-      },
-      fallbackResponse: {
-        desc: '固定フォールバック戦略を使用する場合に返すテキスト'
-      },
-      fallbackPrompt: {
-        desc: 'フォールバック戦略が「モデル」の場合に使用するプロンプト'
-      },
-      rewritePrompt: {
-        desc: 'クエリリライト時に使用するシステムプロンプト'
-      },
-      chatModel: {
-        desc: '要約や概要の生成に使用する大規模言語モデル'
-      },
-      rerankModel: {
-        desc: '検索結果のリランクに使用するモデル（任意）'
-      },
-      contextTemplate: {
-        desc: '通常モードで検索結果に基づき回答を生成するためのプロンプトテンプレート'
-      },
-      systemPrompt: {
-        desc: '通常モードの会話で使用するシステムレベルのプロンプト'
-      },
-      temperature: {
-        desc: '出力のランダム性を制御します。0が最も決定的で、1が最もランダムです'
-      },
-      maxTokens: {
-        desc: '応答で生成するトークンの最大数'
-      }
     },
     mcpSettings: {
       addUsageInstructions: "使用方法を追加",
@@ -10666,7 +10562,7 @@ export default {
     docType: '文書種別',
     types: {
       general: '汎用',
-      gongwen: '公文',
+      gongwen: '公文書',
       weekly: '週報',
       report: '報告書',
       contract: '契約書',
@@ -10677,7 +10573,7 @@ export default {
     contentPlaceholder: '自分で書くか、空欄のままモデルに生成させます',
     statusLabel: '状態',
     status: {
-      draft: '草稿',
+      draft: '下書き',
       in_review: 'レビュー中',
       approved: '承認済み',
       rejected: '差戻し',
@@ -11075,7 +10971,7 @@ export default {
       timelineEmpty: 'この期間に表示できる記録はありません',
       counterEvents: '活動数',
       counterSearches: '検索',
-      counterDrafts: '起草',
+      counterDrafts: '起案',
       counterQueries: 'データ分析',
       counterImages: '画像生成',
       counterApprovals: '承認',

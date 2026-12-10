@@ -4291,88 +4291,6 @@ export default {
       test: '연결 테스트'
     }
   },
-  conversationSettings: {
-    maxTokens: {
-      desc: '생성 답변의 최대 토큰 수'
-    },
-    temperature: {
-      desc: '모델 출력의 무작위성을 제어합니다. 0은 가장 확정적, 1은 가장 무작위'
-    },
-    systemPrompt: {
-      desc: '일반 모드 대화를 위한 시스템 수준 Prompt'
-    },
-    contextTemplate: {
-      desc: '일반 모드에서 검색 결과를 기반으로 답변을 생성하는 Prompt 템플릿'
-    },
-    rerankModel: {
-      desc: '검색 결과 재정렬을 위한 모델 (선택)'
-    },
-    chatModel: {
-      desc: '요약 및 개요를 위한 대규모 언어 모델'
-    },
-    rewritePrompt: {
-      desc: '질문 재작성을 제어하는 시스템 프롬프트'
-    },
-    fallbackPrompt: {
-      desc: '모델 폴백을 선택했을 때 사용되는 프롬프트 템플릿'
-    },
-    fallbackResponse: {
-      desc: '폴백 전략이 고정 응답일 때 반환되는 텍스트'
-    },
-    fallbackStrategy: {
-      desc: '검색 결과가 없을 때 처리 방식'
-    },
-    enableQueryExpansion: {
-      desc: '검색 결과가 부족할 때 대규모 모델을 호출해 확장 쿼리를 생성합니다 (지연 시간 및 비용 증가)'
-    },
-    enableRewrite: {
-      desc: '다중 턴 대화에서 더 나은 검색을 위해 질문을 자동으로 재작성합니다'
-    },
-    rerankThreshold: {
-      desc: '재정렬 단계의 최소 점수 임계값'
-    },
-    rerankTopK: {
-      desc: '재정렬 후 답변 생성에 사용될 문서 수'
-    },
-    vectorThreshold: {
-      desc: '벡터 검색의 최소 유사도 임계값'
-    },
-    keywordThreshold: {
-      desc: '키워드 검색의 최소 점수 임계값'
-    },
-    embeddingTopK: {
-      desc: '벡터 검색 단계에서 유지할 문서 수'
-    },
-    maxRounds: {
-      desc: '다중 턴 컨텍스트 및 질문 재작성에 사용되는 히스토리 턴 수'
-    },
-    models: {
-      chatGroupLabel: '사고 / 대화 모델'
-    }
-  },
-  agentSettings: {
-    systemPrompt: {
-      desc: 'Agent의 시스템 프롬프트를 설정합니다. 플레이스홀더 템플릿을 지원합니다. 플레이스홀더는 런타임에 자동으로 실제 내용으로 대체됩니다.'
-    },
-    allowedTools: {
-      desc: '현재 Agent가 사용할 수 있는 도구 목록'
-    },
-    temperature: {
-      desc: '모델 출력의 무작위성을 제어합니다. 0은 가장 확정적, 1은 가장 무작위'
-    },
-    rerankModel: {
-      desc: '검색 결과 재정렬, 다양한 소스의 관련성 점수 통합'
-    },
-    thinkingModel: {
-      desc: 'Agent 추론 및 계획을 위한 LLM 모델'
-    },
-    maxIterations: {
-      desc: 'Agent가 한 작업에서 수행할 최대 추론 단계 수입니다. 「제한 없음」을 선택하면 모델이 스스로 끝나거나 직접 중지할 때까지 계속 실행됩니다.'
-    },
-    modelRecommendation: {
-      title: '모델 추천'
-    }
-  },
   upload: {
     uploadDocument: '문서 업로드',
     uploadFolder: '폴더 업로드',
@@ -4652,11 +4570,11 @@ export default {
       upstreamModelPlaceholder: '비워 두면 모델명을 그대로 전송합니다',
       pricing: {
         toggle: '고급 요금 단가 설정(선택)',
-        inputPerMillion: '입력 단가(元 / 100만 토큰 또는 100만 단위)',
-        outputPerMillion: '출력 단가(元 / 100만 토큰)',
-        cacheReadPerMillion: '캐시 적중 단가(元 / 100만 토큰)',
-        perMinute: '음성 시간 단가(元 / 분)',
-        perImage: '이미지 생성 단가(元 / 장)',
+        inputPerMillion: '입력 단가(위안 / 100만 토큰 또는 100만 단위)',
+        outputPerMillion: '출력 단가(위안 / 100만 토큰)',
+        cacheReadPerMillion: '캐시 적중 단가(위안 / 100만 토큰)',
+        perMinute: '음성 시간 단가(위안 / 분)',
+        perImage: '이미지 생성 단가(위안 / 장)',
         placeholder: '0 또는 비워 두면 과금 안 함',
         desc: '기록 시점의 단가로 추정 비용을 고정합니다. 이후 단가를 변경해도 과거 이력은 수정되지 않습니다.',
       },
@@ -4759,24 +4677,6 @@ export default {
       refreshTokenFailed: '토큰 갱신 실패',
       logoutFailed: '로그아웃 실패',
       validateTokenFailed: '토큰 검증 실패'
-    }
-  },
-  mcp: {
-    testResult: {
-      title: '테스트 결과: {name}',
-      connectionSuccess: '연결 성공',
-      connectionFailed: '연결 실패',
-      toolsTitle: '사용 가능한 도구',
-      resourcesTitle: '사용 가능한 리소스',
-      descriptionLabel: '설명',
-      schemaLabel: '파라미터 구조',
-      emptyDescription: '이 서비스에서 제공하는 도구 또는 리소스가 없습니다',
-      requireApproval: '수동 승인 필요',
-      requireApprovalTip: '활성화 시 에이전트가 이 도구를 호출하기 전에 승인을 기다립니다.',
-      approvalSaveFailed: '승인 설정 저장 실패',
-      toolEnabled: '도구 활성화',
-      toolEnabledTip: '비활성화하면 에이전트가 이 도구를 보거나 호출하지 않습니다.',
-      toolEnabledSaveFailed: '도구 설정 저장 실패'
     }
   },
   system: {
@@ -7680,10 +7580,6 @@ export default {
     passwordTooShort: '비밀번호는 최소 6자 이상이어야 합니다',
     passwordMismatch: '두 비밀번호가 일치하지 않습니다'
   },
-  initialization: {
-    skip: '건너뛰기',
-    next: '다음'
-  },
   graphSettings: {
     title: '지식 그래프 설정',
     description: '엔티티-관계 추출 기능을 구성하여 텍스트에서 자동으로 엔티티와 관계를 추출하여 지식 그래프를 구축합니다 (참고: Wiki의 \'페이지 링크 그래프\'와는 다릅니다. 후자는 Wiki 페이지 간의 참조 관계를 보여주며, 이쪽은 LLM이 추출한 엔티티-관계 그래프입니다)',
@@ -10234,7 +10130,7 @@ export default {
       activeUsers: '활성 직원',
       images: '생성 이미지 수',
       voiceSeconds: '음성 초',
-      estimatedCost: '추정 비용(元)',
+      estimatedCost: '추정 비용(위안)',
       costUnit: '기록 시점의 단가로 고정됩니다',
       failoverCount: '자동 전환 횟수',
       avgLatency: '평균 지연',
@@ -10255,7 +10151,7 @@ export default {
       outputTokens: '출력 토큰',
       images: '이미지 수',
       reasoningRatio: '깊은 사고 사용률',
-      cost: '추정 비용(元)',
+      cost: '추정 비용(위안)',
       unknownUser: '알 수 없는 직원(비활성)',
     },
     models: {
@@ -10271,7 +10167,7 @@ export default {
       failoverIn: '{count}회 전환됨',
       failoverOut: '{count}회 전환 아웃',
       avgLatency: '평균 지연',
-      cost: '추정 비용(元)',
+      cost: '추정 비용(위안)',
     },
     activities: {
       title: '{name} 행동 이력',
@@ -10287,7 +10183,7 @@ export default {
       inputTokens: '입력 토큰',
       outputTokens: '출력 토큰',
       duration: '소요 시간',
-      cost: '추정 비용(元)',
+      cost: '추정 비용(위안)',
       loadFailed: '행동 이력을 불러오지 못했습니다',
     },
     scenes: {

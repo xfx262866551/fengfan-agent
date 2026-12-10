@@ -3349,10 +3349,6 @@ export default {
     disabledWarning: 'Knowledge graph database is not enabled, entity-relationship extraction will not be available',
     howToEnable: 'How to enable knowledge graph?'
   },
-  initialization: {
-    skip: 'Skip',
-    next: 'Next'
-  },
   inviteRegister: {
     bannerTitle: 'You have been invited to join "{tenant}"',
     bannerHint: 'Fill in the details below to register. You will join the team automatically once registration completes.',
@@ -6253,24 +6249,6 @@ export default {
       }
     }
   },
-  mcp: {
-    testResult: {
-      title: 'Test Result: {name}',
-      connectionSuccess: 'Connection successful',
-      connectionFailed: 'Connection failed',
-      toolsTitle: 'Available tools',
-      resourcesTitle: 'Available resources',
-      descriptionLabel: 'Description',
-      schemaLabel: 'Parameter schema',
-      emptyDescription: 'This service did not provide tools or resources',
-      requireApproval: 'Require human approval',
-      requireApprovalTip: 'When enabled, the agent pauses before calling this tool until you approve — use for DB writes, deletes, etc.',
-      approvalSaveFailed: 'Failed to save approval setting',
-      toolEnabled: 'Enable tool',
-      toolEnabledTip: 'When disabled, the agent will not see or call this tool',
-      toolEnabledSaveFailed: 'Failed to save tool setting'
-    }
-  },
   error: {
     networkError: 'Network error, please check your connection',
     requestTimeout: 'Request timed out. Large files or slow connections may need another try.',
@@ -6658,88 +6636,6 @@ export default {
       closeConfirm: 'Closing stops the unfinished uploads ({count})',
       closeConfirmOk: 'Cancel upload',
       closeConfirmKeep: 'Keep uploading'
-    },
-    agentSettings: {
-      modelRecommendation: {
-        title: 'Model Recommendation'
-      },
-      maxIterations: {
-        desc: 'Caps how many reasoning steps one task may take. Unlimited keeps going until the model stops on its own or you stop it.'
-      },
-      thinkingModel: {
-        desc: 'LLM used for Agent reasoning and planning'
-      },
-      rerankModel: {
-        desc: 'Re-rank search results and normalize relevance scores'
-      },
-      temperature: {
-        desc: 'Controls randomness in outputs. 0 is most deterministic; 1 is most random'
-      },
-      allowedTools: {
-        desc: 'Tools currently enabled for the Agent'
-      },
-      systemPrompt: {
-        desc: 'Configure the Agent’s system prompt with placeholders that are resolved at runtime.'
-      }
-    },
-    conversationSettings: {
-      models: {
-        chatGroupLabel: 'Thinking / Chat Models'
-      },
-      maxRounds: {
-        desc: 'Number of rounds kept for context and query rewrite'
-      },
-      embeddingTopK: {
-        desc: 'Number of documents kept after vector retrieval'
-      },
-      keywordThreshold: {
-        desc: 'Minimum score for keyword retrieval'
-      },
-      vectorThreshold: {
-        desc: 'Minimum similarity for vector retrieval'
-      },
-      rerankTopK: {
-        desc: 'Documents kept after re-ranking'
-      },
-      rerankThreshold: {
-        desc: 'Minimum score required after re-ranking'
-      },
-      enableRewrite: {
-        desc: 'Automatically rewrite multi-turn queries for better recall'
-      },
-      enableQueryExpansion: {
-        desc: 'When recall is low, call a reasoning model to generate expansion queries (adds latency & cost)'
-      },
-      fallbackStrategy: {
-        desc: 'How to respond when no relevant documents are found'
-      },
-      fallbackResponse: {
-        desc: 'Text returned when using the fixed fallback strategy'
-      },
-      fallbackPrompt: {
-        desc: 'Prompt used when fallback strategy is "model"'
-      },
-      rewritePrompt: {
-        desc: 'System prompt used during query rewrite'
-      },
-      chatModel: {
-        desc: 'Large language model used for summarization and abstract generation'
-      },
-      rerankModel: {
-        desc: 'Model for re-ranking search results (optional)'
-      },
-      contextTemplate: {
-        desc: 'Prompt template for generating answers based on retrieval results in normal mode'
-      },
-      systemPrompt: {
-        desc: 'System-level prompt for normal mode conversations'
-      },
-      temperature: {
-        desc: 'Controls randomness in outputs. 0 is most deterministic; 1 is most random'
-      },
-      maxTokens: {
-        desc: 'Maximum number of tokens to generate in the response'
-      }
     },
     mcpSettings: {
       addUsageInstructions: "Add usage instructions",

@@ -4293,88 +4293,6 @@ export default {
       test: '测试连接'
     }
   },
-  conversationSettings: {
-    maxTokens: {
-      desc: '生成回答的最大Token数量'
-    },
-    temperature: {
-      desc: '控制模型输出的随机性，0最确定，1最随机'
-    },
-    systemPrompt: {
-      desc: '用于普通模式对话的系统级Prompt'
-    },
-    contextTemplate: {
-      desc: '用于普通模式下基于检索结果生成回答的Prompt模板'
-    },
-    rerankModel: {
-      desc: '用于搜索结果重排序的模型（可选）'
-    },
-    chatModel: {
-      desc: '用于总结和摘要的大语言模型'
-    },
-    rewritePrompt: {
-      desc: '控制问题改写的系统提示词'
-    },
-    fallbackPrompt: {
-      desc: '当选择模型兜底时使用的提示模板'
-    },
-    fallbackResponse: {
-      desc: '当兜底策略为固定回复时返回的文本'
-    },
-    fallbackStrategy: {
-      desc: '检索无结果时采用的处理方式'
-    },
-    enableQueryExpansion: {
-      desc: '召回不足时调用大模型生成扩展查询（增加时延与成本）'
-    },
-    enableRewrite: {
-      desc: '多轮对话自动改写问题以获得更优召回'
-    },
-    rerankThreshold: {
-      desc: '重排序阶段的最低得分阈值'
-    },
-    rerankTopK: {
-      desc: '重排序后进入答案生成的文档数量'
-    },
-    vectorThreshold: {
-      desc: '向量召回的最低相似度阈值'
-    },
-    keywordThreshold: {
-      desc: '关键词检索的最低得分阈值'
-    },
-    embeddingTopK: {
-      desc: '向量召回阶段保留的文档数量'
-    },
-    maxRounds: {
-      desc: '用于多轮上下文和问题改写的历史轮数'
-    },
-    models: {
-      chatGroupLabel: '思考 / 对话模型'
-    }
-  },
-  agentSettings: {
-    systemPrompt: {
-      desc: '配置 Agent 的系统提示词，支持占位符模板。占位符会在运行时自动替换为实际内容。'
-    },
-    allowedTools: {
-      desc: '当前 Agent 可使用的工具列表'
-    },
-    temperature: {
-      desc: '控制模型输出的随机性，0 最确定，1 最随机'
-    },
-    rerankModel: {
-      desc: '搜索结果重排序，统一不同来源的相关度分数'
-    },
-    thinkingModel: {
-      desc: '用于 Agent 推理和规划的 LLM 模型'
-    },
-    maxIterations: {
-      desc: '限制 Agent 单次任务的推理步数。选「不限制」时会一直跑到模型自然结束或你手动停止。'
-    },
-    modelRecommendation: {
-      title: '模型推荐'
-    }
-  },
   upload: {
     uploadDocument: '上传文档',
     uploadFolder: '上传文件夹',
@@ -4761,24 +4679,6 @@ export default {
       refreshTokenFailed: '刷新Token失败',
       logoutFailed: '登出失败',
       validateTokenFailed: 'Token验证失败'
-    }
-  },
-  mcp: {
-    testResult: {
-      title: '测试结果: {name}',
-      connectionSuccess: '连接成功',
-      connectionFailed: '连接失败',
-      toolsTitle: '可用工具',
-      resourcesTitle: '可用资源',
-      descriptionLabel: '描述',
-      schemaLabel: '参数结构',
-      emptyDescription: '该服务未提供工具或资源',
-      requireApproval: '需人工审核',
-      requireApprovalTip: '开启后，Agent 调用该工具前会暂停并等待确认，适用于可能改库/删文件等高危操作',
-      approvalSaveFailed: '保存审核设置失败',
-      toolEnabled: '启用工具',
-      toolEnabledTip: '关闭后，Agent 不会再看到或调用该工具',
-      toolEnabledSaveFailed: '保存工具开关失败'
     }
   },
   system: {
@@ -7682,10 +7582,6 @@ export default {
     usernameRequired: '请输入姓名',
     passwordTooShort: '密码至少 6 位',
     passwordMismatch: '两次输入的密码不一致'
-  },
-  initialization: {
-    skip: '跳过',
-    next: '下一步'
   },
   graphSettings: {
     title: '知识图谱配置',
