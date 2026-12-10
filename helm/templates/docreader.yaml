@@ -75,7 +75,14 @@ spec:
             - name: GRPC_TLS_ENABLED
               value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "GRPC_TLS_ENABLED" "default" "false") }}
             - name: DOCREADER_REQUIRE_AUTH
-              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "DOCREADER_REQUIRE_AUTH" "default" "false") }}
+              {{- /*
+                Default to "true": this is the K8s production path, and docreader
+                parses arbitrary uploaded documents over plaintext gRPC. Compose's
+                prod overlay already defaults to true; leaving Helm on "false" shipped
+                an unauthenticated parser to anyone who could reach the pod. Set the
+                value to "false" explicitly for a throwaway single-node trial.
+              */}}
+              value: {{ include "weknora.envVal" (dict "dict" .Values.docreader.env "key" "DOCREADER_REQUIRE_AUTH" "default" "true") }}
             {{- if or .Values.secrets.grpcAuthToken .Values.secrets.existingSecret }}
             - name: GRPC_AUTH_TOKEN
               valueFrom:

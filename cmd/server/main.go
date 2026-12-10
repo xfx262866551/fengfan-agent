@@ -29,6 +29,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -70,8 +71,15 @@ func main() {
 		role, role.RunHTTPAPI(), role.RunWorkers(), role.RunSchedulers(), role.RunIMGateway(),
 	)
 
-	// Set Gin mode
-	if os.Getenv("GIN_MODE") == "release" {
+	// Set Gin mode.
+	//
+	// Case-insensitive and trimmed on purpose: ValidateProductionSecrets compares
+	// GIN_MODE with strings.EqualFold, and the Swagger/pprof gate keys off
+	// gin.Mode(). An exact `== "release"` here meant GIN_MODE=Release passed the
+	// secret validation (so the operator believed release hardening was on) while
+	// gin stayed in DebugMode — leaving Swagger served and panics returning stack
+	// traces in production. Both sides must agree on what "release" means.
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("GIN_MODE")), gin.ReleaseMode) {
 		gin.SetMode(gin.ReleaseMode)
 	} else {
 		gin.SetMode(gin.DebugMode)
