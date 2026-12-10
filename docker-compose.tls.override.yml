@@ -1,27 +1,47 @@
-# 本地部署叠加：把宿主签发的 gRPC TLS 证书只读注入 app / docreader 容器。
+# 可选叠加：在 app ↔ docreader 之间启用 gRPC TLS / mTLS。
 #
-# 背景与必要性：
-#   1. 证书由 scripts/gen-grpc-tls.sh 签发在宿主 E:/tmp/fengfan-grpc-tls，
-#      容器内读不到宿主 Windows 绝对路径，必须 bind 挂载到 /etc/docreader/tls；
-#   2. .env 里 GRPC_TLS_CERT / GRPC_TLS_KEY 是「一套变量两个语义」：
-#        - docreader 作为 gRPC 服务端，要用 server.crt / server.key；
-#        - app 作为 gRPC 客户端，要用 client.crt / client.key。
-#      若只在 .env 配一套，服务端就会加载到「仅客户端认证」的 client.crt，
-#      握手报 `No match found for server name` → 健康检查永远失败。
-#   3. docreader 的 healthcheck 会用 GRPC_TLS_CERT 作为「客户端证书」去自连
-#      （compose 里 GRPC_MTLS_REQUIRE_CLIENT_CERT=true 时）。而上面第 2 点已把
-#      该变量设为服务端 server.crt，无法再用作客户端证书。因此这里给健康检查
-#      单独提供一个客户端证书路径变量，并在 healthcheck 中改用它。
+# ── 什么时候需要它 ────────────────────────────────────────────────────
+# 默认部署（只带 docker-compose.yml 或叠加 docker-compose.prod.yml）不开
+# gRPC TLS：容器内网的 gRPC 是明文，GRPC_AUTH_TOKEN 也随明文传输。对单机
+# 开发、或与 docreader 同处一个可信私有网络的环境，这可以接受。
 #
-# 用法：
-#   docker compose -f docker-compose.yml -f docker-compose.prod.yml \
-#     -f docker-compose.tls.override.yml up -d
+# 当 app 与 docreader 之间跨主机、跨信任域，或需要防止同网络内其他容器
+# 嗅探时，才需要启用本叠加文件。
+#
+# ── 为什么不能只靠 .env 开 TLS ────────────────────────────────────────
+# GRPC_TLS_CERT / GRPC_TLS_KEY 这组变量被两端共用，但语义相反：
+#   - docreader 是 gRPC 服务端，要 server.crt / server.key
+#   - app 是 gRPC 客户端，要 client.crt / client.key
+# 若只在 .env 里配一套，服务端会加载到「仅客户端认证」的 client.crt，
+# 握手报 `No match found for server name`，健康检查永远失败。
+# 因此必须按服务分别覆盖 environment —— 这正是本文件的职责。
+#
+# 另外 docreader 的 healthcheck 会用 GRPC_TLS_CERT 作为「客户端证书」自连。
+# server.crt 的 EKU 是 serverAuth only，不能当客户端证书用，所以健康检查
+# 单独读 GRPC_HEALTH_CLIENT_CERT。
+#
+# ── 使用步骤 ──────────────────────────────────────────────────────────
+# 1) 生成证书（默认输出到仓库内 ./certs/grpc，避开 .gitignore 之外的路径依赖）：
+#      ./scripts/gen-grpc-tls.sh --out-dir ./certs/grpc --force
+#
+# 2) 在 .env 里打开开关（三项缺一不可）：
+#      GRPC_TLS_ENABLED=true
+#      GRPC_MTLS_REQUIRE_CLIENT_CERT=true
+#      DOCREADER_REQUIRE_AUTH=true
+#
+# 3) 叠加本文件启动：
+#      docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+#        -f docker-compose.tls.override.yml up -d
+#
+# 不想用仓库内 certs/ 目录时，把下面的 source 改成自己的绝对路径即可。
+#
+# 注意：本文件默认不参与任何 compose 命令，不加 -f 不会生效。
 
 services:
   app:
     volumes:
       - type: bind
-        source: E:/tmp/fengfan-grpc-tls
+        source: ./certs/grpc
         target: /etc/docreader/tls
         read_only: true
     environment:
@@ -33,7 +53,7 @@ services:
   docreader:
     volumes:
       - type: bind
-        source: E:/tmp/fengfan-grpc-tls
+        source: ./certs/grpc
         target: /etc/docreader/tls
         read_only: true
     environment:
@@ -41,8 +61,7 @@ services:
       - GRPC_TLS_CERT=/etc/docreader/tls/server.crt
       - GRPC_TLS_KEY=/etc/docreader/tls/server.key
       - GRPC_TLS_CA=/etc/docreader/tls/ca.crt
-      # 供健康检查自连时使用的客户端证书（server.crt 的 EKU 是 serverAuth，
-      # 不能拿去当客户端证书，否则 grpc_health_probe 会被服务端拒绝）
+      # healthcheck 自连时使用的客户端证书（server.crt 的 EKU 只含 serverAuth）
       - GRPC_HEALTH_CLIENT_CERT=/etc/docreader/tls/client.crt
       - GRPC_HEALTH_CLIENT_KEY=/etc/docreader/tls/client.key
     healthcheck:

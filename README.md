@@ -316,6 +316,38 @@ echo "GRPC_AUTH_TOKEN=$(openssl rand -hex 16)" >> .env
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
+#### 可选：app ↔ docreader 之间启用 gRPC TLS / mTLS
+
+上面这组命令下，app 与 docreader 之间的 gRPC 是**容器内网明文**，`GRPC_AUTH_TOKEN`
+也随之明文传输。单机部署、或 docreader 与本服务同处可信私有网络时可以接受。
+
+仅在 app 与 docreader 跨主机、跨信任域，或需要避免同网络内其他容器嗅探时才启用：
+
+```bash
+# 1) 生成内部 CA + 服务端/客户端证书（输出到 ./certs/grpc；*.crt / *.key 已被 .gitignore 忽略）
+./scripts/gen-grpc-tls.sh --out-dir ./certs/grpc --force
+
+# 2) 在 .env 中打开三项开关（缺一不可）
+cat >> .env <<'EOF'
+GRPC_TLS_ENABLED=true
+GRPC_MTLS_REQUIRE_CLIENT_CERT=true
+DOCREADER_REQUIRE_AUTH=true
+EOF
+
+# 3) 叠加 TLS override 启动
+docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+  -f docker-compose.tls.override.yml up -d
+```
+
+> **为什么需要额外的 override 文件**：`GRPC_TLS_CERT` / `GRPC_TLS_KEY` 被两端共用但
+> 语义相反——docreader 是服务端要 `server.crt`，app 是客户端要 `client.crt`。单靠
+> `.env` 配一套会让服务端加载到仅含 clientAuth 的 client.crt，握手报
+> `No match found for server name`，健康检查永远失败。`docker-compose.tls.override.yml`
+> 按服务分别指定证书来解决这个问题，并额外给 docreader 的 healthcheck 提供独立的
+> 客户端证书（server.crt 的 EKU 只含 serverAuth，不能当客户端证书用）。
+>
+> 自定义证书路径时，改该文件里的 `source: ./certs/grpc` 即可。
+
 ---
 
 ### 方式三：Kubernetes Helm 部署
