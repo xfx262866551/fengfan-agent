@@ -4,6 +4,47 @@
 --    with ParadeDB pg_search BM25 key_field=id index).
 -- 2. Add compact BRIN time-range indexes on append-only high-frequency log/telemetry tables
 --    to accelerate retention purges and time-bounded analytics at 10M-100M+ rows.
+--
+-- ─────────────────────────────────────────────────────────────────────────────
+-- OPERATIONAL PREREQUISITES — read before applying to a database with data.
+--
+-- golang-migrate sends this file as ONE implicit transaction, so every lock below
+-- is held until the very end. Two statements dominate:
+--
+--   * ALTER COLUMN id TYPE BIGINT is not binary-coercible in PostgreSQL (int4 ->
+--     int8 has castmethod 'f'), so it forces a full heap rewrite AND a rebuild of
+--     every index on embeddings — including the ParadeDB BM25 index and any HNSW
+--     vector index — under ACCESS EXCLUSIVE. Ingestion and retrieval on embeddings
+--     are blocked for the duration. On a multi-GB table that is hours, not
+--     seconds; the CI gate only proves it against an EMPTY database.
+--   * The five BRIN builds take ShareLock on their log tables, blocking INSERTs
+--     (audit logging) until the same transaction commits. They cannot use
+--     CONCURRENTLY here because the file is a transaction block, although
+--     docs/enterprise/migration-guidelines.md §1 asks for exactly that on tables
+--     over 100k rows. Future index-only work belongs in its own single-statement
+--     migration file.
+--
+-- Before running this against real data:
+--   1. Back up (scripts/prod-backup.sh) and record
+--      `SELECT version, dirty FROM schema_migrations`.
+--   2. Ensure free disk >= 2x the embeddings table size plus WAL headroom; the
+--      rewrite materialises a second copy of the heap and every index.
+--   3. Run from a maintenance window, via a migration job with no startup or
+--      liveness probe pressure and a generous activeDeadlineSeconds. The default
+--      Helm startupProbe budget and the 10-minute job default will both kill this
+--      mid-flight, and golang-migrate sets dirty=true BEFORE running the body, so
+--      a kill leaves the deployment wedged pending a manual `force`.
+--   4. Prefer expand/contract for zero downtime: add a nullable id_bigint,
+--      backfill in batches, build indexes CONCURRENTLY on it, switch reads and
+--      writes, then drop the old column across several releases.
+--
+-- lock_timeout bounds the wait for the initial ACCESS EXCLUSIVE instead of
+-- queueing indefinitely behind a long transaction — a queued AX blocks every
+-- subsequent query on the table, turning a slow migration into an outage. A
+-- timeout aborts cleanly and the migration can simply be retried.
+-- ─────────────────────────────────────────────────────────────────────────────
+
+SET lock_timeout = '30s';
 
 DO $$
 DECLARE
