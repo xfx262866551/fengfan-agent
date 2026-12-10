@@ -115,6 +115,16 @@ app:
     AUTO_RECOVER_DIRTY: "false"
     # Production external RDS should override DB_SSLMODE to "require" or "verify-full".
     DB_SSLMODE: disable
+    # -- Connection pool. The Go default is MaxOpenConns=50 per pod when these are
+    # unset, which matters because every role split multiplies it:
+    #   api replicas × DB_MAX_OPEN_CONNS + worker replicas + scheduler + migrationJob
+    # must stay below postgresql.maxConnections. With 4 api pods at the default 50
+    # that is already 200+ of the 300 budget, before workers. 25 is the safe start;
+    # raise it only after checking postgresql.maxConnections.
+    DB_MAX_OPEN_CONNS: "25"
+    DB_MAX_IDLE_CONNS: "10"
+    DB_CONN_MAX_LIFETIME_SEC: "1800"
+    DB_CONN_MAX_IDLE_TIME_SEC: "300"
     # -- Retrieval driver: postgres, elasticsearch_v7, elasticsearch_v8, qdrant
     RETRIEVE_DRIVER: postgres
     # -- Storage type: local, minio, cos, tos, s3, obs, oss
@@ -184,13 +194,19 @@ app:
   terminationGracePeriodSeconds: 60
 
   # -- Startup probe configuration (prevents livenessProbe kills during cold boot / DB migrations)
+  # The HTTP listener only binds AFTER BuildContainer finishes migrations, so this
+  # budget has to cover the slowest migration, not just process start. 5s × 30 =
+  # 150s was too tight: 000193 rebuilds an index on eval_runs, 000194 widens
+  # embeddings.id (full table rewrite) and 000197 enables RLS on ten tables.
+  # A pod killed mid-migration leaves a dirty schema. For any database with real
+  # data prefer migrationJob.enabled=true and app.env.AUTO_MIGRATE=false instead.
   startupProbe:
     httpGet:
       path: /health
       port: http
-    periodSeconds: 5
+    periodSeconds: 10
     timeoutSeconds: 3
-    failureThreshold: 30
+    failureThreshold: 60
 
   # -- Liveness probe configuration
   livenessProbe:
@@ -433,7 +449,13 @@ redis:
     # -- Image tag
     tag: 7-alpine
 
-  # -- Memory ceiling (keep <= 80% of resources.limits.memory; noeviction protects Asynq queues & locks)
+  # -- Memory ceiling for the Redis dataset.
+  # Keep this at <= 50% of resources.limits.memory, not 80%: AOF is enabled, and
+  # BGREWRITEAOF forks the process, so the child needs copy-on-write headroom for
+  # up to the whole dataset on top of the parent's RSS. At 200mb/256Mi a rewrite
+  # during a busy period OOMKills the pod and loses the un-fsynced AOF tail
+  # (i.e. queued Asynq tasks). 200mb against a 512Mi limit leaves ~300Mi for
+  # RSS + fork COW.
   maxMemory: "200mb"
   maxMemoryPolicy: "noeviction"
 
@@ -443,8 +465,8 @@ redis:
       cpu: 50m
       memory: 64Mi
     limits:
-      cpu: 200m
-      memory: 256Mi
+      cpu: 500m
+      memory: 512Mi
 
   # -- Container security context
   securityContext:
