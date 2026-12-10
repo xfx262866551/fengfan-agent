@@ -714,17 +714,45 @@ def main() -> int:
 
     if not args.fast:
         def g_docreader_tests() -> tuple[bool, list[str]]:
+            # docreader/tests/test_mhtml_parser.py resolves its fixtures through
+            # REPO_ROOT = Path(__file__).parents[2], i.e. `<repo>/testdata/mhtml/*`.
+            # The running docreader container only carries docreader/, pyproject.toml
+            # and uv.lock under /app, so `docker exec` there hits FileNotFoundError on
+            # fixtures that exist fine in the repo. Run the suite in a throwaway
+            # container built from the same image with the repo mounted read-only,
+            # so parents[2] lands on the real repo root.
             for cname in ("fengfan-docreader", "WeKnora-docreader"):
                 probe = _run_cmd(["docker", "inspect", "-f", "{{.State.Running}}", cname], cwd=REPO_ROOT, timeout=15)
-                if probe.returncode == 0 and probe.stdout.strip().lower() == "true":
+                if probe.returncode != 0 or probe.stdout.strip().lower() != "true":
+                    continue
+                image = _run_cmd(
+                    ["docker", "inspect", "-f", "{{.Config.Image}}", cname], cwd=REPO_ROOT, timeout=15,
+                ).stdout.strip()
+                if image:
                     p = _run_cmd(
-                        ["docker", "exec", cname, "/app/.venv/bin/python", "-m", "unittest", "discover", "-s", "docreader/tests", "-p", "test_*.py"],
+                        [
+                            "docker", "run", "--rm",
+                            "--entrypoint", "/app/.venv/bin/python",
+                            "-v", f"{REPO_ROOT}:/repo:ro",
+                            "-w", "/repo",
+                            image,
+                            "-m", "unittest", "discover", "-s", "docreader/tests", "-p", "test_*.py",
+                        ],
                         cwd=REPO_ROOT,
-                        timeout=300,
+                        timeout=600,
                     )
-                    if p.returncode != 0:
-                        return False, [(p.stderr or p.stdout).strip()[-1200:]]
-                    return True, []
+                    if p.returncode == 0:
+                        return True, []
+                    return False, [(p.stderr or p.stdout).strip()[-1200:]]
+                # No image metadata: fall back to exec inside the live container.
+                p = _run_cmd(
+                    ["docker", "exec", cname, "/app/.venv/bin/python", "-m", "unittest", "discover", "-s", "docreader/tests", "-p", "test_*.py"],
+                    cwd=REPO_ROOT,
+                    timeout=300,
+                )
+                if p.returncode != 0:
+                    return False, [(p.stderr or p.stdout).strip()[-1200:]]
+                return True, []
             local_venv = REPO_ROOT / "docreader" / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
             if local_venv.is_file():
                 p = _run_cmd([str(local_venv), "-m", "unittest", "discover", "-s", "docreader/tests", "-p", "test_*.py"], cwd=REPO_ROOT, timeout=300)
