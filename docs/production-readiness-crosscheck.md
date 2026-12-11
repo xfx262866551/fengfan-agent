@@ -6,8 +6,8 @@
 > 新增 7 个回归测试文件（含 1 个负对照）。**M-3 也已修复**（回滚兼容，见 `internal/database/rollback_guard.go`）。
 >
 > **发版状态（2026-12-12 更新）**：R-1、R-2、K-1、K-2 由 `v1.3.2` 发版处理，过程与实测见第十二节。
-> 同节记录三项新发现及其修复（N-3 脚本可执行位、N-4 `.env` 镜像前缀、N-5 依赖未就绪时的回退），
-> 以及两项未修的发现（N-1 GHCR 拉取吞吐、N-2 docreader 镜像源与 `uv.lock` 冲突）。修复随 `v1.3.3` 发布。
+> 同节记录四项新发现及其修复（N-3 脚本可执行位、N-4 `.env` 镜像前缀、N-5 依赖未就绪时的回退、N-6 升级时拉取被跳过），
+> 以及两项未修的发现（N-1 GHCR 拉取吞吐、N-2 docreader 镜像源与 `uv.lock` 冲突）。修复随 `v1.3.3`、`v1.3.4` 发布。
 > 仍未处理：T-1（需改 CI）。
 
 > 分支：`audit/prod-readiness`（HEAD `25995ca4c`，基于 `fe6762fd4` 演进 **68 个提交**，该基线领先发布 tag `v1.3.1` 7 个提交）
@@ -642,9 +642,44 @@ postgres 恢复为 healthy 后重跑脚本，45 秒内收敛。
 
 ### 12.8 发版 `v1.3.3`
 
-`v1.3.2` 的标签与镜像保留。N-3、N-4、N-5 的修复在 `v1.3.3` 发布，应用代码与 `v1.3.2` 相同。步骤同 12.1：提交推送、PR CI、`main` 快进、推送标签、镜像发布、GitHub Release。`v1.3.3` 上的全新克隆复验结果记录在发版后的审计分支提交中。
+`v1.3.2` 的标签与镜像保留。N-3、N-4、N-5 的修复在 `v1.3.3` 发布（`8209636d7`，run 48852557032 成功），应用代码与 `v1.3.2` 相同。三项修复的验证：
 
-### 12.9 本次关闭的条目
+| 项 | 结果 |
+|---|---|
+| N-3，Linux 容器克隆 `v1.3.3` | 4 个文档脚本模式为 755；`./scripts/deploy.sh --help` exit 0（`v1.3.2` 为 126） |
+| N-4，克隆上只写 `.env` | 日志显示 `镜像来源：ghcr.nju.edu.cn/xfx262866551/fengfan-*:latest` |
+| N-5，隐藏容器内 `pg_isready` 使 postgres unhealthy | `up` 报 `container fengfan-postgres is unhealthy`，脚本等待，恢复后重新启动，exit 0，57 秒 |
+
+`b52a2859e` 中另有一处缺陷在打标签前被测试拦下：`grep` 无匹配时在 `pipefail` 下使脚本以退出码 1 终止，跳过源码构建回退。由 `8209636d7` 修正，未进入标签。
+
+### 12.9 N-6：升级时 `docker compose pull` 跳过三个应用镜像
+
+**现象**：按 `v1.3.3` 的 README 升级步骤（`git checkout v1.3.3`、`docker compose pull`、`./scripts/deploy.sh`）从 `v1.3.2` 升级：
+
+```
+ Image busybox:1.36 Pulled
+ Image redis:7.0-alpine Pulled
+ Image paradedb/paradedb:v0.25.11-pg17 Pulled
+ 代码版本   : 镜像 65901f2 ≠ 当前 HEAD 8209636
+```
+
+应用镜像未更新，栈继续运行 `65901f2`。
+
+**原因**：`docker-compose.prod.yml` 对 `app`、`frontend`、`docreader` 设 `pull_policy: build`，单独执行 `docker compose pull` 时输出为 `Skipped`。`deploy.sh` 通过导出的 `FENGFAN_PULL_POLICY=missing` 覆盖该策略，但 missing 在本地已有 `latest` 时不会重新拉取。
+
+**影响**：升级后仍运行旧镜像。摘要会提示镜像提交号与 HEAD 不一致，但给出的处理命令同样被跳过。
+
+**来源**：升级说明是 `f898c91e8` 新增的，`pull_policy: build` 为 `main` 既有。
+
+**验证**：以 `FENGFAN_PULL_POLICY=missing docker compose pull app frontend docreader` 执行，三个镜像均 `Pulled`，本地摘要更新为 `b321ca52` / `5f8585b4` / `7933f2fe`（`v1.3.3`）。
+
+**修复**：`deploy.sh` 在 `up` 之前显式执行三个应用服务的 `pull`，失败时告警并继续使用本地镜像；升级步骤改为 `git pull` 加 `./scripts/deploy.sh`。随 `v1.3.4` 发布。
+
+### 12.10 发版 `v1.3.4`
+
+应用代码与 `v1.3.2`、`v1.3.3` 相同，变更为 N-6 的修复、版本号与文档。`v1.3.4` 上的全新克隆部署与升级流程复验结果记录在发版后的审计分支提交中。
+
+### 12.11 本次关闭的条目
 
 | 编号 | 关闭依据 |
 |---|---|
@@ -656,8 +691,9 @@ postgres 恢复为 healthy 后重跑脚本，45 秒内收敛。
 | N-3 | `scripts/` 下 30 个脚本为 `100755`，门禁已接入 |
 | N-4 | `deploy.sh` 按"进程环境变量、`.env`、默认值"的顺序取镜像前缀与标签 |
 | N-5 | 依赖服务未就绪时等待并重试，不再回退源码构建 |
+| N-6 | `deploy.sh` 启动前显式拉取三个应用镜像，升级步骤为 `git pull` 加 `./scripts/deploy.sh` |
 
-### 12.10 遗留
+### 12.12 遗留
 
 | 编号 | 内容 |
 |---|---|
@@ -665,7 +701,7 @@ postgres 恢复为 healthy 后重跑脚本，45 秒内收敛。
 | Go Lint | 剩余条目均为 `main` 既有，`--new-from-merge-base` 按 git hunk 取范围，改动文件会把相邻既有代码纳入 |
 | N-2 | docreader 镜像源与 `uv.lock` 冲突，未修 |
 | D-6 | `print_summary` 的 revision 比对只告警不阻断；`deploy.sh` 的 GHCR 可见性提示为静态文案，包可见性变更后需同步修改 |
-| 升级 | `FENGFAN_VERSION=latest` 时 `pull_policy=missing` 不重新拉取，升级需先 `docker compose pull` 或改用版本标签；README 已写明 |
+| 升级 | 首次部署后到 `v1.3.3` 为止的版本，升级需以 `FENGFAN_PULL_POLICY=missing docker compose -f docker-compose.yml -f docker-compose.prod.yml pull` 取到新镜像；`v1.3.4` 起由 `deploy.sh` 完成 |
 | 脚本模式 | `scripts/` 之外 9 个 `100644` 脚本的调用方式未逐个核实（12.4） |
 | 测试稳定性 | DocReader 的 `test_large_pdf_buffers_are_released_after_rpc` 为内存回收阈值断言，存在偶发失败（12.1） |
 | `deploy.sh` 测试 | 没有自动化测试，验证依赖全新克隆部署 |

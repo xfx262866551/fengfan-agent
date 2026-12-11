@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.4] - 2026-12-12
+
+### Release Fix
+
+- **Upgrades Reach the New Images**: `docker-compose.prod.yml` sets `pull_policy: build` for `app`, `frontend` and `docreader`, so `docker compose pull` reports them as `Skipped` and leaves the previous `latest` in place; measured on a `v1.3.2` to `v1.3.3` upgrade, where `pull` updated only the infrastructure images and the stack kept running revision `65901f2`. The README upgrade step and the script's own summary both recommended that command. `deploy.sh` now pulls or verifies the three application images itself before `up`, warns and continues with local images when the pull fails, and the upgrade procedure is `git pull` followed by `./scripts/deploy.sh`.
+
 ## [1.3.3] - 2026-12-12
 
 ### Release Fix
