@@ -344,23 +344,38 @@ start_stack() {
     cleanup_stale_containers
     # 镜像来源策略。
     #
-    # 注意：GHCR 上的 fengfan-{ui,app,docreader} 只在打 `v*.*.*` release tag 时
-    # 才会被 .github/workflows/docker-image.yml 推送。当前仓库从未打过 tag，
-    # 所以这些镜像在 GHCR 上是 404 —— 不能把「拉预构建镜像」当作默认路径。
+    #   - 默认：优先用预构建镜像（GHCR）。本地已有则复用，缺失则拉取；
+    #     拉不到时自动回退到源码构建（见下方 fallback）。
+    #   - --build：强制本地源码构建，完全不碰 GHCR。
     #
-    # 策略：默认优先用预构建镜像，拉不到再退回源码构建。
-    #   - 默认：FENGFAN_PULL_POLICY=missing + GHCR 前缀。本地已有镜像直接复用；
-    #     没有则从 GHCR 拉。三者都拉不到时才 --build（见下方 fallback）。
-    #   - --build：强制源码构建，不碰 GHCR（完全离线/改过代码时用）。
+    # 何时必须用 --build：分支上改过代码但还没打成 release tag。GHCR 上的
+    # 镜像来自最近一次 tag 对应的提交，而 image label 里的 org.opencontainers.image.revision
+    # 会写明是哪个 commit——如果它不等于当前 HEAD，那么即使拉取成功，跑的也是
+    # 旧代码。这是最容易误判的情况：部署"成功"了，但改的东西根本没上线。
+    # 验证方法：docker image inspect <镜像> --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
     #
-    # 注意：GHCR 上的包默认是私有的（CI 用 GITHUB_TOKEN 推送）。私有包必须
-    # 先 `docker login ghcr.io`，否则匿名拉取会 404 —— 注意 404 而不是 401，
-    # 容易误判成「镜像不存在」。
+    # 注意：GHCR 上的包默认私有（CI 用 GITHUB_TOKEN 推送）。未登录时拉取返回
+    # 404 而不是 401，容易被误读成"镜像不存在"。
     if [ "$DO_BUILD" -eq 1 ]; then
         export FENGFAN_IMAGE_REGISTRY=""
         export FENGFAN_PULL_POLICY="missing"
         up_args+=( --build )
-        log_info "强制本地源码构建（--build）"
+
+        # 把当前 commit 编进镜像（Dockerfile 会写成 ENV COMMIT_ID），
+        # 这样部署完成后 print_summary 能验证跑的就是这个 HEAD，
+        # 也能在「系统信息」页看到实际运行的版本。不传的话镜像无版本标记，
+        # 一旦哪天回退到拉取镜像就再也分不清跑的是哪版代码。
+        local cur_commit
+        cur_commit="$(cd "$PROJECT_ROOT" && git rev-parse HEAD 2>/dev/null || echo '')"
+        if [ -n "$cur_commit" ]; then
+            export COMMIT_ID_ARG="$cur_commit"
+            export BUILD_TIME_ARG="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            log_info "强制本地源码构建（--build），镜像来自当前分支代码"
+            log_info "  HEAD: ${cur_commit:0:7}"
+        else
+            log_info "强制本地源码构建（--build），镜像来自当前分支代码"
+            log_warn "  未能读取 git commit（不在 git 仓库内？），镜像将不带版本标记"
+        fi
         log_info "  首次构建需编译 Go + 前端 + Python 依赖（含 Rust 工具链），约 20–40 分钟"
     else
         if [ -z "${FENGFAN_IMAGE_REGISTRY:-}" ]; then
@@ -369,6 +384,8 @@ start_stack() {
         export FENGFAN_PULL_POLICY="${FENGFAN_PULL_POLICY:-missing}"
         log_info "镜像来源：${FENGFAN_IMAGE_REGISTRY}fengfan-*:${FENGFAN_VERSION:-latest}"
         log_info "  本地缺失时会自动从 GHCR 拉取（pull_policy=${FENGFAN_PULL_POLICY}）"
+        log_warn "  注意：GHCR 镜像对应的是它的 release tag，未必等于当前分支 HEAD"
+        log_warn "  改过代码但没发版时请用 --build，否则部署的是旧代码"
         if [ -z "${GHCR_USER:-}" ]; then
             log_warn "  GHCR 包默认私有：首次部署需先 docker login ghcr.io"
             log_warn "  未登录时拉取会返回 404（不是 401），脚本会自动回退到源码构建"
@@ -461,11 +478,51 @@ print_summary() {
     local email
     email="$(env_get WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL)"
 
+    # 报告实际部署的代码版本，和当前分支对比。
+    # 为什么必须做这件事：拉取预构建镜像时，镜像可能是某个旧 tag 编译的。
+    # 部署会"成功"、健康检查会通过、页面能打开，但跑的其实是旧代码 ——
+    # 改过的功能不生效，排查起来极浪费时间。这里把两者的 commit 摆出来，
+    # 不一致就明确警告，让判断有依据而不是靠猜。
+    #
+    # 版本信息可能记录在两处，取决于镜像怎么构建的：
+    #   - CI 构建（docker/metadata-action）：org.opencontainers.image.revision label
+    #   - 本地构建：Dockerfile 把 COMMIT_ID_ARG 写进 ENV COMMIT_ID
+    # 两处都查，取到哪个用哪个。
+    local image_ref image_rev head_rev
+    head_rev="$(cd "$PROJECT_ROOT" && git rev-parse --short=7 HEAD 2>/dev/null || echo '')"
+    image_ref="$(cd "$PROJECT_ROOT" && "${COMPOSE[@]}" config 2>/dev/null \
+        | awk '/image: .*fengfan-app/ { print $2; exit }')"
+    image_rev=""
+    if [ -n "$image_ref" ]; then
+        image_rev="$(docker image inspect "$image_ref" \
+            --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null | cut -c1-7)"
+        if [ -z "$image_rev" ]; then
+            image_rev="$(docker image inspect "$image_ref" \
+                --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null \
+                | awk -F= '/^COMMIT_ID=/{ print $2; exit }' | cut -c1-7)"
+        fi
+    fi
+
     echo
     log_success "部署完成"
     echo
     echo "  前端地址   : $front_url"
     echo "  后端健康   : http://127.0.0.1:${app_port}/health/ready"
+    if [ "$DO_BUILD" -eq 1 ]; then
+        echo "  代码版本   : 本地源码构建，即当前 HEAD ${head_rev:-unknown}"
+    elif [ -n "$image_rev" ] && [ -n "$head_rev" ]; then
+        if [ "$image_rev" = "${head_rev:0:7}" ]; then
+            echo "  代码版本   : $image_rev（与当前 HEAD 一致）"
+        else
+            echo "  代码版本   : 镜像 $image_rev ≠ 当前 HEAD ${head_rev:0:7}"
+            log_warn "部署的镜像不是当前分支代码！改动的功能不会生效。"
+            log_warn "  要部署当前代码，请重新运行: ./scripts/deploy.sh --build"
+        fi
+    elif [ -z "$image_rev" ]; then
+        echo "  代码版本   : 镜像未带版本标记（无法与 HEAD 比对）"
+        log_warn "无法确认部署的是否为当前 HEAD ${head_rev:0:7} 的代码。"
+        log_warn "  要确保跑的是当前代码，请用: ./scripts/deploy.sh --build"
+    fi
     echo "  登录邮箱   : ${email:-<未配置>}"
     if [ -z "$ADMIN_PASSWORD" ]; then
         echo "  登录密码   : 见容器内 /data/files/.bootstrap_admin_credentials"
