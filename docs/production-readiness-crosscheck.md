@@ -7,7 +7,8 @@
 >
 > **发版状态（2026-12-12 更新）**：R-1、R-2、K-1、K-2 由 `v1.3.2` 发版处理，过程与实测见第十二节。
 > 同节记录四项新发现及其修复（N-3 脚本可执行位、N-4 `.env` 镜像前缀、N-5 依赖未就绪时的回退、N-6 升级时拉取被跳过），
-> 以及两项未修的发现（N-1 GHCR 拉取吞吐、N-2 docreader 镜像源与 `uv.lock` 冲突）。修复随 `v1.3.3`、`v1.3.4` 发布。
+> 修复随 `v1.3.3`、`v1.3.4` 发布，`v1.3.4` 已通过全新克隆首次部署与升级流程两项终验。
+> 未修的发现三项：N-1 GHCR 拉取吞吐、N-2 docreader 镜像源与 `uv.lock` 冲突、N-7 镜像标签发布不是原子操作。
 > 仍未处理：T-1（需改 CI）。
 
 > 分支：`audit/prod-readiness`（HEAD `25995ca4c`，基于 `fe6762fd4` 演进 **68 个提交**，该基线领先发布 tag `v1.3.1` 7 个提交）
@@ -531,6 +532,23 @@ PGPASSWORD=... pg_dump -U <non-superuser> -d <db> -f out.dump
 
 用法：`.env` 中设置 `FENGFAN_IMAGE_REGISTRY=ghcr.nju.edu.cn/xfx262866551/`，compose 按 `${FENGFAN_IMAGE_REGISTRY}fengfan-app:${FENGFAN_VERSION}` 解析镜像名。`v1.3.2` 的 `deploy.sh` 不读取 `.env` 中的该变量（N-4，12.5），`v1.3.3` 起两种写法均可：写入 `.env`，或以环境变量形式 `FENGFAN_IMAGE_REGISTRY=... ./scripts/deploy.sh` 传入。README 已补充说明。加速站属于第三方服务。
 
+### 12.3 N-2：配置 PyPI 镜像源后 docreader 镜像构建必然失败
+
+**现象**：`.env` 设置 `UV_INDEX_URL` / `PIP_INDEX_URL` / `PYPI_MIRROR` 任一变量后，`docker compose build docreader` 在 `builder 9/11` 失败：
+
+```
+error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
+  cause: The index for locked package `beautifulsoup4==4.14.2` is no longer configured: <https://pypi.org/simple>
+```
+
+**原因**：`docker/Dockerfile.docreader:88` 在配置了镜像源时执行 `UV_INDEX_URL="$RESOLVED_PYPI" python -m uv sync --locked --no-dev`，而 `docreader/uv.lock` 的 103 处 `source = { registry = ... }` 全部指向 `https://pypi.org/simple`。`--locked` 要求锁文件与当前索引配置一致，两者冲突。
+
+**影响**：`deploy.sh --build`，以及默认路径拉取失败后的自动回退（`start_stack` 中 `up` 失败后的分支），在配置了 PyPI 镜像源的机器上都会在 docreader 处失败。`.env.example` 原先只把这三项列为可选项，未说明该后果。中国大陆网络下直连 GHCR 拉取慢（12.2），回退到源码构建时又需要镜像源加速，两条路径因此互相排斥。
+
+**来源**：`main` 既有。该行由 `493b90c13`（2026-12-07）引入，`v1.3.1` 与 `fe6762fd4` 的 `Dockerfile.docreader` 第 88 行相同。
+
+**处理**：本次仅在 `.env.example` 与 README 注明保持这三项为空，未修改 Dockerfile。修复方向：镜像源通过 uv 的 `[[tool.uv.index]]` 显式命名并写入锁文件，或在构建时以 `--frozen` 替代 `--locked` 并另行校验锁文件哈希。
+
 ### 12.4 N-3：`scripts/` 下 10 个脚本没有可执行位，Linux 上按文档执行报 `Permission denied`
 
 **现象**（Linux 容器内克隆 `v1.3.2` 实测）：
@@ -567,24 +585,7 @@ PGPASSWORD=... pg_dump -U <non-superuser> -d <db> -f out.dump
 
 **来源**：本分支引入（`e3585ac8f`），自 `deploy.sh` 加入起即存在。
 
-**修复**：镜像前缀与标签按"进程环境变量 > `.env` > 默认值"取值后再导出，日志输出解析后的来源。运行摘要中镜像提交号与 HEAD 不一致时，分别给出两种处理方式：已发布新版本时先执行 `docker compose pull`，当前代码未发版时用 `--build`。README 新增升级步骤。
-
-### 12.3 N-2：配置 PyPI 镜像源后 docreader 镜像构建必然失败
-
-**现象**：`.env` 设置 `UV_INDEX_URL` / `PIP_INDEX_URL` / `PYPI_MIRROR` 任一变量后，`docker compose build docreader` 在 `builder 9/11` 失败：
-
-```
-error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
-  cause: The index for locked package `beautifulsoup4==4.14.2` is no longer configured: <https://pypi.org/simple>
-```
-
-**原因**：`docker/Dockerfile.docreader:88` 在配置了镜像源时执行 `UV_INDEX_URL="$RESOLVED_PYPI" python -m uv sync --locked --no-dev`，而 `docreader/uv.lock` 的 103 处 `source = { registry = ... }` 全部指向 `https://pypi.org/simple`。`--locked` 要求锁文件与当前索引配置一致，两者冲突。
-
-**影响**：`deploy.sh --build`，以及默认路径拉取失败后的自动回退（`deploy.sh` 第 427–437 行），在配置了 PyPI 镜像源的机器上都会在 docreader 处失败。`.env.example` 把这三项作为可选项提供（第 65–68 行），未说明该后果。中国大陆网络下直连 GHCR 拉取慢（12.2），回退到源码构建时又需要镜像源加速，两条路径因此互相排斥。
-
-**来源**：`main` 既有。该行由 `493b90c13`（2026-12-07）引入，`v1.3.1` 与 `fe6762fd4` 的 `Dockerfile.docreader` 第 88 行相同。
-
-**处理**：本次仅在 `.env.example` 与 README 注明保持这三项为空，未修改 Dockerfile。修复方向：镜像源通过 uv 的 `[[tool.uv.index]]` 显式命名并写入锁文件，或在构建时以 `--frozen` 替代 `--locked` 并另行校验锁文件哈希。
+**修复**：镜像前缀与标签按"进程环境变量 > `.env` > 默认值"取值后再导出，日志输出解析后的来源。运行摘要中镜像提交号与 HEAD 不一致时，分别给出两种处理方式：已发布新版本时先执行 `docker compose pull`，当前代码未发版时用 `--build`。README 新增升级步骤。该步骤中"已发布新版本时先执行 `docker compose pull`"的提示存在 N-6 的问题（12.9），`v1.3.4` 起改为检查镜像拉取输出。
 
 ### 12.6 N-5：依赖服务未就绪时回退到源码构建（D-6 的实测触发）
 
@@ -675,11 +676,59 @@ postgres 恢复为 healthy 后重跑脚本，45 秒内收敛。
 
 **修复**：`deploy.sh` 在 `up` 之前显式执行三个应用服务的 `pull`，失败时告警并继续使用本地镜像；升级步骤改为 `git pull` 加 `./scripts/deploy.sh`。随 `v1.3.4` 发布。
 
-### 12.10 发版 `v1.3.4`
+### 12.10 发版 `v1.3.4` 与终验
 
-应用代码与 `v1.3.2`、`v1.3.3` 相同，变更为 N-6 的修复、版本号与文档。`v1.3.4` 上的全新克隆部署与升级流程复验结果记录在发版后的审计分支提交中。
+| 步骤 | 结果 |
+|---|---|
+| 提交 | `e08ecdd98`（N-6 修复）、`d91485181`（版本号 `1.3.4`、CHANGELOG、供应链清单、文档） |
+| PR #3 CI（`d91485181`，`pull_request` 事件） | App 12 分 49 秒、Frontend 3 分 05 秒、供应链 46 秒、Helm 19 秒，全部通过 |
+| `main` 快进 | `8209636d7..d91485181`，PR #3 标记为 MERGED |
+| 标签与镜像 | `v1.3.4` 指向 `d91485181`；run 48861168113 的 `merge-docreader` 在登录 GHCR 时收到 503，重跑失败作业后成功（12.11） |
+| registry 核对 | 三个镜像的 `latest` 与 `1.3.4` 索引摘要相同：app `6aec002e`、ui `f14880f6`、docreader `f4bbfccd`；revision 均为 `d914851`，version 均为 `v1.3.4`；加速站摘要一致 |
+| Linux 容器克隆 `v1.3.4` | 4 个文档脚本模式为 755，`./scripts/deploy.sh --help` exit 0，`--prepare-only` 正常 |
+| GitHub Release | `v1.3.4` 已创建，标记为 Latest |
 
-### 12.11 本次关闭的条目
+**升级流程**（现有栈运行 `v1.3.3` 镜像，revision `8209636`）：
+
+```
+checked out: v1.3.4 HEAD=d91485181
+[INFO] 拉取或校验应用镜像...
+ Image .../fengfan-ui:latest Pulled
+ 代码版本   : d914851（与当前 HEAD 一致）
+deploy_exit=0 elapsed=308s
+after: running app image=6aec002eba3d revision=d914851
+```
+
+操作为 `git checkout v1.3.4` 加 `./scripts/deploy.sh`，未执行单独的 `docker compose pull`。
+
+**首次部署**（Docker 环境清空后全新克隆 `main`，`.env` 设置 `APP_PORT=18080` 与 `FENGFAN_IMAGE_REGISTRY`）：
+
+| 项 | 结果 |
+|---|---|
+| 脚本输出 | `镜像来源：ghcr.nju.edu.cn/xfx262866551/fengfan-*:latest`；三个镜像 Pulled；`代码版本: d914851（与当前 HEAD 一致）` |
+| 耗时 | 296 秒，含约 2.1 GB 镜像拉取 |
+| 容器 | app、frontend、docreader、postgres、redis 均 healthy |
+| 运行镜像 | 三个镜像 revision 均为 `d914851`，摘要与 GHCR 索引摘要一致 |
+| `/api/v1/system/info` | `version=1.3.4`，`commit_id=d914851`，`docreader_version=1.3.4`，`docreader_commit_id=d914851` |
+| 冒烟 | 29 项全部通过：容器状态、镜像标识、未登录访问、超管登录、业务接口、日志脱敏 |
+
+### 12.11 N-7：三个镜像的标签由独立作业发布，部分失败时 `latest` 处于混合状态
+
+**现象**：run 48861168113 中 `build-ui`（19:46:58 UTC）与 `merge-app`（19:56:00）成功，`merge-docreader` 在 19:51:34 失败：
+
+```
+##[error]Error response from daemon: Get "https://ghcr.io/v2/": received unexpected HTTP status: 503 Service Unavailable
+```
+
+重跑失败作业（19:56:44–19:57:10）后成功。
+
+**影响**：`ui` 的 `latest` 在 19:46:58 更新为 `v1.3.4`，`app` 在 19:56:00，`docreader` 在重跑完成的 19:57:10。19:46:58–19:57:10 之间三个镜像的 `latest` 版本不一致，该窗口内以 `latest` 部署的实例混跑两个版本；版本标签 `1.3.4` 在该窗口内同样只覆盖部分镜像。
+
+**来源**：`main` 既有的工作流结构，`.github/workflows/docker-image.yml` 未被本分支修改。
+
+**处理**：本次以重跑解决，未修改工作流。改进方向：各构建作业只推送摘要，三个镜像的标签由一个最终作业在全部摘要就绪后统一创建。
+
+### 12.12 本次关闭的条目
 
 | 编号 | 关闭依据 |
 |---|---|
@@ -693,7 +742,7 @@ postgres 恢复为 healthy 后重跑脚本，45 秒内收敛。
 | N-5 | 依赖服务未就绪时等待并重试，不再回退源码构建 |
 | N-6 | `deploy.sh` 启动前显式拉取三个应用镜像，升级步骤为 `git pull` 加 `./scripts/deploy.sh` |
 
-### 12.12 遗留
+### 12.13 遗留
 
 | 编号 | 内容 |
 |---|---|
@@ -701,7 +750,8 @@ postgres 恢复为 healthy 后重跑脚本，45 秒内收敛。
 | Go Lint | 剩余条目均为 `main` 既有，`--new-from-merge-base` 按 git hunk 取范围，改动文件会把相邻既有代码纳入 |
 | N-2 | docreader 镜像源与 `uv.lock` 冲突，未修 |
 | D-6 | `print_summary` 的 revision 比对只告警不阻断；`deploy.sh` 的 GHCR 可见性提示为静态文案，包可见性变更后需同步修改 |
-| 升级 | 首次部署后到 `v1.3.3` 为止的版本，升级需以 `FENGFAN_PULL_POLICY=missing docker compose -f docker-compose.yml -f docker-compose.prod.yml pull` 取到新镜像；`v1.3.4` 起由 `deploy.sh` 完成 |
+| 升级 | `v1.3.4` 之前的脚本不含自动拉取，从这些版本升级时需先 `git pull` 取到 `v1.3.4` 的脚本；Release 说明已写明 |
+| N-7 | 镜像工作流的标签发布不是原子操作，单个合并作业失败会使 `latest` 混合两个版本，未修改工作流 |
 | 脚本模式 | `scripts/` 之外 9 个 `100644` 脚本的调用方式未逐个核实（12.4） |
 | 测试稳定性 | DocReader 的 `test_large_pdf_buffers_are_released_after_rpc` 为内存回收阈值断言，存在偶发失败（12.1） |
 | `deploy.sh` 测试 | 没有自动化测试，验证依赖全新克隆部署 |
