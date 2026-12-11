@@ -164,18 +164,35 @@ run_backup() {
   export PGPASSWORD="${DB_PASSWORD:-}"
   local rc=0
   # 若本地存在运行中的 fengfan-postgres 容器且 DB_HOST 为容器默认名（postgres/127.0.0.1/localhost），优先走容器内 pg_dump
+  #
+  # --enable-row-security（M-4）：000197 对 10 张表开启了 FORCE ROW LEVEL SECURITY。
+  # pg_dump 默认 row_security=off，只要连库角色不是超级用户也没有 BYPASSRLS，导出
+  # 受 RLS 约束的表就直接报 "query would be affected by row-level security policy"，
+  # 于是托管 PostgreSQL（通常就是非超级用户）上线后每晚备份全部失败。
+  #
+  # 该开关让 pg_dump 在导出时启用行安全。000197 的策略默认放行——只有事务显式
+  # SET LOCAL app.rls_enforced='on' 才真正过滤——所以备份导出的仍是完整数据，
+  # 不会丢行。
+  #
+  # 注意：这个开关是必要条件，不是充分条件。实测（ParadeDB 镜像 + 非超级用户）加
+  # 上它之后，RLS 报错消失，但会把下一个权限问题暴露出来：
+  #   permission denied for schema tiger
+  # 因为 pg_dump 会遍历库里所有 schema（tiger / topology / paradedb / pdb 由扩展
+  # 创建），而备份角色没有它们的 USAGE。托管库上线前必须由 DBA 预授：
+  #   GRANT USAGE ON SCHEMA paradedb, pdb, topology, tiger TO <backup_role>;
+  # 或改用带 BYPASSRLS 的专用备份角色。授予后实测导出成功。
   if command -v docker >/dev/null 2>&1 && \
      [[ "${DB_HOST}" == "postgres" || "${DB_HOST}" == "127.0.0.1" || "${DB_HOST}" == "localhost" ]] && \
      docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "${PG_CONTAINER}"; then
     docker exec -e PGPASSWORD "${PG_CONTAINER}" \
-      pg_dump -U "${DB_USER}" -d "${DB_NAME}" -Fc -Z 6 > "${BACKUP_TMP}" || rc=$?
+      pg_dump --enable-row-security -U "${DB_USER}" -d "${DB_NAME}" -Fc -Z 6 > "${BACKUP_TMP}" || rc=$?
     if (( rc == 0 )); then
       docker exec -i "${PG_CONTAINER}" pg_restore -l < "${BACKUP_TMP}" >/dev/null 2>&1 || rc=$?
     fi
   else
     # 云托管 RDS 或远程 PostgreSQL：使用宿主机 pg_dump 并透传 PGSSLMODE
     PGSSLMODE="${DB_SSLMODE}" \
-      pg_dump -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" -Fc -Z 6 -f "${BACKUP_TMP}" || rc=$?
+      pg_dump --enable-row-security -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" -Fc -Z 6 -f "${BACKUP_TMP}" || rc=$?
     if (( rc == 0 )) && command -v pg_restore >/dev/null 2>&1; then
       pg_restore -l "${BACKUP_TMP}" >/dev/null 2>&1 || rc=$?
     fi

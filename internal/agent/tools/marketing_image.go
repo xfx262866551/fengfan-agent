@@ -142,7 +142,47 @@ const (
 	lastImageCacheRedisPrefix   = "weknora:marketing:last_image:item:"
 	lastImageCacheRedisTTL      = 2 * time.Hour
 	lastImageCacheMaxRedisBytes = 8 * 1024 * 1024
+
+	// lastImageCacheRedisSeenKey counts how many session keys this cache has put
+	// into the shared Redis. Without it a per-session TTL was the only bound: every
+	// session that ever generated an image parked up to 8 MiB for two hours, so a
+	// 200 MB Helm Redis filled after roughly 50–130 sessions and then
+	// --maxmemory-policy noeviction rejected every write, taking the Asynq queue,
+	// SSE stream manager, distributed locks and rate limiters down with it (B-2).
+	//
+	// The cap mirrors the in-process bound (lastImageCacheMaxSessions), so the Redis
+	// tier never holds more sessions than the memory tier would. Reaching it is not
+	// a failure: the in-process cache and the message_artifacts fallback both still
+	// serve reference_image="last"; a new session simply waits for an older key to
+	// expire before it gets a Redis slot.
+	lastImageCacheRedisSeenKey = "weknora:marketing:last_image:sessions"
 )
+
+// redisSetIfUnderCap writes key unless the shared session count has reached the
+// cap, returning true when it wrote.
+//
+// The counter carries a TTL longer than the entry TTL, so a quiet deployment
+// resets it instead of growing forever. Overcounting (entries expiring
+// individually before the counter) only makes the cap more conservative, which is
+// the safe direction for a noeviction datastore.
+func redisSetIfUnderCap(ctx context.Context, rdb *redis.Client, key string, payload []byte, ttl time.Duration) bool {
+	if rdb == nil {
+		return false
+	}
+	// Admission check first: when already at the cap, skip without incrementing, so
+	// a full cache does not keep inflating the counter.
+	if n, err := rdb.Get(ctx, lastImageCacheRedisSeenKey).Int(); err == nil && n >= lastImageCacheMaxSessions {
+		return false
+	}
+	if err := rdb.Set(ctx, key, payload, ttl).Err(); err != nil {
+		return false
+	}
+	pipe := rdb.Pipeline()
+	pipe.Incr(ctx, lastImageCacheRedisSeenKey)
+	pipe.Expire(ctx, lastImageCacheRedisSeenKey, lastImageCacheRedisTTL*2)
+	_, _ = pipe.Exec(ctx)
+	return true
+}
 
 // NewLastImageCache 构造跨回合共享的「上一张」缓存（service 层持有）。
 func NewLastImageCache() *LastImageCache {
@@ -181,7 +221,7 @@ func (c *LastImageCache) put(sessionID, dataURI, size string) {
 	if rdb != nil && sessionID != "" && len(dataURI) <= lastImageCacheMaxRedisBytes {
 		if raw, err := json.Marshal(lastImageRedisPayload{DataURI: dataURI, Size: size}); err == nil {
 			rctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-			_ = rdb.Set(rctx, lastImageCacheRedisPrefix+sessionID, raw, lastImageCacheRedisTTL).Err()
+			redisSetIfUnderCap(rctx, rdb, lastImageCacheRedisPrefix+sessionID, raw, lastImageCacheRedisTTL)
 			cancel()
 		}
 	}

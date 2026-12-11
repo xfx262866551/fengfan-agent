@@ -39,7 +39,9 @@ services:
       - GIN_MODE=release
       # 同仓进程角色拆分：单机默认 all；多副本高并发生产可拆分为 api（仅在线 HTTP/SSE）、worker（仅 Asynq 队列）与 scheduler（定时任务+IM 长连）
       - WEKNORA_ROLE=${WEKNORA_ROLE:-all}
-      - LOG_LEVEL=${LOG_LEVEL:-info}
+      # Hardened (D-1): pinned, not a soft default. A leftover dev .env sets
+      # LOG_LEVEL=debug and would otherwise win, spilling request bodies at debug.
+      - LOG_LEVEL=info
       - AUTO_MIGRATE=${AUTO_MIGRATE:-true}
       - AUTO_MIGRATE_STRICT=true
       - AUTO_RECOVER_DIRTY=${AUTO_RECOVER_DIRTY:-false}
@@ -61,13 +63,24 @@ services:
       - GRPC_TLS_SERVER_NAME=${GRPC_TLS_SERVER_NAME:-}
       # 生产评测侧车共享令牌（>=16 字节强随机值，与下方 eval-ragas 保持一致）
       - EVAL_RAGAS_API_KEY=${EVAL_RAGAS_API_KEY:-}
-      # 生产 SSRF 白名单默认留空，严禁放行 localhost / 127.0.0.1 / *.svc.cluster.local；仅按需填精确内部服务名
+      # 生产 SSRF 白名单：SSRF_WHITELIST 默认留空，严禁放行 localhost / 127.0.0.1 /
+      # *.svc.cluster.local；仅按需填精确内部服务名。
+      #
+      # SSRF_WHITELIST_EXTRA 只放行**本编排自带的**侧车服务名（D-3）。此前这里
+      # 覆盖成空串，而基础编排默认放行 minio / mcp-erp-server / mcp-oa-server /
+      # searxng 等；结果是 `STORAGE_TYPE=minio` 时 app 初始化 MinIO 客户端就被
+      # SSRF 校验拒绝，起不来。放行的都是 compose 内网的服务名，不含 IP 与
+      # localhost，安全检查的本意（禁止访问公网/元数据地址）仍然成立。
+      # 运维自有的内部服务请自行追加到 SSRF_WHITELIST_EXTRA 环境变量。
       - SSRF_WHITELIST=${SSRF_WHITELIST:-}
-      - SSRF_WHITELIST_EXTRA=${SSRF_WHITELIST_EXTRA:-}
+      - SSRF_WHITELIST_EXTRA=${SSRF_WHITELIST_EXTRA:-minio,mcp-erp-server,mcp-oa-server,searxng}
       # 多副本生产环境必须使用共享对象存储（s3 / oss / cos / tos / obs / minio），禁止使用单机 local 盘
       - STORAGE_TYPE=${STORAGE_TYPE:-local}
-      - DISABLE_REGISTRATION=${DISABLE_REGISTRATION:-true}
-      - WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED=${WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED:-true}
+      # Hardened (D-1): pinned. `deploy.sh --dev` writes DISABLE_REGISTRATION=false
+      # into the same .env; a soft default let that value reach production and
+      # open self-service registration on a public deployment.
+      - DISABLE_REGISTRATION=true
+      - WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED=true
       - ENTERPRISE_ORG_STRUCTURE=${ENTERPRISE_ORG_STRUCTURE:-true}
       - ENTERPRISE_ORG_STRUCTURE_ENABLED=${ENTERPRISE_ORG_STRUCTURE_ENABLED:-true}
       - ENTERPRISE_TIER_WRITE_GATE=${ENTERPRISE_TIER_WRITE_GATE:-true}
@@ -82,7 +95,7 @@ services:
       - ENTERPRISE_AGENT_TOOL_WHITELIST_MODE=${ENTERPRISE_AGENT_TOOL_WHITELIST_MODE:-enforce}
       - ENTERPRISE_AGENT_CONFIRM_RISKY=${ENTERPRISE_AGENT_CONFIRM_RISKY:-true}
       - ENTERPRISE_EVAL_CONSOLE=${ENTERPRISE_EVAL_CONSOLE:-true}
-      - ENABLE_DEMO_SEED=${ENABLE_DEMO_SEED:-false}
+      - ENABLE_DEMO_SEED=false
       - WEKNORA_WEB_DIR=${DOCKER_WEKNORA_WEB_DIR:-}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
       - MODEL_POOL_ALERT_CHANNEL=${MODEL_POOL_ALERT_CHANNEL:-}
@@ -112,8 +125,9 @@ services:
       - GRPC_TLS_KEY=${GRPC_TLS_KEY:-}
       - GRPC_TLS_CA=${GRPC_TLS_CA:-}
       - GRPC_MTLS_REQUIRE_CLIENT_CERT=${GRPC_MTLS_REQUIRE_CLIENT_CERT:-false}
+      # 同 app：只放行本编排自带侧车，保持对 localhost / 元数据地址的拒绝（D-3）。
       - SSRF_WHITELIST=${SSRF_WHITELIST:-}
-      - SSRF_WHITELIST_EXTRA=${SSRF_WHITELIST_EXTRA:-}
+      - SSRF_WHITELIST_EXTRA=${SSRF_WHITELIST_EXTRA:-minio,mcp-erp-server,mcp-oa-server,searxng}
     logging: *default-logging
     mem_limit: ${DOCREADER_MEM_LIMIT:-4g}
     pids_limit: ${DOCREADER_PIDS_LIMIT:-512}

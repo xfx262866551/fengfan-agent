@@ -17,6 +17,12 @@ import (
 )
 
 func TestValidateProductionMultiReplicaStorage(t *testing.T) {
+	// The assertions near the bottom call ValidateProductionSecrets, which runs the
+	// datastore-password gate first; without these it returns "DB_PASSWORD must be
+	// set ..." (T-2). Values are placeholders, not real credentials.
+	t.Setenv("DB_PASSWORD", "placeholder-db-password-for-test")
+	t.Setenv("REDIS_PASSWORD", "placeholder-redis-password-for-test")
+
 	// Non-release mode always allows local storage.
 	assert.NoError(t, ValidateProductionMultiReplicaStorage("debug", "local", "api", "true", ""))
 

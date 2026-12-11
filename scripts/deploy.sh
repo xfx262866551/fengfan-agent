@@ -284,9 +284,37 @@ prepare_env() {
         env_set DISABLE_REGISTRATION "false"
         log_info "开发模式：GIN_MODE=debug，开放注册"
     else
-        # GIN_MODE / DISABLE_REGISTRATION 由 docker-compose.prod.yml 强制，
-        # 这里只在 .env 里补一个可读的说明值，避免用户误以为需要自己配
-        :
+        # 生产模式：把 --dev 遗留的开发态值改回生产值（D-1）。
+        #
+        # 这里以前是空的，注释还写着"由 docker-compose.prod.yml 强制"——但那份
+        # 文件当时用的是 ${DISABLE_REGISTRATION:-true} 软默认，.env 里的值仍然
+        # 优先。于是"先试 --dev、再部署生产"这个最常见的上手顺序，会让公网实例
+        # 开放自助注册。叠加文件现在已写死，这里再兜一层：.env 是用户会翻看的
+        # 地方，留着 false 会让人以为生产真的开了注册。
+        local drift=0
+        if [ "$(env_get GIN_MODE)" = "debug" ]; then
+            env_set GIN_MODE "release"
+            drift=1
+        fi
+        if [ "$(env_get DISABLE_REGISTRATION)" = "false" ]; then
+            env_set DISABLE_REGISTRATION "true"
+            drift=1
+        fi
+        if [ "$(env_get LOG_LEVEL)" = "debug" ]; then
+            env_set LOG_LEVEL "info"
+            drift=1
+        fi
+        # 前端端口：生产反代示例固定转发到 127.0.0.1:8081，而 .env.example 历史上
+        # 写过 FRONTEND_PORT=80。两个值一起错时部署脚本的自检也读同一个变量，
+        # 会"检查通过但 UI 502"，所以这里把遗留的 80 改回生产默认（D-2）。
+        if [ "$(env_get FRONTEND_PORT)" = "80" ]; then
+            env_set FRONTEND_PORT "8081"
+            drift=1
+        fi
+        if [ "$drift" -eq 1 ]; then
+            changed=1
+            log_warn "检测到 .env 残留开发态配置（GIN_MODE/DISABLE_REGISTRATION/LOG_LEVEL），已改回生产值"
+        fi
     fi
 
     if [ "$changed" -eq 1 ]; then

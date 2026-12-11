@@ -352,6 +352,13 @@ func TestValidateProductionSecretsRejectsMinIODefaultsInReleaseMode(t *testing.T
 	validJWT := "prod-strong-jwt-secret-key-2026-fengfan"
 	validAES := "0123456789abcdef0123456789abcdef"
 
+	// ValidateProductionSecrets also enforces the datastore-password gate, which
+	// runs BEFORE the MinIO checks. Without these it returns "DB_PASSWORD must be
+	// set ..." and every assertion below fails on the wrong error (T-2). Values
+	// are placeholders, not real credentials.
+	t.Setenv("DB_PASSWORD", "placeholder-db-password-for-test")
+	t.Setenv("REDIS_PASSWORD", "placeholder-redis-password-for-test")
+
 	t.Setenv("STORAGE_TYPE", "minio")
 	t.Setenv("MINIO_ACCESS_KEY_ID", "minioadmin")
 	t.Setenv("MINIO_SECRET_ACCESS_KEY", "minioadmin")

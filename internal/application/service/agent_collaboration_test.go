@@ -61,6 +61,18 @@ func (f *collaborationTenants) GetTenantByID(context.Context, uint64) (*types.Te
 	return &types.Tenant{ID: 7, AssistantConfig: &types.AssistantConfig{MaxAccessLevel: f.level}}, nil
 }
 
+// GetCompanyRootTenant is reached by automation validation (automation.go) when a
+// task names an external datasource: those hang off the company root tenant, so
+// the check accepts both that and the caller's own workspace.
+//
+// The stub embeds interfaces.TenantService, so leaving this unimplemented meant a
+// nil embedded interface was dereferenced and the whole test binary died with a
+// nil-pointer panic (T-2) — every test ordered after it in the same package never
+// ran. Returning "no root tenant" keeps the check on the caller's workspace.
+func (f *collaborationTenants) GetCompanyRootTenant(context.Context) (*types.Tenant, error) {
+	return nil, nil
+}
+
 type collaborationMessages struct {
 	interfaces.MessageService
 	mu    sync.Mutex
