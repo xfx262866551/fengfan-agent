@@ -382,8 +382,8 @@ start_stack() {
     # 旧代码。这是最容易误判的情况：部署"成功"了，但改的东西根本没上线。
     # 验证方法：docker image inspect <镜像> --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
     #
-    # 注意：GHCR 上的包默认私有（CI 用 GITHUB_TOKEN 推送）。未登录时拉取返回
-    # 404 而不是 401，容易被误读成"镜像不存在"。
+    # 注意：GHCR 上的包当前为公开，匿名 manifest 请求返回 200。包改为私有时，
+    # 未登录拉取返回 404 而不是 401，容易被误读成"镜像不存在"。
     if [ "$DO_BUILD" -eq 1 ]; then
         export FENGFAN_IMAGE_REGISTRY=""
         export FENGFAN_PULL_POLICY="missing"
@@ -414,10 +414,7 @@ start_stack() {
         log_info "  本地缺失时会自动从 GHCR 拉取（pull_policy=${FENGFAN_PULL_POLICY}）"
         log_warn "  注意：GHCR 镜像对应的是它的 release tag，未必等于当前分支 HEAD"
         log_warn "  改过代码但没发版时请用 --build，否则部署的是旧代码"
-        if [ -z "${GHCR_USER:-}" ]; then
-            log_warn "  GHCR 包默认私有：首次部署需先 docker login ghcr.io"
-            log_warn "  未登录时拉取会返回 404（不是 401），脚本会自动回退到源码构建"
-        fi
+        log_info "  GHCR 包为公开，可匿名拉取；包改为私有时需先 docker login ghcr.io（未登录返回 404，不是 401）"
     fi
 
     log_info "启动容器..."

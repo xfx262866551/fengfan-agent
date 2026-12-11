@@ -158,28 +158,16 @@ Requirements: Docker Engine 24+, Docker Compose v2+.
 ```bash
 git clone https://github.com/xfx262866551/fengfan-agent.git
 cd fengfan-agent
-cp .env.example .env
 
-# Required 1 (release mode fails closed if blank or weak):
-# JWT_SECRET (>=16 bytes) and SYSTEM_AES_KEY (strictly 32 ASCII bytes)
-JWT=$(openssl rand -hex 32)
-AES=$(openssl rand -hex 16)
-sed -i.bak "s/^JWT_SECRET=.*/JWT_SECRET=${JWT}/; s/^SYSTEM_AES_KEY=.*/SYSTEM_AES_KEY=${AES}/" .env && rm -f .env.bak
-
-# Required 2 (public self-registration is disabled by default for security):
-# Bootstrap the initial superadmin account on first empty-DB startup
-# (alternatively, set DISABLE_REGISTRATION=false in .env to register via UI)
-cat >> .env <<'EOF'
-WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL=admin@fengfan.local
-WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD=ChangeMe@2026!
-EOF
-
-# Pulls ghcr.io/xfx262866551/fengfan-{ui,app,docreader}:latest automatically
-docker compose up -d
+# Generates all five required secrets into .env (idempotent), pulls the GHCR
+# images, starts the stack and waits for the health check
+./scripts/deploy.sh
 ```
 
-- **Web Workspace & 3D Digital Office**: **`http://localhost`** (sign in with the bootstrap superadmin email & password above and change the password after first login; configurable via `FRONTEND_PORT`, default `80`)
-- **Backend API Health Check**: **`http://localhost:8080/health`** and **`http://localhost:8080/health/ready`** (configurable via `APP_PORT`, default `8080`)
+The GHCR packages are public and pull anonymously; `docker login` is not required.
+
+- **Web Workspace & 3D Digital Office**: **`http://127.0.0.1:8081`** (sign in with the bootstrap superadmin account: the email defaults to `admin@fengfan.local`, and the password is generated on first empty-database start into `/data/files/.bootstrap_admin_credentials` inside the `app` container; configurable via `FRONTEND_PORT`, default `8081`)
+- **Backend API Health Check**: **`http://127.0.0.1:8080/health`** and **`http://127.0.0.1:8080/health/ready`** (configurable via `APP_PORT`, default `8080`; production mode binds ports to `127.0.0.1` only)
 
 > **Local Source Build / Air-Gapped / Production Overlay**:
 > - To build images locally from source, set `FENGFAN_IMAGE_REGISTRY=` (empty) in `.env` and run `docker compose up -d --build`. To skip embedded Rust toolchains for faster local builds, pass `WITH_ANYDOC=0 WITH_BROWSERSKILL=0`.

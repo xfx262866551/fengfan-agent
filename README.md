@@ -268,17 +268,18 @@ fengfan-agent/
 
 > **关于预构建镜像**：`deploy.sh` 默认从 GHCR 拉取预构建镜像
 > （`ghcr.io/xfx262866551/fengfan-{ui,app,docreader}`），版本由 `.env` 里的
-> `FENGFAN_VERSION` 决定（默认 `latest`，生产建议锁定为 `v1.3.1` 这样的具体 tag）。
+> `FENGFAN_VERSION` 决定（默认 `latest`，生产建议锁定为 `v1.3.2` 这样的具体 tag）。
 >
-> **GHCR 包默认是私有的**（CI 用 `GITHUB_TOKEN` 推送）。首次部署前需要登录：
+> **GHCR 包当前为公开**，可直接匿名拉取，无需登录。包的可见性以 GitHub Packages 页面为准；
+> 改为私有后，部署前需要登录：
 >
 > ```bash
-> echo "$GHCR_TOKEN" | docker login ghcr.io -u <你的GitHub用户名> --password-stdin
+> echo "$GHCR_TOKEN" | docker login ghcr.io -u <GitHub 用户名> --password-stdin
 > ```
 >
-> `GHCR_TOKEN` 是带 `read:packages` 权限的 GitHub PAT。未登录时拉取返回 **404**
+> `GHCR_TOKEN` 是带 `read:packages` 权限的 GitHub PAT。私有包未登录时拉取返回 **404**
 > （不是 401，容易误判成镜像不存在）；脚本会自动回退到本地源码构建（20–40 分钟）。
-> 若仓库已闭源或不需要远程拉取，直接用 `--build` 强制本地构建即可。
+> 若不需要远程拉取，直接用 `--build` 强制本地构建即可。
 
 
 ---
@@ -297,11 +298,7 @@ cd fengfan-agent
 
 首次执行约 3–5 分钟（拉取镜像 + 初始化数据库 + 跑完全部迁移）。
 
-拉取镜像前需要登录 GHCR（私有包），否则会回退到本地源码构建：
-
-```bash
-echo "$GHCR_TOKEN" | docker login ghcr.io -u <你的GitHub用户名> --password-stdin
-```
+GHCR 包为公开，`deploy.sh` 无需登录即可拉取；仅在包被改为私有时才需要先执行 `docker login ghcr.io`。
 
 完全离线或想改代码时用 `--build`：本地构建三个镜像，约 20–40 分钟，
 需要 4 核 / 8GB 内存 / 20GB 磁盘。
@@ -334,7 +331,9 @@ docker compose exec app cat /data/files/.bootstrap_admin_credentials
 
 > **本地源码构建 / 私有化镜像仓库说明**：
 > - 想加快首次构建：`WITH_ANYDOC=0 WITH_BROWSERSKILL=0 ./scripts/deploy.sh` 可跳过 Rust 工具链（会失去进程内解析与浏览器技能）。
-> - 私有化内网可将 `FENGFAN_IMAGE_REGISTRY=harbor.example.com/ai/` 指向自有镜像仓库，并用 `FENGFAN_VERSION=v1.3.1` 锁定版本。
+> - `--build` 时保持 `.env` 中的 `PIP_INDEX_URL` / `UV_INDEX_URL` / `PYPI_MIRROR` 为空：配置后 docreader 镜像构建会在 `uv sync --locked` 处失败（`docreader/uv.lock` 固定 `https://pypi.org/simple`）。
+> - 私有化内网可将 `FENGFAN_IMAGE_REGISTRY=harbor.example.com/ai/` 指向自有镜像仓库，并用 `FENGFAN_VERSION=v1.3.2` 锁定版本。
+> - 中国大陆网络直连 GHCR 较慢时，可设置 `FENGFAN_IMAGE_REGISTRY=ghcr.nju.edu.cn/xfx262866551/`，通过 GHCR 镜像加速站拉取；加速站属于第三方服务，可用性取决于其运营方。
 
 ---
 
@@ -446,7 +445,7 @@ python scripts/verify-enterprise.py
 | `WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD` | 如 `ChangeMe@2026!` | 初始超管密码（留空则自动生成强密码并写入受限凭证文件） |
 | `DISABLE_REGISTRATION` | `true` | 是否关闭公网自助注册（改为 `false` 可在登录页自行注册） |
 | `FENGFAN_IMAGE_REGISTRY` | `ghcr.io/xfx262866551/` | 镜像前缀；设为空走本地镜像名，内网可改私有 Harbor 前缀 |
-| `FENGFAN_VERSION` | `latest`（建议生产锁 `v1.3.1`） | 风帆自有镜像标签，与上游 `UPSTREAM_WEKNORA_VERSION` 独立隔离 |
+| `FENGFAN_VERSION` | `latest`（建议生产锁 `v1.3.2`） | 风帆自有镜像标签，与上游 `UPSTREAM_WEKNORA_VERSION` 独立隔离 |
 | `FRONTEND_PORT` / `APP_PORT` | `80` / `8080` | Docker Compose 宿主机 Web 与 API 映射端口 |
 | `DB_PASSWORD` / `REDIS_PASSWORD` | 生产请务必替换 | PostgreSQL 与 Redis 访问口令（云 RDS 同步设 `DB_SSLMODE=require`） |
 | `GRPC_AUTH_TOKEN` | 生产叠加必填（`openssl rand -hex 16`） | App ↔ DocReader 共享 gRPC 鉴权令牌（≥16 字节，`docker-compose.prod.yml` 默认开启强校验） |

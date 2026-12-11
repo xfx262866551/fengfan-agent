@@ -4,11 +4,14 @@
 > 明细见 `docs/specs/prod-readiness-p0p1/spec.md`「执行结果」。已验证：
 > `go build` / `go vet` exit 0，`verify-enterprise.py --fast --skip-go` **10/10 PASS**，
 > 新增 7 个回归测试文件（含 1 个负对照）。**M-3 也已修复**（回滚兼容，见 `internal/database/rollback_guard.go`）。
-> 仍未处理：R-1/R-2（需发版流程）、T-1（需改 CI）。
+>
+> **发版状态（2026-12-12 更新）**：R-1、R-2、K-1、K-2 由 `v1.3.2` 发版处理，过程与实测见第十二节。
+> 同节记录两项新发现：GHCR 包可见性与拉取吞吐（N-1）、docreader 镜像源与 `uv.lock` 冲突（N-2）。
+> 仍未处理：T-1（需改 CI）。
 
 > 分支：`audit/prod-readiness`（HEAD `25995ca4c`，基于 `fe6762fd4` 演进 **68 个提交**，该基线领先发布 tag `v1.3.1` 7 个提交）
 > 复核日期：2026-12-11
-> 前提：**`main` 最终会舍弃，仅作参照**。对照基准见下方"归因口径"。
+> 前提：复核时 **`main` 仅作参照**（`fe6762fd4`）。`v1.3.2` 发版后 `main` 快进到与本分支同一提交，见第十二节。对照基准见下方"归因口径"。
 > 本文件替换上一版同名文档：上一版第 4/5/6 节的结论中，凡本次实跑能验证的都已重跑；有出入的在第六节逐条列出。
 
 > **本分支的来历**：从 `main`（`fe6762fd4`）优化而来。因此本报告的核心问题不是"能不能上线"一句话，而是**"优化有没有改坏东西"**——每条问题都标注了来源，见第二节。
@@ -443,6 +446,8 @@ PGPASSWORD=... pg_dump -U <non-superuser> -d <db> -f out.dump
 
 ## 十一、`main` 的定位与两处注意（新增）
 
+> **状态更新（2026-12-12）**：K-1、K-2 已由 `v1.3.2` 发版关闭——`main` 快进到与本分支同一提交，默认分支即发版代码，`fe6762fd4` 是该提交的祖先。以下为发版前的记录，保留作对照。
+
 `main` 最终会被舍弃，**只作参照物**用——本报告不把它当作要维护的主干，也不建议以它为部署目标。删它是早晚的事，因此只需要知道下面两点；不需要为它做迁移规划。
 
 ### K-1【P2】当前 `:latest` 镜像对应的 commit 不在任何 tag 里，删 main 后会失去来源
@@ -469,4 +474,91 @@ PGPASSWORD=... pg_dump -U <non-superuser> -d <db> -f out.dump
 
 ### 未验证项（诚实标注）
 
-`gh` 的 token 缺 `read:packages` scope，**GHCR 远端到底有哪些 tag、`:latest` 之外能否拉到具体版本**，本次无法核实。上面 K-1 的判断只依据本地镜像 label 与 git 图，不依赖 GHCR 状态。
+复核当日 `gh` 的 token 缺 `read:packages` scope，GHCR 远端的标签列表未核实。2026-12-12 改用 registry 匿名接口核实完毕，结果见 12.2。
+
+---
+
+## 十二、发版 `v1.3.2` 与拉取链路（2026-12-12）
+
+### 12.1 发版操作
+
+| 步骤 | 操作 | 结果 |
+|---|---|---|
+| 1 | 版本号统一为 `1.3.2`（`VERSION`、`frontend/package.json`、`frontend/package-lock.json`、`helm/Chart.yaml`），新增 `CHANGELOG.md` 条目，README 三处版本建议更新 | 本提交 |
+| 2 | PR #1 全量 CI | 除 Go Lint 外全部通过；Go Lint 剩余条目均为 `main` 既有 |
+| 3 | `main` 快进到本分支同一提交（`git merge-base --is-ancestor origin/main HEAD` 成立，领先 77 个提交，无合并提交） | K-2 关闭 |
+| 4 | 推送注释标签 `v1.3.2`，触发 `docker-image.yml` | 发布 `v1.3.2`、`1.3.2`、`1.3`、`latest`、`sha-<短哈希>`，amd64 + arm64 |
+| 5 | GitHub Release `v1.3.2` | 沿用 `v1.3.1` 的命名 |
+| 6 | 全新克隆后执行 `./scripts/deploy.sh` | 结果记录在本提交之后的审计分支提交中 |
+
+`latest` 随标签推送一起更新：`docker-image.yml` 对 `refs/tags/v*` 且不含 `-` 的引用置 `push_latest=true`。R-1 的成因（默认部署路径拉到 `fe6762fd4` 的镜像）由此消除。
+
+### 12.2 N-1：GHCR 包为公开，直连吞吐不足以完成拉取
+
+**可见性**（2026-12-12 实测，registry 匿名接口）：
+
+| 项 | 结果 |
+|---|---|
+| 匿名 token + manifest（`fengfan-app` / `fengfan-ui` / `fengfan-docreader`，`latest`） | 均为 HTTP 200 |
+| 三个包的标签列表 | `v1.3.1`、`1.3.1`、`latest`、`sha-284ba17`、`sha-fe6762f` |
+
+`25995ca4c` 的提交说明与 `docs/production-readiness-audit.md` 第 140 行记录的是"包私有、匿名返回 404"，与本次实测不符。README（中英文）与 `scripts/deploy.sh` 的登录提示已按实测更正。
+
+**直连吞吐**（本机，系统代理 `127.0.0.1:7897` 关闭）：
+
+| 请求 | 结果 |
+|---|---|
+| `ghcr.io` token / manifest | 1–2 秒 |
+| blob（跳转到 `pkg-containers.githubusercontent.com`），314 MB 层的前 4 MiB | 90 秒内收到 2.0 MB，约 23 KB/s |
+| blob，28 MB 层的前 1 MiB | 22 秒，约 47 KB/s |
+| Docker 虚拟机网卡 5 秒接收量 | 约 400 字节 |
+
+`fengfan-app` amd64 的层压缩后合计约 492 MB，按 23–47 KB/s 计需 3–6 小时。同一网络下本地源码构建也不可用：`Dockerfile.app:40` 的 rustup 安装以 exit 128 失败。
+
+**加速站**（同一层）：
+
+| 站点 | manifest | blob |
+|---|---|---|
+| `ghcr.nju.edu.cn` | 200 | 314 MB 用时 33 秒，约 9.5 MB/s |
+| `ghcr.dockerproxy.net` | 200 | 314 MB 用时 40 秒，约 7.8 MB/s |
+| `ghcr.m.daocloud.io` | 401 | 未测 |
+| `ghcr.linkos.org` | 200 | 404 |
+| `ghcr.1panel.live`、`ghcr-proxy.com` | 连接失败 | 未测 |
+
+用法：`.env` 中设置 `FENGFAN_IMAGE_REGISTRY=ghcr.nju.edu.cn/xfx262866551/`，compose 按 `${FENGFAN_IMAGE_REGISTRY}fengfan-app:${FENGFAN_VERSION}` 解析镜像名。README 已补充该说明。加速站属于第三方服务。
+
+### 12.3 N-2：配置 PyPI 镜像源后 docreader 镜像构建必然失败
+
+**现象**：`.env` 设置 `UV_INDEX_URL` / `PIP_INDEX_URL` / `PYPI_MIRROR` 任一变量后，`docker compose build docreader` 在 `builder 9/11` 失败：
+
+```
+error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
+  cause: The index for locked package `beautifulsoup4==4.14.2` is no longer configured: <https://pypi.org/simple>
+```
+
+**原因**：`docker/Dockerfile.docreader:88` 在配置了镜像源时执行 `UV_INDEX_URL="$RESOLVED_PYPI" python -m uv sync --locked --no-dev`，而 `docreader/uv.lock` 的 103 处 `source = { registry = ... }` 全部指向 `https://pypi.org/simple`。`--locked` 要求锁文件与当前索引配置一致，两者冲突。
+
+**影响**：`deploy.sh --build`，以及默认路径拉取失败后的自动回退（`deploy.sh` 第 427–437 行），在配置了 PyPI 镜像源的机器上都会在 docreader 处失败。`.env.example` 把这三项作为可选项提供（第 65–68 行），未说明该后果。中国大陆网络下直连 GHCR 拉取慢（12.2），回退到源码构建时又需要镜像源加速，两条路径因此互相排斥。
+
+**来源**：`main` 既有。该行由 `493b90c13`（2026-12-07）引入，`v1.3.1` 与 `fe6762fd4` 的 `Dockerfile.docreader` 第 88 行相同。
+
+**处理**：本次仅在 `.env.example` 与 README 注明保持这三项为空，未修改 Dockerfile。修复方向：镜像源通过 uv 的 `[[tool.uv.index]]` 显式命名并写入锁文件，或在构建时以 `--frozen` 替代 `--locked` 并另行校验锁文件哈希。
+
+### 12.4 本次关闭的条目
+
+| 编号 | 关闭依据 |
+|---|---|
+| R-1 | `v1.3.2` 镜像由本分支代码构建，`latest` 同步更新 |
+| R-2 | `VERSION` 为 `1.3.2`，四处一致；手动触发 `docker-image.yml` 发布的是 `1.3.2` 标签 |
+| R-4 | README 三处版本建议更新为 `v1.3.2`；README_EN 的部署步骤改为 `./scripts/deploy.sh`（原步骤未设置 `DB_PASSWORD`，`POSTGRES_PASSWORD: ${DB_PASSWORD}` 为空，postgres 无法初始化） |
+| K-1 | `latest` 指向带标签的提交 |
+| K-2 | 默认分支 `main` 即发版代码 |
+
+### 12.5 遗留
+
+| 编号 | 内容 |
+|---|---|
+| T-1 | CI 仍只跑白名单用例 |
+| Go Lint | 剩余条目均为 `main` 既有，`--new-from-merge-base` 按 git hunk 取范围，改动文件会把相邻既有代码纳入 |
+| N-2 | docreader 镜像源与 `uv.lock` 冲突，未修 |
+| D-6 | `print_summary` 的 revision 比对只告警不阻断；`deploy.sh` 的 GHCR 可见性提示为静态文案，包可见性变更后需同步修改 |

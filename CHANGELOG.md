@@ -2,6 +2,35 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.2] - 2026-12-12
+
+### Production-Readiness Audit Fixes
+
+- **Credential Leakage Closed in Logs and Login Callbacks**: replaced the exact-match key list in request/response log redaction with suffix-shaped field families (covering `mineru_api_key`, `corp_secret`, `hmac_secret`, `api_token`, `callback_token`, `callback_secret`, `webhook_url`, `generated_password`), added a second pass for values cut by the 10 KB log cap, and rewrote `skipsBodyLogging` against real route segments; stopped returning raw internal error text (SQLSTATE codes, table and column names, connection string fragments) in `500` responses; stopped passing `web_fetch` panic values to the model; the IM and DingTalk scan-code login callbacks now return a viewer-safe tenant DTO instead of the full `types.Tenant` record with decrypted credentials.
+- **Expiry Works Again on SQLite**: the GORM SQLite driver stores `time.Time` as TEXT with a zone offset, so `expires_at > now(UTC)` compared as strings and expired cross-department borrow grants stayed valid, while expired documents were neither purged nor filtered from retrieval. `expires_at` is now normalised to UTC at every write site, and a post-migration hook rewrites legacy rows in place (SQLite only, idempotent).
+- **Rollback Against a Newer Schema**: after `000193`–`000197` are applied, the previous release aborted at startup with `no migration found for version 197`. When the recorded schema version is clean and higher than the highest migration this build ships, the application now logs both numbers and starts; dirty databases and unreadable migration sources still fail loudly.
+- **Deployment and Backup Gaps**: `docker-compose.prod.yml` now pins `LOG_LEVEL`, `DISABLE_REGISTRATION`, `WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED` and `ENABLE_DEMO_SEED`, so a `.env` left by `deploy.sh --dev` no longer opens self-service registration on a production instance; `FRONTEND_PORT=80` removed from `.env.example` (both reverse-proxy examples forward to `127.0.0.1:8081`); `SSRF_WHITELIST_EXTRA` admits the sidecars the Compose file ships (`minio`, `mcp-erp-server`, `mcp-oa-server`, `searxng`); `prod-backup.sh` passes `--enable-row-security` to both `pg_dump` calls so backups run under the `000197` row-level security policies on a non-superuser role.
+- **Bounded Shared "Last Generated Image" Cache**: the multi-replica Redis tier had no admission cap (8 MiB per session, no entry limit, on a `noeviction` Redis). A shared counter at the same ceiling as the in-process cache now bounds it; the in-process tier and the `message_artifacts` fallback still serve `reference_image="last"`.
+- **One-Command Deployment**: `scripts/deploy.sh` generates all five required secrets, is idempotent, removes containers left in `created`/`exited` state, prefers pulling prebuilt GHCR images with a local source build as fallback, and prints the running image's revision next to `HEAD`. Two settings controls that silently failed (the 3D-space sort-order bound and the one-way binding on model pool member priority/weight) were repaired.
+
+### Architecture and Hardening Since v1.3.1
+
+- **Marketing Image Generation Loop**: adapted to the Agnes 2.1 image generation protocol, fixed the size/ratio conflict, and closed the end-to-end loop from homepage assistant image generation to stored artifacts.
+- **Process Role Split and Multi-Replica State**: introduced process roles (`all|api|worker|scheduler`), moved multi-replica state to Redis, added the unified `internal/jobs` distributed task/lock base (8 runners migrated), the `OrgHierarchyResolver` / `AuthorizedChunkPipeline` / `ModelGateway` pipelines, a unified Redis pool with Sentinel HA, a multi-replica storage guard, monthly log partitioning, and an opt-in Helm `roleSplit` with a CronJob template.
+- **Defense in Depth**: PostgreSQL tenant RLS (`000197`, SQLite `000101`) with `rls.WithTenantRLSTx` and a startup role check; a transactional outbox for KB borrow approvals (`000196`, SQLite `000100`); `container.go` split into lifecycle DAG modules; anydoc FFI, stdio MCP, `bsk` daemon and `qpdf` subprocesses isolated off `RoleAPI`; a unified parser tier routing contract (ADR-0001); PgBouncer/pool tuning, BIGINT embeddings and log BRIN indexes; P0 production preflight, a gRPC mTLS certificate generator and startup auth guards; CIDR SSRF whitelist entries can no longer bypass restricted metadata/k8s hostnames.
+- **Security Fixes Across the Stack**: Helm cluster-wide SSRF and document `409` gate bypasses; workflow submit/review CAS conflicts; lifecycle shutdown ordering; atomic KB borrow approval; frontend sanitizer, URL allowlist and protected blob cache guards; `mcp-server` path encoding guards; DocReader `ooxml_guard` and parser bounds; Helm `NetworkPolicy`/`PDB`/probe fixes.
+- **Localization**: 6-locale coverage (`zh-CN`, `zh-TW`, `en-US`, `ja-JP`, `ko-KR`, `ru-RU`) for the frontend UI, office workspace, console cards, workflow studio and assistant; a centralized Go error localization catalog wired at `ErrorHandler`; localized IM bot replies, agent tool result text and automation output.
+- **Supply Chain**: a manifest and CI jobs for CycloneDX SBOM generation and keyless Cosign signing.
+
+### Release
+
+- Unified the release version to `1.3.2` across `VERSION`, `frontend/package.json`, `frontend/package-lock.json` and `helm/Chart.yaml`; README now recommends pinning `FENGFAN_VERSION=v1.3.2`.
+- README and `deploy.sh` corrected: the GHCR packages are public and pull anonymously; the `docker login` step applies only when a package is private.
+
+### Open-Source Maintenance
+
+- Removed verified dead code (40 files, zero-reference Go functions and types), unused Python lock dependencies and 52 MB of unused website media.
+
 ## [1.3.1] - 2026-12-08
 
 ### Open-Source Out-of-the-Box Launch & GHCR Publishing
