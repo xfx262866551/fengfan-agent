@@ -413,6 +413,29 @@ def check_deploy_contract(repo_root: Path, run_compose: bool = True) -> tuple[bo
     return len(errors) == 0, errors
 
 
+def check_script_modes(repo_root: Path) -> tuple[bool, list[str]]:
+    """scripts/ 下的 shell 脚本在 git 索引中必须带可执行位（100755）。
+
+    Windows 上新建的文件没有模式位，提交后记为 100644；Linux 服务器克隆后按文档执行
+    ./scripts/deploy.sh 得到 Permission denied（v1.3.2 实测 exit 126）。这里读 git 索引，
+    因为 Windows 工作树不保留模式位。
+    """
+    p = _run_cmd(["git", "ls-files", "-s", "--", "scripts/*.sh"], cwd=repo_root, timeout=60)
+    if p.returncode != 0:
+        return False, [f"git ls-files failed rc={p.returncode}: {(p.stderr or p.stdout).strip()[-400:]}"]
+    entries = [line for line in p.stdout.splitlines() if line.strip()]
+    if not entries:
+        return False, ["git ls-files returned no scripts/*.sh entries"]
+
+    errors: list[str] = []
+    for line in entries:
+        meta, _sep, path = line.partition("\t")
+        mode = meta.split(" ", 1)[0]
+        if mode != "100755":
+            errors.append(f"{path} is git mode {mode}; run: git update-index --chmod=+x {path}")
+    return not errors, errors
+
+
 def _run_gate(name: str, fn: Any) -> dict[str, Any]:
     t0 = time.perf_counter()
     ok, details = fn()
@@ -800,6 +823,11 @@ def main() -> int:
         return True, []
 
     results.append(_run_gate("Builtin skills structure & delivery-check contract (lint-skills)", g_skills))
+
+    def g_script_modes() -> tuple[bool, list[str]]:
+        return check_script_modes(REPO_ROOT)
+
+    results.append(_run_gate("Shell scripts under scripts/ carry the executable bit (git mode)", g_script_modes))
 
     if args.json_report:
         Path(args.json_report).write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")

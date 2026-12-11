@@ -406,36 +406,82 @@ start_stack() {
         fi
         log_info "  首次构建需编译 Go + 前端 + Python 依赖（含 Rust 工具链），约 20–40 分钟"
     else
-        if [ -z "${FENGFAN_IMAGE_REGISTRY:-}" ]; then
-            export FENGFAN_IMAGE_REGISTRY="ghcr.io/xfx262866551/"
-        fi
+        # 导出的变量会覆盖 compose 对 .env 的读取，所以必须先读出 .env 的值再导出；
+        # 否则用户写在 .env 里的私有仓库或加速站前缀会被默认值盖掉。
+        local registry version
+        registry="${FENGFAN_IMAGE_REGISTRY:-$(env_get FENGFAN_IMAGE_REGISTRY)}"
+        version="${FENGFAN_VERSION:-$(env_get FENGFAN_VERSION)}"
+        export FENGFAN_IMAGE_REGISTRY="${registry:-ghcr.io/xfx262866551/}"
+        export FENGFAN_VERSION="${version:-latest}"
         export FENGFAN_PULL_POLICY="${FENGFAN_PULL_POLICY:-missing}"
-        log_info "镜像来源：${FENGFAN_IMAGE_REGISTRY}fengfan-*:${FENGFAN_VERSION:-latest}"
-        log_info "  本地缺失时会自动从 GHCR 拉取（pull_policy=${FENGFAN_PULL_POLICY}）"
+        log_info "镜像来源：${FENGFAN_IMAGE_REGISTRY}fengfan-*:${FENGFAN_VERSION}"
+        log_info "  本地缺失时会从镜像仓库拉取（pull_policy=${FENGFAN_PULL_POLICY}）"
         log_warn "  注意：GHCR 镜像对应的是它的 release tag，未必等于当前分支 HEAD"
         log_warn "  改过代码但没发版时请用 --build，否则部署的是旧代码"
         log_info "  GHCR 包为公开，可匿名拉取；包改为私有时需先 docker login ghcr.io（未登录返回 404，不是 401）"
     fi
 
     log_info "启动容器..."
-    if ! ( cd "$PROJECT_ROOT" && "${COMPOSE[@]}" "${up_args[@]}" ); then
-        # 拉取失败的回退：GHCR 不可达 / 未登录 / 包被删时，退回本地构建，
-        # 避免用户卡在一个「镜像拉不下来」的死局里。
-        if [ "$DO_BUILD" -eq 0 ]; then
-            log_warn "镜像拉取或启动失败，回退到本地源码构建（约 20–40 分钟）"
-            export FENGFAN_IMAGE_REGISTRY=""
-            compose_args
-            if ! ( cd "$PROJECT_ROOT" && "${COMPOSE[@]}" up -d --build ); then
-                log_error "本地构建也失败了。查看日志："
-                log_info "  ${COMPOSE[*]} logs --tail=80"
-                exit 2
-            fi
-            log_success "容器已启动（本地构建）"
-            return 0
+    local up_log
+    up_log="$(mktemp)"
+    if ( cd "$PROJECT_ROOT" && "${COMPOSE[@]}" "${up_args[@]}" 2>&1 | tee "$up_log"; exit "${PIPESTATUS[0]}" ); then
+        rm -f "$up_log"
+        log_success "容器已启动"
+        return 0
+    fi
+
+    local unhealthy
+    unhealthy="$(grep -oE 'container [A-Za-z0-9_.-]+ is unhealthy' "$up_log" | awk '{print $2}' | sort -u | tr '\n' ' ')"
+    rm -f "$up_log"
+    if [ "$DO_BUILD" -eq 0 ] && [ -n "${unhealthy// /}" ]; then
+        wait_unhealthy_dependencies "$unhealthy" || exit 2
+        return 0
+    fi
+
+    # 拉取失败的回退：GHCR 不可达 / 未登录 / 包被删时，退回本地构建，
+    # 避免用户卡在一个「镜像拉不下来」的死局里。
+    if [ "$DO_BUILD" -eq 0 ]; then
+        log_warn "镜像拉取或启动失败，回退到本地源码构建（约 20–40 分钟）"
+        export FENGFAN_IMAGE_REGISTRY=""
+        compose_args
+        if ! ( cd "$PROJECT_ROOT" && "${COMPOSE[@]}" up -d --build ); then
+            log_error "本地构建也失败了。查看日志："
+            log_info "  ${COMPOSE[*]} logs --tail=80"
+            exit 2
         fi
+        log_success "容器已启动（本地构建）"
+        return 0
+    fi
+    log_error "容器启动失败。查看日志："
+    log_info "  ${COMPOSE[*]} logs --tail=80"
+    exit 2
+}
+
+# 依赖服务未在健康检查期限内就绪，典型情形是首次启动时数据库初始化超出
+# start_period。容器带 restart 策略仍在运行并会自行恢复，等它转为 healthy 后重新 up
+# 即可；回退到源码构建与这类失败无关，只会把用户带进一次长时间的编译。
+wait_unhealthy_dependencies() {
+    local names="$1" name deadline
+    deadline=$(( $(date +%s) + HEALTH_TIMEOUT ))
+    log_warn "依赖服务未在健康检查期限内就绪：${names}"
+    log_warn "  等待其恢复后重新启动（最长 ${HEALTH_TIMEOUT}s）"
+
+    for name in $names; do
+        while [ "$(docker inspect --format '{{.State.Health.Status}}' "$name" 2>/dev/null | tr -d '\r')" != "healthy" ]; do
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+                log_error "容器 $name 在 ${HEALTH_TIMEOUT}s 内未恢复为 healthy。最近日志："
+                docker logs --tail=60 "$name" 2>&1 || true
+                return 2
+            fi
+            sleep 10
+        done
+    done
+
+    log_info "依赖服务已就绪，重新启动容器..."
+    if ! ( cd "$PROJECT_ROOT" && "${COMPOSE[@]}" up -d ); then
         log_error "容器启动失败。查看日志："
         log_info "  ${COMPOSE[*]} logs --tail=80"
-        exit 2
+        return 2
     fi
     log_success "容器已启动"
 }
@@ -541,7 +587,9 @@ print_summary() {
         else
             echo "  代码版本   : 镜像 $image_rev ≠ 当前 HEAD ${head_rev:0:7}"
             log_warn "部署的镜像不是当前分支代码！改动的功能不会生效。"
-            log_warn "  要部署当前代码，请重新运行: ./scripts/deploy.sh --build"
+            log_warn "  已发布新版本时：先执行 ${COMPOSE[*]} pull，再重新运行本脚本"
+            log_warn "    （latest 为可变标签，本地已有同名镜像时 missing 策略不会重新拉取）"
+            log_warn "  当前代码尚未发版时：请重新运行: ./scripts/deploy.sh --build"
         fi
     elif [ -z "$image_rev" ]; then
         echo "  代码版本   : 镜像未带版本标记（无法与 HEAD 比对）"

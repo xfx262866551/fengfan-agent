@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,6 +23,7 @@ _SPEC.loader.exec_module(_MOD)
 
 REPO_ROOT = _MOD.REPO_ROOT
 check_deploy_contract = _MOD.check_deploy_contract
+check_script_modes = _MOD.check_script_modes
 check_svg_contract = _MOD.check_svg_contract
 check_web_parity = _MOD.check_web_parity
 
@@ -181,6 +183,37 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
                 f"subdirectory exclusion must pass: {errs}",
             )
 
+    def test_script_modes_reject_missing_executable_bit(self) -> None:
+        """v1.3.2：deploy.sh 以 100644 提交，Linux 上 ./scripts/deploy.sh 报 Permission denied。
+
+        负对照：临时 git 仓库里 100644 的脚本被拦并给出修复命令；
+        正对照：git update-index --chmod=+x 后通过；当前仓库的 scripts/*.sh 全部通过。
+        """
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "scripts").mkdir()
+            script = root / "scripts" / "deploy.sh"
+            script.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+            script.chmod(0o644)
+
+            def git(*args: str) -> None:
+                subprocess.run(
+                    ["git", "-c", "core.autocrlf=false", *args], cwd=root, check=True, capture_output=True
+                )
+
+            git("init", "-q")
+            git("add", "scripts/deploy.sh")
+            ok, errs = check_script_modes(root)
+            self.assertFalse(ok)
+            self.assertTrue(any("scripts/deploy.sh" in e and "100644" in e for e in errs), errs)
+
+            git("update-index", "--chmod=+x", "scripts/deploy.sh")
+            ok, errs = check_script_modes(root)
+            self.assertTrue(ok, errs)
+
+        ok, errs = check_script_modes(REPO_ROOT)
+        self.assertTrue(ok, errs)
+
     def test_current_repo_contracts_pass(self) -> None:
         svgs = sorted((REPO_ROOT / "frontend" / "src" / "assets" / "img").glob("screenshot-*.svg"))
         ok_svg, err_svg = check_svg_contract(svgs, REPO_ROOT / "web" / "assets")
@@ -261,6 +294,8 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             "task228CrossAuditD.test.ts",
             "helm/tests/test_enterprise_baseline.py",
             "test_*.py",
+            # v1.3.2：scripts/*.sh 在 git 索引中带可执行位，否则 Linux 上 ./scripts/deploy.sh 报 Permission denied。
+            "Shell scripts under scripts/ carry the executable bit",
         )
         for tok in expected_tokens:
             self.assertIn(tok, txt, f"missing regression guard token in verify-enterprise.py: {tok}")
