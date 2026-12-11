@@ -52,7 +52,7 @@ var timestampLayouts = []string{
 // "expires_at > ?" compares correctly on SQLite. It is a no-op on Postgres and on
 // a second run.
 func normaliseLegacySQLiteTimestamps(db *gorm.DB) {
-	if db == nil || db.Dialector.Name() != "sqlite" {
+	if db == nil || db.Name() != "sqlite" {
 		return
 	}
 	ctx := context.Background()
