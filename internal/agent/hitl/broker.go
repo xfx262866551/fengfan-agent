@@ -383,7 +383,10 @@ func (b *Broker) expiresAt(now time.Time) *time.Time {
 	if b.suspendExpiry <= 0 {
 		return nil
 	}
-	at := now.Add(b.suspendExpiry)
+	// T-4: normalise to UTC. On SQLite the GORM driver stores this as TEXT
+	// including the zone offset, and "expires_at > now(UTC)" is compared
+	// lexicographically — a local-offset value reads as still in the future.
+	at := now.Add(b.suspendExpiry).UTC()
 	return &at
 }
 

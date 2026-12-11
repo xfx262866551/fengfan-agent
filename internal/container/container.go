@@ -644,6 +644,10 @@ func runPostMigrationBootstrap(ctx context.Context, db *gorm.DB, configDir strin
 	}
 	resolveStorageProviderPending(db)
 	migrateLegacyStorageBackends(db)
+	// T-4: rewrite pre-fix SQLite timestamps to UTC. Without this, rows written
+	// before the write-path fix are still compared lexicographically, so expired
+	// grants and documents keep reading as valid.
+	normaliseLegacySQLiteTimestamps(db)
 	if err := types.LoadBuiltinModelsConfig(ctx, db, configDir); err != nil {
 		logger.Warnf(ctx, "Load builtin models config failed: %v", err)
 	}

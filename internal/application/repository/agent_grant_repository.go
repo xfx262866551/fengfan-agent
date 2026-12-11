@@ -63,8 +63,9 @@ func (r *agentGrantRepository) SaveGrant(ctx context.Context, grant *types.Agent
 			"created_at":   grant.CreatedAt,
 			"updated_at":   now,
 			"last_used_at": nil,
-			"expires_at":   grant.ExpiresAt,
-			"revoked_at":   nil,
+			// T-4: UTC so SQLite's lexicographic TEXT comparison stays correct.
+			"expires_at": utcTimePtrOrNil(grant.ExpiresAt),
+			"revoked_at": nil,
 		}),
 	}).Create(grant).Error
 	if err != nil {

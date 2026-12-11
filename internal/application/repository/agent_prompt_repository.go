@@ -72,7 +72,8 @@ func (r *AgentPromptRepository) Transition(
 		updates["resolved_at"] = *t.ResolvedAt
 	}
 	if t.ExpiresAt != nil {
-		updates["expires_at"] = *t.ExpiresAt
+		// T-4: UTC so SQLite's lexicographic TEXT comparison stays correct.
+		updates["expires_at"] = utcTime(*t.ExpiresAt)
 	}
 	if t.Owner != nil {
 		updates["owner_instance"] = *t.Owner

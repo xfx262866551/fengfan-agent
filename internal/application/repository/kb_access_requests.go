@@ -89,7 +89,9 @@ func (r *kbAccessRequestRepository) Approve(
 			"reviewed_by":    reviewedBy,
 			"reviewed_at":    time.Now().UTC(),
 			"review_message": reviewMessage,
-			"expires_at":     expiresAt,
+			// T-4: store UTC. SQLite compares timestamp TEXT lexicographically,
+			// so a local-offset value here would read as "not yet expired".
+			"expires_at": utcTimePtrOrNil(expiresAt),
 		})
 	if res.Error != nil {
 		return nil, res.Error
