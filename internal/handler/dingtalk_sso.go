@@ -8,6 +8,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/handler/dto"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
@@ -276,11 +277,15 @@ func (h *DingTalkSSOHandler) Callback(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": resp.Message})
 		return
 	}
+	// Same reasoning as IMSSOHandler.Callback: *types.Tenant carries decrypted
+	// app_secret / storage keys / parser tokens / web-search keys, and the login
+	// screen reads none of them. Build the viewer-safe DTO shape instead.
+	tenantView := dto.NewTenantResponseWithRole(resp.Tenant, types.TenantRoleViewer)
 	c.JSON(http.StatusOK, gin.H{
 		"success":       true,
 		"message":       resp.Message,
 		"user":          resp.User,
-		"tenant":        resp.Tenant,
+		"tenant":        tenantView,
 		"memberships":   resp.Memberships,
 		"token":         resp.Token,
 		"refresh_token": resp.RefreshToken,

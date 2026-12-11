@@ -8,6 +8,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/handler/dto"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
@@ -206,12 +207,22 @@ func (h *IMSSOHandler) Callback(c *gin.Context) {
 		return
 	}
 	resp := result.Response
+	// The tenant record carries decrypted infrastructure secrets (cloud
+	// app_secret, object-storage keys, MinerU/PaddleOCR tokens, web-search API
+	// keys). Returning *types.Tenant here handed all of them to anyone who could
+	// scan a QR code, Viewers included. The login screen only reads
+	// id/name/created_at/updated_at, so build the viewer-safe DTO shape.
+	//
+	// The role is pinned to Viewer: the response is assembled before the client
+	// can act on any role, and an Admin does not need the secrets to render the
+	// post-login screen either.
+	tenantView := dto.NewTenantResponseWithRole(resp.Tenant, types.TenantRoleViewer)
 	c.JSON(http.StatusOK, gin.H{
 		"success":       true,
 		"provider":      h.Provider(),
 		"message":       resp.Message,
 		"user":          resp.User,
-		"tenant":        resp.Tenant,
+		"tenant":        tenantView,
 		"memberships":   resp.Memberships,
 		"token":         resp.Token,
 		"refresh_token": resp.RefreshToken,

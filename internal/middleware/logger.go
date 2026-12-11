@@ -62,20 +62,47 @@ func (r loggerResponseBodyWriter) Write(b []byte) (int, error) {
 //   - IM channels:  app_secret, app_key, encoding_aes_key, encrypt_key,
 //     verification_token, tenant_access_token, bot_token, webhook_secret
 //   - generic:      any key ending in _key / _secret / _token / _password
+//
+// The key part is suffix-shaped, not an exact enumeration. The previous exact
+// list silently missed mineru_api_key, corp_secret, hmac_secret, api_token,
+// callback_token and generated_password — every one of which the product
+// actually accepts. Over-redaction (a cache_key, say) is the acceptable failure
+// mode; leaking a credential is not.
+//
+// Two shapes are deliberately excluded:
+//   - "tokens" (max_tokens, total_tokens): the alternative ends at `token` and
+//     the pattern then requires a closing quote, so the trailing "s" saves it.
+//   - numeric values (max_tokens: 4096): the value pattern requires an opening
+//     quote, so bare numbers never match.
 var sensitiveFieldRegex = regexp.MustCompile(
-	`(?i)("(?:new[_-]?password|old[_-]?password|password|passwd|ticket|` +
-		// tokens
-		`token|access[_-]?token|refresh[_-]?token|next[_-]?token|device[_-]?token|` +
-		`pending[_-]?token|id[_-]?token|auth[_-]?token|tenant[_-]?access[_-]?token|` +
-		`session[_-]?token|verification[_-]?token|bot[_-]?token|` +
-		// keys / secrets
-		`api[_-]?key|api[_-]?secret|secret|secret[_-]?key|secret[_-]?id|` +
-		`secret[_-]?access[_-]?key|access[_-]?key|access[_-]?key[_-]?id|` +
-		`client[_-]?secret|private[_-]?key|app[_-]?secret|app[_-]?key|` +
-		`encoding[_-]?aes[_-]?key|encrypt[_-]?key|aes[_-]?key|webhook[_-]?secret|` +
-		// misc credential-shaped
-		`pairing[_-]?link|authorization|authorization[_-]?url|` +
-		`authorization[_-]?attempt|assertion)")\s*:\s*"[^"]*"`,
+	`(?i)("(?:` +
+		// Suffix families: any prefix + credential-shaped ending.
+		`[a-z0-9_-]*(?:password|passwd)|` +
+		`[a-z0-9_-]*secret(?:[_-]?id|[_-]?key|[_-]?access[_-]?key)?|` +
+		`[a-z0-9_-]*api[_-]?key|` +
+		`[a-z0-9_-]*access[_-]?key(?:[_-]?id)?|` +
+		`[a-z0-9_-]*private[_-]?key|` +
+		`[a-z0-9_-]*aes[_-]?key|` +
+		`[a-z0-9_-]*encrypt[_-]?key|` +
+		`[a-z0-9_-]*token|` +
+		`[a-z0-9_-]*ticket|` +
+		`[a-z0-9_-]*credential(?:s)?|` +
+		// Fixed shapes that are not suffix-friendly. webhook_url can carry a
+		// bot access_token in its query string, so it is treated as a secret.
+		`webhook[_-]?url|pairing[_-]?link|` +
+		`authorization(?:[_-]?(?:url|attempt))?|assertion` +
+		`)")\s*:\s*"[^"]*"`,
+)
+
+// unterminatedSecretRegex catches a sensitive key whose value has no closing
+// quote because the 10 KB log cap cut the body mid-value. sanitizeBody runs
+// before truncation, but a body can already be shorter than the cap and still
+// end mid-value if the client sent a malformed payload; this is the belt to
+// that braces.
+var unterminatedSecretRegex = regexp.MustCompile(
+	`(?i)("(?:[a-z0-9_-]*(?:password|passwd|secret|token|ticket|credential)|` +
+		`[a-z0-9_-]*api[_-]?key|[a-z0-9_-]*access[_-]?key(?:[_-]?id)?|` +
+		`[a-z0-9_-]*private[_-]?key|webhook[_-]?url)` + `")\s*:\s*"[^"]*$`,
 )
 
 // dataURIRegex matches an inline data URI whose payload is base64. Request logs
@@ -85,7 +112,14 @@ var dataURIRegex = regexp.MustCompile(`(?i)\bdata:[^\s"'<>]{0,128};base64,[A-Za-
 // sanitizeBody 清理敏感信息，并把 data URI 的 base64 载荷换成长度标记。
 func sanitizeBody(body string) string {
 	redacted := dataURIRegex.ReplaceAllStringFunc(body, redactDataURI)
-	return sensitiveFieldRegex.ReplaceAllString(redacted, `$1:"***"`)
+	redacted = sensitiveFieldRegex.ReplaceAllString(redacted, `$1:"***"`)
+	// Second pass for a value the truncation cut before its closing quote.
+	return unterminatedSecretRegex.ReplaceAllStringFunc(redacted, func(m string) string {
+		if i := strings.Index(m, ":"); i > 0 {
+			return m[:i] + `:"***"`
+		}
+		return `"***"`
+	})
 }
 
 func redactDataURI(match string) string {
@@ -240,19 +274,48 @@ func skipsBodyLogging(path string) bool {
 		// Object storage endpoints carry access_key_id / secret_access_key /
 		// secret_id / secret_key in the body.
 		strings.HasPrefix(path, "/api/v1/storage-backends") ||
-		// External datasource credentials (DB / ERP / OA passwords).
-		strings.HasPrefix(path, "/api/v1/datasources") && strings.Contains(path, "credential") ||
-		strings.HasPrefix(path, "/api/v1/external-data-sources") && strings.Contains(path, "credential") ||
+		// Datasource credentials. Registered routes are SINGULAR
+		// (/api/v1/datasource/validate-credentials, /api/v1/datasource/:id/credentials),
+		// so a "/datasources" plural prefix never matched. The plain list/read
+		// routes must still be logged, so this keys on the credential-bearing
+		// suffixes rather than on the segment alone.
+		hasPathSegment(path, "datasource") &&
+			(strings.Contains(path, "credential") || strings.Contains(path, "/validate")) ||
+		// External datasource credentials live under /api/v1/tenants/:id/..., so
+		// matching them needs a segment test rather than a prefix.
+		strings.Contains(path, "/external-data-sources") ||
 		// IM channel secrets: app_secret, encoding_aes_key, verification_token,
-		// bot_token, webhook_secret.
-		strings.HasPrefix(path, "/api/v1/im-channels") ||
-		strings.Contains(path, "/im-channels/") ||
+		// bot_token, callback_token, callback_secret, webhook_url. The create
+		// route is /api/v1/agents/:id/im-channels (no trailing slash), so both a
+		// bare prefix and a "/im-channels/" contains-test missed it.
+		hasPathSegment(path, "im-channels") ||
+		// Tenant API principal HMAC secret.
+		strings.HasSuffix(path, "/api-principal-config") ||
+		// Parser engine API keys (MinerU / PaddleOCR).
+		strings.HasSuffix(path, "/kv/parser-engine-config") ||
+		strings.Contains(path, "/system/parser-engines/check") ||
+		// Admin-provisioned users: the response carries generated_password.
+		strings.HasSuffix(path, "/admin/users/create") ||
+		// Department member provisioning returns generated_password too.
+		strings.Contains(path, "/departments/") && strings.HasSuffix(path, "/members") ||
 		// Model provider credentials.
 		strings.HasPrefix(path, "/api/v1/models") && strings.Contains(path, "credential") ||
 		// MCP service credentials / OAuth secrets.
 		strings.HasPrefix(path, "/api/v1/mcp-services") && strings.Contains(path, "credential") ||
 		// Web search provider API keys.
 		strings.HasPrefix(path, "/api/v1/web-search") && strings.Contains(path, "credential")
+}
+
+// hasPathSegment reports whether any element of the URL path equals segment.
+// Route parameters break naive prefix matching: /api/v1/agents/:id/im-channels
+// does not start with /api/v1/im-channels, but it does contain the segment.
+func hasPathSegment(path, segment string) bool {
+	for _, part := range strings.Split(path, "/") {
+		if part == segment {
+			return true
+		}
+	}
+	return false
 }
 
 // Logger middleware logs request details with request ID, input and output
