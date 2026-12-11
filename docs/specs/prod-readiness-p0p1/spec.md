@@ -111,8 +111,19 @@
 1. **M-4 的修复是必要不充分**：`--enable-row-security` 只解决 RLS 报错，ParadeDB 镜像的 `tiger`/`topology`/`paradedb`/`pdb` schema 仍会以 `permission denied` 挡住备份。脚本注释已写明需 DBA 预授 `GRANT USAGE ON SCHEMA ... TO <backup_role>`。
 2. **D-2 需要脚本兜底**：仅从 `.env.example` 删掉 `FRONTEND_PORT=80` 不够——存量 `.env` 里残留 80 时软默认仍被覆盖。`deploy.sh` 生产分支已加"80 → 8081"校正。
 
-### 未完成（不在本次范围）
+### 补充：M-3 已追加修复（2026-12-11）
+
+用户追问「M3 有什么办法没」，确认可修，遂在本 spec 内追加。范围变更记录在此。
+
+| 验收条 | 结论 | 证据 |
+|:-:|---|---|
+| A11 库版本高于迁移源时启动成功而非退出 | 通过 | 真实 SQLite：库置 version=105、迁移源上限 101、`AUTO_MIGRATE_STRICT=true` 下启动，`/health` 与 `/health/ready` 均 200，日志输出 `Database schema version 105 is newer than this build's latest migration (101). Skipping migrations...` |
+| A12 仅"落后"场景跳过，其余照旧 | 通过 | `rollback_guard_test.go` 6 个用例：回滚跳过、等版本不跳、落后不跳、dirty 必不跳、空/不可读源不跳、version=0 不跳 |
+| A13 告警可读 | 通过 | `logRollbackSkip` 明确说明"疑似回滚"与应对方式 |
+
+实现：`internal/database/rollback_guard.go`（`maxSourceVersion` + `databaseAheadOfSource` + `logRollbackSkip`），接在 `migration.go` 的 `m.Up()` 之前。原报错来自 golang-migrate 的 `versionExists`（`readUp` 第一步），只对前进方向正确。
+
+### 仍未完成
 
 - R-1（开 PR、跑全量 CI、发版打 tag）与 R-2——需要仓库侧操作，不是代码改动
 - T-1（CI 白名单扩容）——需改 `.github/workflows/app.yml` 并观察一次真实 CI
-- M-3（回滚兼容）——spec 明确不做，属行为变更，建议单独定档

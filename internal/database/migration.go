@@ -213,6 +213,17 @@ func RunMigrationsWithOptions(dsn string, opts MigrationOptions) error {
 		}
 	}
 
+	// Rollback guard (M-3): if the schema is already ahead of this build's
+	// migrations, Up() would fail with "no migration found for version N: file
+	// does not exist" even though the older binary runs fine against the newer
+	// schema. That is exactly what a rollback looks like. Skip instead of dying.
+	if databaseAheadOfSource(oldVersion, oldDirty, migrationsPath) {
+		sourceVersion := maxSourceVersion(migrationsPath)
+		logRollbackSkip(ctx, oldVersion, sourceVersion)
+		setMigrationState(oldVersion, false, "", true)
+		return nil
+	}
+
 	// Run all pending migrations
 	logger.Infof(ctx, "Running pending migrations...")
 	if err := m.Up(); err != nil && err != migrate.ErrNoChange {

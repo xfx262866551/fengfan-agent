@@ -3,7 +3,8 @@
 > **修复状态（2026-12-11 更新）**：本报告列出的 A 类 5 项与 4 项既有 P0/P1 已修复并通过验收，
 > 明细见 `docs/specs/prod-readiness-p0p1/spec.md`「执行结果」。已验证：
 > `go build` / `go vet` exit 0，`verify-enterprise.py --fast --skip-go` **10/10 PASS**，
-> 新增 6 个回归测试文件（含 1 个负对照）。仍未处理：R-1/R-2（需发版流程）、T-1（需改 CI）、M-3（需单独定档）。
+> 新增 7 个回归测试文件（含 1 个负对照）。**M-3 也已修复**（回滚兼容，见 `internal/database/rollback_guard.go`）。
+> 仍未处理：R-1/R-2（需发版流程）、T-1（需改 CI）。
 
 > 分支：`audit/prod-readiness`（HEAD `25995ca4c`，基于 `fe6762fd4` 演进 **68 个提交**，该基线领先发布 tag `v1.3.1` 7 个提交）
 > 复核日期：2026-12-11
