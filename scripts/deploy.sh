@@ -372,8 +372,8 @@ start_stack() {
     cleanup_stale_containers
     # 镜像来源策略。
     #
-    #   - 默认：优先用预构建镜像（GHCR）。本地已有则复用，缺失则拉取；
-    #     拉不到时自动回退到源码构建（见下方 fallback）。
+    #   - 默认：优先用预构建镜像（GHCR）。启动前先拉取或校验应用镜像，本地已有的 latest
+    #     会被更新；拉不到时自动回退到源码构建（见下方 fallback）。
     #   - --build：强制本地源码构建，完全不碰 GHCR。
     #
     # 何时必须用 --build：分支上改过代码但还没打成 release tag。GHCR 上的
@@ -419,6 +419,14 @@ start_stack() {
         log_warn "  注意：GHCR 镜像对应的是它的 release tag，未必等于当前分支 HEAD"
         log_warn "  改过代码但没发版时请用 --build，否则部署的是旧代码"
         log_info "  GHCR 包为公开，可匿名拉取；包改为私有时需先 docker login ghcr.io（未登录返回 404，不是 401）"
+
+        # 生产叠加对三个应用服务设 pull_policy=build，单独执行 `compose pull` 会把它们标为 Skipped；
+        # 而 missing 策略在本地已有 latest 时不会重新拉取，升级会继续运行旧镜像。启动前显式拉取一次，
+        # 失败不中断：本地已有镜像时仍可启动。
+        log_info "拉取或校验应用镜像..."
+        if ! ( cd "$PROJECT_ROOT" && "${COMPOSE[@]}" pull app frontend docreader ); then
+            log_warn "应用镜像拉取失败，将使用本地已有镜像启动"
+        fi
     fi
 
     log_info "启动容器..."
@@ -588,9 +596,8 @@ print_summary() {
         else
             echo "  代码版本   : 镜像 $image_rev ≠ 当前 HEAD ${head_rev:0:7}"
             log_warn "部署的镜像不是当前分支代码！改动的功能不会生效。"
-            log_warn "  已发布新版本时：先执行 ${COMPOSE[*]} pull，再重新运行本脚本"
-            log_warn "    （latest 为可变标签，本地已有同名镜像时 missing 策略不会重新拉取）"
             log_warn "  当前代码尚未发版时：请重新运行: ./scripts/deploy.sh --build"
+            log_warn "  已发布新版本时：检查上方是否出现「应用镜像拉取失败」，确认镜像仓库可达后重新运行本脚本"
         fi
     elif [ -z "$image_rev" ]; then
         echo "  代码版本   : 镜像未带版本标记（无法与 HEAD 比对）"
