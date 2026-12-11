@@ -544,7 +544,7 @@ func registerGovernanceModule(container *dig.Container, env *buildEnv) {
 	// singleflight 必须先于 runner 注册：runner 在 runOnce 里与手动 trigger
 	// 共用同一把渠道级互斥（返工 P1-5①），否则定时对账与"立即同步"会并发
 	// 写同一批成员行、并把 org_changed 广播两次。
-	must(container.Provide(func(syncers service.IMDirectorySyncers, rdb *redis.Client) *service.IMDirectorySyncSingleflight {
+	must(container.Provide(func(_ service.IMDirectorySyncers, rdb *redis.Client) *service.IMDirectorySyncSingleflight {
 		return service.NewIMDirectorySyncSingleflight().WithRedisClient(rdb)
 	}))
 	must(container.Provide(func(

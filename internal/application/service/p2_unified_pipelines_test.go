@@ -126,8 +126,12 @@ func TestModelGateway_PreFlightBlockDowngradeAndDirectPinning(t *testing.T) {
 	dept1 := uint64(10)
 	dept2 := uint64(20)
 	require.NoError(t, db.Create(&types.Tenant{ID: 1, Name: "总部", Status: types.DepartmentStatusActive}).Error)
-	require.NoError(t, db.Create(&types.Tenant{ID: 10, Name: "研发部", ParentID: &rootID, Status: types.DepartmentStatusActive}).Error)
-	require.NoError(t, db.Create(&types.Tenant{ID: 20, Name: "AI子组", ParentID: &dept1, Status: types.DepartmentStatusActive}).Error)
+	require.NoError(t, db.Create(&types.Tenant{
+		ID: 10, Name: "研发部", ParentID: &rootID, Status: types.DepartmentStatusActive,
+	}).Error)
+	require.NoError(t, db.Create(&types.Tenant{
+		ID: 20, Name: "AI子组", ParentID: &dept1, Status: types.DepartmentStatusActive,
+	}).Error)
 	require.NoError(t, db.Create(&types.BudgetQuota{
 		ID:                "q-comp-block",
 		RootTenantID:      1,
@@ -161,7 +165,8 @@ func TestModelGateway_PreFlightBlockDowngradeAndDirectPinning(t *testing.T) {
 
 	gw := NewModelGateway(budgetSvc, nil)
 
-	// 1) Interactive caller in depth-2 sub-department is blocked with HTTP 429 by unified ModelGateway + OrgHierarchyResolver.
+	// 1) Interactive caller in depth-2 sub-department is blocked with HTTP 429 by
+	// unified ModelGateway + OrgHierarchyResolver.
 	callerCtx := types.WithCaller(context.Background(), types.Caller{TenantID: dept2, UserID: "emp-sub"})
 	_, _, err = gw.PreFlight(callerCtx, ModelAccessRequest{
 		ModelType:            types.ModelTypeKnowledgeQA,

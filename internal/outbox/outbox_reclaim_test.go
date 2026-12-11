@@ -28,7 +28,8 @@ func TestRelay_ReclaimedExhaustedEventIsDeadLettered(t *testing.T) {
 
 	ran := false
 	w := NewRelayWorker(db, RelayConfig{WorkerID: "fresh", Now: clk.Now, Lease: time.Minute})
-	require.NoError(t, w.Register("test.exhausted", func(context.Context, *gorm.DB, *Event) error { ran = true; return nil }))
+	require.NoError(t, w.Register("test.exhausted",
+		func(context.Context, *gorm.DB, *Event) error { ran = true; return nil }))
 	_, err := w.RunOnce(context.Background())
 	require.NoError(t, err)
 	got := load(t, db, id)
@@ -44,7 +45,9 @@ func TestRelay_NearlyExpiredLeaseIsReleasedWithoutChargingAttempt(t *testing.T) 
 	id := enqueue(t, db, "test.release", 3)
 	clk.Add(time.Second)
 
-	w := NewRelayWorker(db, RelayConfig{WorkerID: "r", Now: clk.Now, Lease: time.Minute, HandlerTimeout: 20 * time.Second})
+	w := NewRelayWorker(db, RelayConfig{
+		WorkerID: "r", Now: clk.Now, Lease: time.Minute, HandlerTimeout: 20 * time.Second,
+	})
 	runs := 0
 	require.NoError(t, w.Register("test.release", func(context.Context, *gorm.DB, *Event) error { runs++; return nil }))
 

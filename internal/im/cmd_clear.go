@@ -18,6 +18,7 @@ func (c *ClearCommand) Description() string {
 	return "清空对话记忆，下次消息将开始全新会话"
 }
 
+// Execute clears the conversation and reports that a fresh session will start.
 func (c *ClearCommand) Execute(ctx context.Context, _ *CommandContext, _ []string) (*CommandResult, error) {
 	return &CommandResult{
 		Content: i18n.LocalizeDefault(ctx, "✅ 对话已清空，下次消息将开始全新会话。"),

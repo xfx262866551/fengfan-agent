@@ -115,7 +115,8 @@ func (c *MinerUCloudReader) readSplitPDF(ctx context.Context, req *types.ReadReq
 	if !canUseLocalQPDF() {
 		result, readErr := c.readCloudPart(ctx, req)
 		if readErr != nil && strings.Contains(strings.ToLower(readErr.Error()), "exceeds limit") {
-			return nil, fmt.Errorf("install qpdf (or run on worker role) to automatically split this large PDF: %w", readErr)
+			return nil, fmt.Errorf(
+				"install qpdf (or run on worker role) to automatically split this large PDF: %w", readErr)
 		}
 		return result, readErr
 	}

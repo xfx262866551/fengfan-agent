@@ -101,7 +101,8 @@ func (r *AnydocReader) readAPIIsolatedFallback(ctx context.Context, req *types.R
 		return nil, fmt.Errorf("anydoc: nil read request")
 	}
 	if !r.canFallback() {
-		return nil, fmt.Errorf("in-process anydoc FFI parser is isolated off api role for %q and no remote docreader fallback is configured", req.FileName)
+		return nil, fmt.Errorf("in-process anydoc FFI parser is isolated off api role for %q "+
+			"and no remote docreader fallback is configured", req.FileName)
 	}
 	fallbackReq := *req
 	if strings.EqualFold(strings.TrimSpace(fallbackReq.ParserEngine), AnydocEngineName) {

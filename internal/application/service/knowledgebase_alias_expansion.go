@@ -156,7 +156,9 @@ func (s *knowledgeBaseService) applyEntityAliasExpansion(
 
 	// 三连校验后再合并：extendChunks 只接收「租户+库+文档+标签」能对齐到本次请求
 	// 授权 KB 与文档/标签范围的分块，与 enrichParentChunkContext 同一口径。
-	approved, err := s.filterExpansionChunksInScope(ctx, searchKBIDs, params.KnowledgeIDs, params.TagIDs, extraCandidates)
+	approved, err := s.filterExpansionChunksInScope(
+		ctx, searchKBIDs, params.KnowledgeIDs, params.TagIDs, extraCandidates,
+	)
 	if err != nil {
 		logger.Warnf(ctx, "entity alias expansion: cross-check failed: %v", err)
 		return existing, nil

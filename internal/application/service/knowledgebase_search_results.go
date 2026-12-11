@@ -46,7 +46,9 @@ func (s *knowledgeBaseService) processSearchResultsWithExpiry(ctx context.Contex
 	if hasPolicy(policyByKB, types.ExpiryPolicyExclude) {
 		chunks = s.dropKnownExpiredChunks(ctx, chunks)
 	}
-	results, err := s.processSearchResultsAtRevisionsWithPolicies(ctx, chunks, primaryLimit, skipEnrichment, nil, policyByKB)
+	results, err := s.processSearchResultsAtRevisionsWithPolicies(
+		ctx, chunks, primaryLimit, skipEnrichment, nil, policyByKB,
+	)
 	if err != nil || len(results) == 0 {
 		return results, err
 	}
@@ -101,7 +103,9 @@ func (s *knowledgeBaseService) processSearchResultsAtRevisions(
 	skipEnrichment bool,
 	expectedRevisions map[string]int,
 ) ([]*types.SearchResult, error) {
-	return s.processSearchResultsAtRevisionsWithPolicies(ctx, chunks, primaryLimit, skipEnrichment, expectedRevisions, nil)
+	return s.processSearchResultsAtRevisionsWithPolicies(
+		ctx, chunks, primaryLimit, skipEnrichment, expectedRevisions, nil,
+	)
 }
 
 func (s *knowledgeBaseService) processSearchResultsAtRevisionsWithPolicies(

@@ -156,7 +156,9 @@ func (r *KBAccessGrantRepository) ExpireDueForUser(ctx context.Context, userID s
 	return r.expireDueFiltered(ctx, userID)
 }
 
-func (r *KBAccessGrantRepository) expireDueFiltered(ctx context.Context, userID string) ([]*types.KBBorrowGrant, error) {
+func (r *KBAccessGrantRepository) expireDueFiltered(
+	ctx context.Context, userID string,
+) ([]*types.KBBorrowGrant, error) {
 	now := time.Now().UTC()
 	var due []*types.KBBorrowGrant
 	q := r.db.WithContext(ctx).

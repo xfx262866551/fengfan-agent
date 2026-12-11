@@ -123,7 +123,9 @@ func TestRelay_RetriesWithBackoffThenDeadLetters_AndRollsBackFailedWrites(t *tes
 	id := enqueue(t, db, "test.fail", 3)
 	clk.Add(time.Second)
 
-	w := NewRelayWorker(db, RelayConfig{WorkerID: "r1", Now: clk.Now, BaseBackoff: 10 * time.Second, MaxBackoff: time.Minute})
+	w := NewRelayWorker(db, RelayConfig{
+		WorkerID: "r1", Now: clk.Now, BaseBackoff: 10 * time.Second, MaxBackoff: time.Minute,
+	})
 	require.NoError(t, w.Register("test.fail", func(ctx context.Context, tx *gorm.DB, evt *Event) error {
 		require.NoError(t, tx.Create(&sideEffect{ID: fmt.Sprintf("se-%d", evt.Attempts), EventID: evt.ID}).Error)
 		return errors.New("downstream unavailable")
@@ -275,7 +277,10 @@ func TestRelay_ConcurrentRelaysDeliverEachEventExactlyOnce(t *testing.T) {
 
 func TestRelay_StartStopAndBackoffBounds(t *testing.T) {
 	db := newTestDB(t)
-	w := NewRelayWorker(db, RelayConfig{WorkerID: "r", PollInterval: 10 * time.Millisecond, BaseBackoff: time.Second, MaxBackoff: 4 * time.Second, Lease: time.Second, HandlerTimeout: time.Hour})
+	w := NewRelayWorker(db, RelayConfig{
+		WorkerID: "r", PollInterval: 10 * time.Millisecond, BaseBackoff: time.Second,
+		MaxBackoff: 4 * time.Second, Lease: time.Second, HandlerTimeout: time.Hour,
+	})
 	assert.Equal(t, 500*time.Millisecond, w.cfg.HandlerTimeout, "handler timeout is clamped inside the lease")
 	assert.Equal(t, time.Second, w.backoff(1))
 	assert.Equal(t, 2*time.Second, w.backoff(2))

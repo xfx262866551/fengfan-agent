@@ -126,7 +126,7 @@ func isNilRedisClient(rdb redis.UniversalClient) bool {
 		return c == nil
 	}
 	v := reflect.ValueOf(rdb)
-	return v.Kind() == reflect.Ptr && v.IsNil()
+	return v.Kind() == reflect.Pointer && v.IsNil()
 }
 
 // AcquireLease attempts a single non-blocking distributed lock acquisition.
@@ -161,7 +161,9 @@ func AcquireLease(
 	if opts.EnableRenewal && !opts.KeepUntilExpiry {
 		if opts.RenewInterval > 0 {
 			if opts.RenewInterval >= lease {
-				return nil, false, fmt.Errorf("jobs(%s): renew interval (%s) must be shorter than lease (%s)", opts.JobName, opts.RenewInterval, lease)
+				return nil, false, fmt.Errorf(
+					"jobs(%s): renew interval (%s) must be shorter than lease (%s)",
+					opts.JobName, opts.RenewInterval, lease)
 			}
 			renewInterval = opts.RenewInterval
 		} else {
@@ -268,11 +270,15 @@ func runLeaseRenewal(
 				// Tolerate a brief transient Redis error while sufficient confirmed lease
 				// headroom remains; cancel strictly before the confirmed lease could expire.
 				if time.Since(lastConfirmed)+interval < lease {
-					logger.Warnf(context.Background(), "[jobs:%s] transient lock renewal error for %q (retrying while lease headroom remains): %v", jobName, key, err)
+					logger.Warnf(context.Background(),
+						"[jobs:%s] transient lock renewal error for %q (retrying while lease headroom remains): %v",
+						jobName, key, err)
 					continue
 				}
 				cause := fmt.Errorf("%w: %w", redislock.ErrLockOwnershipLost, err)
-				logger.Warnf(context.Background(), "[jobs:%s] lock renewal failed for %q near lease expiry (canceling work): %v", jobName, key, err)
+				logger.Warnf(context.Background(),
+					"[jobs:%s] lock renewal failed for %q near lease expiry (canceling work): %v",
+					jobName, key, err)
 				cancelWork(cause)
 				return
 			}

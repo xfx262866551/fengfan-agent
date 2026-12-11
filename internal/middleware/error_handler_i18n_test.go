@@ -225,7 +225,7 @@ func localizeViaI18n(ctx context.Context, code apperrors.ErrorCode, msg string) 
 
 // _localizeForTest wraps the import so the test stays in package middleware.
 // nolint: unused — only used in test helper above.
-func _localizeForTest(ctx context.Context, code apperrors.ErrorCode, msg string) string {
+func _localizeForTest(ctx context.Context, _ apperrors.ErrorCode, msg string) string {
 	if ctx == nil {
 		return msg // mirrors i18n.LocaleFromContext(nil) → "" → IsChineseLocale → true
 	}

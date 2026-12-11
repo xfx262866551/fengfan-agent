@@ -126,7 +126,8 @@ func (r *DingTalkDirectorySyncRunner) runOnce() {
 				return err
 			}
 			logger.Infof(lockCtx,
-				"[dingtalk-directory] reconciliation done: tenants(+%d/~%d/-%d) users(+%d) identities(%d) members(+%d/-%d) warnings=%d",
+				"[dingtalk-directory] reconciliation done: tenants(+%d/~%d/-%d) users(+%d) "+
+					"identities(%d) members(+%d/-%d) warnings=%d",
 				res.TenantsCreated, res.TenantsUpdated, res.TenantsDeactivated,
 				res.UsersCreated, res.IdentitiesUpserted,
 				res.MembershipsAdded, res.MembershipsRemoved, len(res.Warnings))

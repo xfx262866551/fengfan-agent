@@ -51,7 +51,8 @@ func TestAuthorizedChunkPipeline_FailClosedACL_CancelledAndExpiry(t *testing.T) 
 	}, FilterIndexedOptions{ApplyDemote: true})
 	require.Error(t, err, "ACL error must fail closed")
 
-	// 2) Full invariant filter: drops ACL-denied, cancelled, missing, exclude-expired; demotes demote-expired; keeps remind-expired & fresh
+	// 2) Full invariant filter: drops ACL-denied, cancelled, missing and
+	// exclude-expired; demotes demote-expired; keeps remind-expired and fresh.
 	pipe := NewAuthorizedChunkPipeline(&stubACLChecker{denied: []string{"k-denied"}}, kbReader)
 	pipe.nowFn = func() time.Time { return now }
 

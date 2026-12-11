@@ -233,5 +233,4 @@ func registerAgentModule(container *dig.Container, env *buildEnv) {
 	}
 	must(container.Provide(service.NewTemporaryDocumentService))
 	must(container.Invoke(startTemporaryDocumentCleanup))
-
 }

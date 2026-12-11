@@ -146,14 +146,22 @@ type buildEnv struct {
 // BuildContainer. Each module depends on the previous one because later
 // modules Invoke providers registered by earlier ones.
 func containerModules(container *dig.Container, env *buildEnv) []LifecycleModule {
+	infra := func() error { registerInfraModule(container, env); return nil }
+	storage := func() error { registerStorageModule(container, env); return nil }
+	services := func() error { registerServicesModule(container, env); return nil }
+	agent := func() error { registerAgentModule(container, env); return nil }
+	governance := func() error { registerGovernanceModule(container, env); return nil }
+	transport := func() error { registerTransportModule(container, env); return nil }
+	background := func() error { registerBackgroundModule(container, env); return nil }
+
 	return []LifecycleModule{
-		{Name: "infra", Phase: PhaseInfra, DependsOn: nil, Register: func() error { registerInfraModule(container, env); return nil }},
-		{Name: "storage", Phase: PhaseStorage, DependsOn: []string{"infra"}, Register: func() error { registerStorageModule(container, env); return nil }},
-		{Name: "services", Phase: PhaseServices, DependsOn: []string{"storage"}, Register: func() error { registerServicesModule(container, env); return nil }},
-		{Name: "agent", Phase: PhaseAgent, DependsOn: []string{"services"}, Register: func() error { registerAgentModule(container, env); return nil }},
-		{Name: "governance", Phase: PhaseGovernance, DependsOn: []string{"agent"}, Register: func() error { registerGovernanceModule(container, env); return nil }},
-		{Name: "transport", Phase: PhaseTransport, DependsOn: []string{"governance"}, Register: func() error { registerTransportModule(container, env); return nil }},
-		{Name: "background", Phase: PhaseBackground, DependsOn: []string{"transport"}, Register: func() error { registerBackgroundModule(container, env); return nil }},
+		{Name: "infra", Phase: PhaseInfra, DependsOn: nil, Register: infra},
+		{Name: "storage", Phase: PhaseStorage, DependsOn: []string{"infra"}, Register: storage},
+		{Name: "services", Phase: PhaseServices, DependsOn: []string{"storage"}, Register: services},
+		{Name: "agent", Phase: PhaseAgent, DependsOn: []string{"services"}, Register: agent},
+		{Name: "governance", Phase: PhaseGovernance, DependsOn: []string{"agent"}, Register: governance},
+		{Name: "transport", Phase: PhaseTransport, DependsOn: []string{"governance"}, Register: transport},
+		{Name: "background", Phase: PhaseBackground, DependsOn: []string{"transport"}, Register: background},
 	}
 }
 

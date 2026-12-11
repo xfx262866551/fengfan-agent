@@ -1,3 +1,4 @@
+// Package common holds shared, dependency-light helpers used across services.
 package common
 
 import (

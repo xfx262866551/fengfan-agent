@@ -332,7 +332,8 @@ func TestKBBorrowAtomicApprovalAndScopedMyGrantsSettlement(t *testing.T) {
 	require.NoError(t, db.Where("id = ?", newbieExp.ID).First(&newbieRow).Error)
 	require.NoError(t, db.Where("id = ?", otherExp.ID).First(&otherRow).Error)
 	assert.Equal(t, types.KBGrantStatusExpired, newbieRow.Status, "caller's own expired grant is settled")
-	assert.Equal(t, types.KBGrantStatusActive, otherRow.Status, "other user's expired grant must NOT be modified by caller's GET /mine")
+	assert.Equal(t, types.KBGrantStatusActive, otherRow.Status,
+		"other user's expired grant must NOT be modified by caller's GET /mine")
 
 	// 2. Atomic approval tx: if borrow request is no longer pending, ApproveWithGrant rolls back grant creation cleanly.
 	empCaller := types.Caller{TenantID: 2, UserID: "emp"}

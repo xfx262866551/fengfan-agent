@@ -26,7 +26,7 @@ func TestTryRunLocked_MutualExclusionAndCASRelease(t *testing.T) {
 	go func() {
 		ran, err := TryRunLocked(context.Background(), rdb, "test:jobs:lock", 5*time.Second, LockOptions{
 			JobName: "worker-a",
-		}, func(ctx context.Context) error {
+		}, func(_ context.Context) error {
 			close(started)
 			<-release
 			return nil
@@ -43,7 +43,7 @@ func TestTryRunLocked_MutualExclusionAndCASRelease(t *testing.T) {
 	// Peer replica must be rejected while lock is held.
 	peerRan, peerErr := TryRunLocked(context.Background(), rdb, "test:jobs:lock", 5*time.Second, LockOptions{
 		JobName: "worker-b",
-	}, func(ctx context.Context) error {
+	}, func(_ context.Context) error {
 		return nil
 	})
 	require.NoError(t, peerErr)
@@ -56,7 +56,7 @@ func TestTryRunLocked_MutualExclusionAndCASRelease(t *testing.T) {
 	assert.False(t, mr.Exists("test:jobs:lock"))
 	peerRan2, peerErr2 := TryRunLocked(context.Background(), rdb, "test:jobs:lock", 5*time.Second, LockOptions{
 		JobName: "worker-b",
-	}, func(ctx context.Context) error {
+	}, func(_ context.Context) error {
 		return nil
 	})
 	require.NoError(t, peerErr2)

@@ -211,7 +211,8 @@ func ValidateProductionInternalServiceAuth(
 	if tok := strings.TrimSpace(grpcAuthToken); tok != "" {
 		if len(tok) < MinJWTSecretLength || isWeakInternalToken(tok) {
 			return fmt.Errorf(
-				"GRPC_AUTH_TOKEN must be a strong non-placeholder token of at least %d bytes in production (GIN_MODE=release)",
+				"GRPC_AUTH_TOKEN must be a strong non-placeholder token of at least %d bytes "+
+					"in production (GIN_MODE=release)",
 				MinJWTSecretLength,
 			)
 		}
@@ -221,14 +222,16 @@ func ValidateProductionInternalServiceAuth(
 		hasKey := strings.TrimSpace(grpcTLSKey) != ""
 		if hasCert != hasKey {
 			return errors.New(
-				"GRPC_TLS_CERT and GRPC_TLS_KEY must be configured together when GRPC_TLS_ENABLED=true in production (GIN_MODE=release)",
+				"GRPC_TLS_CERT and GRPC_TLS_KEY must be configured together when " +
+					"GRPC_TLS_ENABLED=true in production (GIN_MODE=release)",
 			)
 		}
 	}
 	if key := strings.TrimSpace(evalRagasKey); key != "" {
 		if len(key) < MinJWTSecretLength || isWeakInternalToken(key) {
 			return fmt.Errorf(
-				"EVAL_RAGAS_API_KEY must be a strong non-placeholder token of at least %d bytes in production (GIN_MODE=release)",
+				"EVAL_RAGAS_API_KEY must be a strong non-placeholder token of at least %d bytes "+
+					"in production (GIN_MODE=release)",
 				MinJWTSecretLength,
 			)
 		}
@@ -258,10 +261,12 @@ func ValidateProductionDatastoreSecrets(ginMode, dbPassword, redisPassword, neo4
 		return nil
 	}
 	if isPublishedOrWeakPassword(dbPassword) {
-		return errors.New("DB_PASSWORD must be set to a non-default value in production (GIN_MODE=release); the value shipped in .env.example is public")
+		return errors.New("DB_PASSWORD must be set to a non-default value in production " +
+			"(GIN_MODE=release); the value shipped in .env.example is public")
 	}
 	if isPublishedOrWeakPassword(redisPassword) {
-		return errors.New("REDIS_PASSWORD must be set to a non-default value in production (GIN_MODE=release); the value shipped in .env.example is public")
+		return errors.New("REDIS_PASSWORD must be set to a non-default value in production " +
+			"(GIN_MODE=release); the value shipped in .env.example is public")
 	}
 	// Neo4j is optional; only validate when it is configured. NEO4J_AUTH carries
 	// the "neo4j/<password>" form used by the compose file.

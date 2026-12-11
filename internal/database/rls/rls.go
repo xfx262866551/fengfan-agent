@@ -1,3 +1,6 @@
+// Package rls applies PostgreSQL row-level security to tenant-scoped reads and
+// writes. Policies are default-permissive: they filter only inside a transaction
+// that opts in with SET LOCAL app.rls_enforced = 'on'.
 package rls
 
 import (
@@ -47,6 +50,12 @@ func WithBypassRLS(ctx context.Context) context.Context {
 }
 
 // RLSBypassed reports whether ctx carries WithBypassRLS.
+//
+// revive suggests renaming this to Bypassed to avoid the rls.RLSBypassed stutter,
+// but the name is part of the package's public surface and reads better at call
+// sites that do not alias the import. Kept deliberately.
+//
+//nolint:revive // the RLS prefix is intentional at cross-tenant call sites.
 func RLSBypassed(ctx context.Context) bool {
 	if ctx == nil {
 		return false

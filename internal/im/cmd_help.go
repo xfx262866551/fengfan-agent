@@ -23,6 +23,7 @@ func (c *HelpCommand) Description() string {
 	return "显示可用指令列表，或查看某个指令的详细用法"
 }
 
+// Execute renders the command list, or one command's detailed usage when args names it.
 func (c *HelpCommand) Execute(ctx context.Context, _ *CommandContext, args []string) (*CommandResult, error) {
 	// /help <command> — show detailed usage for a specific command
 	if len(args) > 0 {

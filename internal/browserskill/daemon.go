@@ -132,7 +132,8 @@ func (m *Manager) Close() {
 func (m *Manager) start(ctx context.Context) (*daemon, error) {
 	if !appruntime.ActiveProcessRole().AllowLocalSubprocess() &&
 		!strings.EqualFold(strings.TrimSpace(os.Getenv("WEKNORA_API_ALLOW_LOCAL_BROWSERSKILL")), "true") {
-		return nil, errors.New("local BrowserSkill daemon subprocess is disabled on api role; run on all/worker role or set WEKNORA_API_ALLOW_LOCAL_BROWSERSKILL=true")
+		return nil, errors.New("local BrowserSkill daemon subprocess is disabled on api role; " +
+			"run on all/worker role or set WEKNORA_API_ALLOW_LOCAL_BROWSERSKILL=true")
 	}
 	home, err := os.MkdirTemp("/tmp", "wkb-")
 	if err != nil {

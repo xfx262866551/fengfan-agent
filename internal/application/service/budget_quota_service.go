@@ -1395,7 +1395,8 @@ func (s *BudgetQuotaService) RecordUsageDelta(row *types.LLMUsage) {
 	if h := s.getHierarchyResolver(); h != nil {
 		// Delegate through unified OrgHierarchyResolver (cached with 30s TTL; resolves multi-level sub-departments).
 		resolveCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		if resolvedRoot, _, _, err := h.ResolveRootAndDepartment(resolveCtx, row.TenantID); err == nil && resolvedRoot > 0 {
+		resolvedRoot, _, _, err := h.ResolveRootAndDepartment(resolveCtx, row.TenantID)
+		if err == nil && resolvedRoot > 0 {
 			rootID = resolvedRoot
 		}
 		cancel()

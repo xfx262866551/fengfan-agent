@@ -13,19 +13,24 @@ import (
 type LifecyclePhase int
 
 const (
-	// PhaseInfra: resource cleaner, config, DB, Redis, pools, retrieval registry, external clients.
+	// PhaseInfra covers the resource cleaner, config, DB, Redis, pools, the
+	// retrieval registry and external clients.
 	PhaseInfra LifecyclePhase = iota + 1
-	// PhaseStorage: repositories, MCP manager and sandbox runtime.
+	// PhaseStorage covers repositories, the MCP manager and the sandbox runtime.
 	PhaseStorage
-	// PhaseServices: core business services, extractors, web search, store registry.
+	// PhaseServices covers core business services, extractors, web search and the
+	// store registry.
 	PhaseServices
-	// PhaseAgent: agent/session services, task enqueuer and Asynq servers.
+	// PhaseAgent covers agent and session services, the task enqueuer and Asynq
+	// servers.
 	PhaseAgent
-	// PhaseGovernance: data sources, governance, workflow, budget, approval and outbox wiring.
+	// PhaseGovernance covers data sources, governance, workflow, budget, approval
+	// and outbox wiring.
 	PhaseGovernance
-	// PhaseTransport: HTTP handlers and IM integration.
+	// PhaseTransport covers HTTP handlers and IM integration.
 	PhaseTransport
-	// PhaseBackground: router, worker pools, late invokes and cleanup ordering.
+	// PhaseBackground covers the router, worker pools, late invokes and cleanup
+	// ordering.
 	PhaseBackground
 )
 

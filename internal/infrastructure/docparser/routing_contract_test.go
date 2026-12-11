@@ -30,7 +30,8 @@ func TestClassifyParserTier(t *testing.T) {
 		{name: "explicit anydoc is medium FFI", engine: "anydoc", fileType: "pdf", want: ParserTierMediumFFI},
 		{name: "explicit builtin is heavy remote", engine: "builtin", fileType: "txt", want: ParserTierHeavyRemote},
 		{name: "explicit mineru is heavy remote", engine: "mineru", fileType: "pdf", want: ParserTierHeavyRemote},
-		{name: "explicit remote-only markitdown is heavy remote", engine: "markitdown", fileType: "pptx", want: ParserTierHeavyRemote},
+		{name: "explicit remote-only markitdown is heavy remote", engine: "markitdown",
+			fileType: "pptx", want: ParserTierHeavyRemote},
 	}
 
 	for _, tc := range cases {
@@ -179,10 +180,16 @@ func TestResolveCanonicalParserRoute_ParityWithProductionHooks(t *testing.T) {
 	t.Setenv("WEKNORA_API_ALLOW_INPROC_ANYDOC", "")
 
 	linked := anydoc.Available()
-	roles := []appruntime.ProcessRole{appruntime.RoleAll, appruntime.RoleAPI, appruntime.RoleWorker, appruntime.RoleScheduler}
-	fileTypes := []string{"md", "txt", "csv", "json", "png", "docx", ".PPTX", "xlsx", "rtf", "epub", "pdf", "html", "mhtml", ""}
-	engines := []string{"", SimpleEngineName, AnydocEngineName, BuiltinEngineName, "markitdown", "Anydoc",
-		MinerUEngineName, MinerUCloudEngineName, PaddleOCRVLEngineName, PaddleOCRVLCloudEngineName}
+	roles := []appruntime.ProcessRole{
+		appruntime.RoleAll, appruntime.RoleAPI, appruntime.RoleWorker, appruntime.RoleScheduler,
+	}
+	fileTypes := []string{
+		"md", "txt", "csv", "json", "png", "docx", ".PPTX", "xlsx", "rtf", "epub", "pdf", "html", "mhtml", "",
+	}
+	engines := []string{
+		"", SimpleEngineName, AnydocEngineName, BuiltinEngineName, "markitdown", "Anydoc",
+		MinerUEngineName, MinerUCloudEngineName, PaddleOCRVLEngineName, PaddleOCRVLCloudEngineName,
+	}
 
 	for _, role := range roles {
 		appruntime.SetActiveProcessRole(role)

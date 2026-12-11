@@ -51,9 +51,11 @@ func TestValidateProductionMultiReplicaStorage(t *testing.T) {
 	t.Setenv("WEKNORA_ALLOW_LOCAL_STORAGE_MULTI_REPLICA", "")
 	t.Setenv("STORAGE_TYPE", "local")
 	runtime.SetActiveProcessRole(runtime.RoleWorker)
-	assert.Error(t, ValidateProductionSecrets("release", "strong-jwt-secret-0123456789abcdef", "0123456789abcdef0123456789abcdef"))
+	strongJWT := "strong-jwt-secret-0123456789abcdef"
+	strongAES := "0123456789abcdef0123456789abcdef"
+	assert.Error(t, ValidateProductionSecrets("release", strongJWT, strongAES))
 	t.Setenv("STORAGE_TYPE", "s3")
-	assert.NoError(t, ValidateProductionSecrets("release", "strong-jwt-secret-0123456789abcdef", "0123456789abcdef0123456789abcdef"))
+	assert.NoError(t, ValidateProductionSecrets("release", strongJWT, strongAES))
 }
 
 func TestStreamManagerSharesRedisPoolWithoutClosingSharedClient(t *testing.T) {
@@ -71,7 +73,8 @@ func TestStreamManagerSharesRedisPoolWithoutClosingSharedClient(t *testing.T) {
 
 	// Closing the stream manager MUST NOT close the injected shared *redis.Client.
 	require.NoError(t, rMgr.Close())
-	assert.NoError(t, shared.Ping(context.Background()).Err(), "shared redis client must remain open after stream manager Close")
+	assert.NoError(t, shared.Ping(context.Background()).Err(),
+		"shared redis client must remain open after stream manager Close")
 
 	// Explicit STREAM_MANAGER_TYPE=redis without shared client or Redis env must fail fast.
 	t.Setenv("REDIS_ADDR", "")

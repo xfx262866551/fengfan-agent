@@ -591,7 +591,10 @@ func (s *kbBorrowService) ReviewBorrowRequest(
 		if evtErr != nil {
 			return nil, evtErr
 		}
-		if err := s.requests.ApproveWithGrantAndEvents(ctx, req.ID, target, caller.UserID, comment, grant, []*outbox.Event{evt}); err != nil {
+		err := s.requests.ApproveWithGrantAndEvents(
+			ctx, req.ID, target, caller.UserID, comment, grant, []*outbox.Event{evt},
+		)
+		if err != nil {
 			if errors.Is(err, repository.ErrKBBorrowGrantNotFound) {
 				return nil, werrors.NewConflictError("该借调申请已被处理")
 			}

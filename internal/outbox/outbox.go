@@ -373,7 +373,8 @@ func (w *RelayWorker) runHandlerTx(ctx context.Context, h Handler, evt *Event) (
 	return w.db.WithContext(hctx).Transaction(func(tx *gorm.DB) (txErr error) {
 		defer func() {
 			if r := recover(); r != nil {
-				logger.Errorf(hctx, "[outbox] handler panic for %s (%s): %v\n%s", evt.ID, evt.EventType, r, debug.Stack())
+				logger.Errorf(hctx, "[outbox] handler panic for %s (%s): %v\n%s",
+					evt.ID, evt.EventType, r, debug.Stack())
 				txErr = fmt.Errorf("outbox: handler panic: %v", r)
 			}
 		}()

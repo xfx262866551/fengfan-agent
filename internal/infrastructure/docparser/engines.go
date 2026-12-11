@@ -164,7 +164,8 @@ func (e *anydocEngine) CheckAvailable(docreaderConnected bool, _ map[string]stri
 		if docreaderConnected {
 			return true, ""
 		}
-		return false, "in-process anydoc FFI is disabled on api role; connect remote DocReader service or set WEKNORA_API_ALLOW_INPROC_ANYDOC=true"
+		return false, "in-process anydoc FFI is disabled on api role; connect remote " +
+			"DocReader service or set WEKNORA_API_ALLOW_INPROC_ANYDOC=true"
 	}
 	if anydoc.Available() {
 		return true, ""
@@ -175,7 +176,8 @@ func (e *anydocEngine) CheckAvailable(docreaderConnected bool, _ map[string]stri
 func (e *anydocEngine) NewReader(_ context.Context, deps ReaderDeps) (interfaces.DocReader, error) {
 	if !appruntime.ActiveProcessRole().AllowInProcessFFIParser() {
 		if !isRemoteDocReaderConnected(deps.Remote) {
-			return nil, errEngineUnavailable(AnydocEngineName, "in-process anydoc FFI is disabled on api role and remote DocReader is not connected")
+			return nil, errEngineUnavailable(AnydocEngineName,
+				"in-process anydoc FFI is disabled on api role and remote DocReader is not connected")
 		}
 		return NewAnydocReader(deps.Overrides, deps.Remote), nil
 	}

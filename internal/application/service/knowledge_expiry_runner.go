@@ -502,7 +502,8 @@ func (r *KnowledgeExpiryRunner) sweep(
 			}
 			if len(docs) >= 500 {
 				result.Truncated = true
-				logger.Warnf(lockCtx, "knowledge expiry sweep hit the 500-document cap; remaining documents roll to the next round")
+				logger.Warnf(lockCtx, "knowledge expiry sweep hit the 500-document cap; "+
+					"remaining documents roll to the next round")
 			}
 			return nil
 		},

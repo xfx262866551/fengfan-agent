@@ -22,6 +22,7 @@ type LogPartitionPolicy struct {
 	UpdatedAt              time.Time  `gorm:"column:updated_at"`
 }
 
+// TableName pins the GORM table name to the migration-defined table.
 func (LogPartitionPolicy) TableName() string { return "log_partition_policies" }
 
 // LogPartitionManager maintains PostgreSQL monthly RANGE partitions for archive

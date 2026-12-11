@@ -255,7 +255,9 @@ type blockingConnectorSyncer struct {
 	release chan struct{}
 }
 
-func (b *blockingConnectorSyncer) SyncConnectorScheduled(ctx context.Context, conn *types.CloudKnowledgeConnector) error {
+func (b *blockingConnectorSyncer) SyncConnectorScheduled(
+	ctx context.Context, conn *types.CloudKnowledgeConnector,
+) error {
 	select {
 	case b.started <- conn.ID:
 	default:

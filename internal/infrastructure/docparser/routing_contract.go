@@ -22,6 +22,8 @@ import (
 // path; routing_contract_test.go asserts parity against the production hooks.
 type ParserTier string
 
+// Parser tiers, from cheapest to most expensive. The names are the values the
+// routing contract exposes to configuration.
 const (
 	ParserTierLightGo     ParserTier = "light_go"
 	ParserTierMediumFFI   ParserTier = "medium_ffi"

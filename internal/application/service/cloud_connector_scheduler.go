@@ -260,7 +260,8 @@ dispatchLoop:
 			defer cancel()
 			syncErr := s.syncer.SyncConnectorScheduled(runCtx, c)
 			if errors.Is(context.Cause(lctx), redislock.ErrLockOwnershipLost) || ctx.Err() != nil {
-				logger.Warnf(ctx, "[cloud-connector-scheduler] sync connector %s aborted due to lock loss or shutdown (skipping shared backoff update)", c.ID)
+				logger.Warnf(ctx, "[cloud-connector-scheduler] sync connector %s aborted due to "+
+					"lock loss or shutdown (skipping shared backoff update)", c.ID)
 				return
 			}
 			if syncErr != nil {
@@ -334,7 +335,8 @@ func (s *CloudConnectorScheduler) isInBackoff(ctx context.Context, id string, no
 			s.backoffMu.Unlock()
 			return false
 		} else if err != nil {
-			logger.Warnf(ctx, "[cloud-connector-scheduler] redis backoff read failed for %s (falling back to local): %v", id, err)
+			logger.Warnf(ctx, "[cloud-connector-scheduler] redis backoff read failed for %s "+
+				"(falling back to local): %v", id, err)
 		}
 	}
 	s.backoffMu.Lock()
