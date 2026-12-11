@@ -386,7 +386,10 @@
           <t-input-number v-model="spaceForm.office_config.floor_no" :min="1" :max="20" :step="1" theme="normal" />
         </t-form-item>
         <t-form-item :label="t('officeCollaboration.config.space.sortOrder')">
-          <t-input-number v-model="spaceForm.office_config.sort_order" :min="0" :step="1" theme="normal" />
+          <!-- max 必须与后端校验一致（org_structure_office.go: SortOrder 0..999）。
+               这里原先只设了 :min="0"，用户手输 1000 之类会被后端拒绝，
+               表现为「新建部门」失败但看不出是哪一项不对。 -->
+          <t-input-number v-model="spaceForm.office_config.sort_order" :min="0" :max="999" :step="1" theme="normal" />
         </t-form-item>
         <t-form-item :label="d.zoneStyleLabel">
           <t-select

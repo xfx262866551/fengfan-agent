@@ -1932,10 +1932,18 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: var(--app-space-2);
-  padding: var(--app-space-2) var(--app-space-3);
-  border-radius: var(--app-radius-lg);
+  /* 父级 .office-chatbar 已是 pill 圆角 + 7px/11px 内边距，横幅若再加一层
+     横向 padding 和 lg 圆角，左右两端就会顶到父级弧线外侧，看起来像溢出。
+     这里只保留纵向 padding，横向贴合父级内边距，圆角降到 md 跟随父级曲率。 */
+  padding: var(--app-space-1) var(--app-space-2);
+  border-radius: var(--app-radius-md);
   border: 1px solid color-mix(in srgb, #2f5d62 28%, var(--td-component-stroke));
   background: color-mix(in srgb, #2f5d62 8%, var(--td-bg-color-container));
+  /* 关键：作为 flex 子项必须允许收缩，否则长文案会把整条撑破父容器 */
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
 }
 
 .office-chatbar__onboarding-badge {
@@ -1965,6 +1973,9 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+  /* 按钮优先保持原尺寸（文案不换行、不被截断），溢出压力交给左侧文字省略号承担 */
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .office-chatbar__onboarding-cta {
@@ -2009,6 +2020,21 @@ onBeforeUnmount(() => {
 
 .office-chatbar__onboarding-close:hover {
   color: var(--td-text-color-primary);
+}
+
+/* 中等宽度就开始换行：pill 外观的父容器在 ~1100px 以下横向空间会明显不足，
+   等 767px 才换行意味着 768–1100px 这段区间必然挤压溢出。 */
+@media (max-width: 1100px) {
+  .office-chatbar__onboarding-banner {
+    flex-wrap: wrap;
+  }
+
+  .office-chatbar__onboarding-text {
+    white-space: normal;
+    /* 换行后不再需要单行省略号，让文字自然撑满剩余宽度 */
+    text-overflow: clip;
+    flex: 1 1 100%;
+  }
 }
 
 @media (max-width: 767px) {

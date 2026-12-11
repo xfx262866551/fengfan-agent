@@ -392,7 +392,15 @@ test('PROD-P2-03 (FE) & PROD-P2-08: SystemSettings enterprise sections, resource
   assert.doesNotMatch(canvasSrc, /\$\{safeFileName\([^)]*\)\}\.csv/)
 
   const modelPoolSrc = readSrc('views/settings/ModelPoolSettings.vue')
-  assert.match(modelPoolSrc, /:model-value="member\.priority"\s*:min="1"/)
+  // 成员行必须用 v-model 双向绑定。早期这里是 :model-value 单向绑定，配合
+  // 异步 @change 保存，快速连点 +/- 时组件内部值与 member 上的值会短暂分离，
+  // 导致后到的响应把数字覆盖回旧值（表现为点了没反应），而且每点一次都会
+  // 发一次请求并弹一次「成员配置已更新」。
+  assert.match(modelPoolSrc, /v-model="member\.priority"\s*:min="1"/)
+  assert.match(modelPoolSrc, /v-model="member\.weight"\s*:min="1"/)
+  // 防重复仍然要在：没真正偏离「已保存值」时直接返回，不发请求也不提示。
+  assert.match(modelPoolSrc, /savedMemberFields/)
+  assert.match(modelPoolSrc, /pendingMemberSaves/)
   assert.match(modelPoolSrc, /v-model="createForm\.strategy"/)
   assert.match(modelPoolSrc, /v-model="createForm\.defaultFor"/)
   assert.match(modelPoolSrc, /v-model="editForm\.strategy"/)

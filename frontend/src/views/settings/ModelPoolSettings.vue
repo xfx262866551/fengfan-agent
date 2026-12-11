@@ -90,7 +90,7 @@
               </td>
               <td class="num">
                 <t-input-number
-                  :model-value="member.priority"
+                  v-model="member.priority"
                   :min="1"
                   :max="100"
                   :step="1"
@@ -101,7 +101,7 @@
               </td>
               <td class="num">
                 <t-input-number
-                  :model-value="member.weight"
+                  v-model="member.weight"
                   :min="1"
                   :max="100"
                   :step="1"
@@ -112,7 +112,7 @@
               </td>
               <td>
                 <t-switch
-                  :value="member.enabled"
+                  v-model="member.enabled"
                   size="small"
                   @change="(val: any) => saveMemberField(pool.id, member, { enabled: Boolean(val) })"
                 />
@@ -431,6 +431,9 @@ async function loadPools() {
         ])
         membersByPool[p.id] = members
         healthByPool[p.id] = health
+        // 服务端刚返回的就是权威状态，重置每个成员的「已保存」基线，
+        // 否则失败回滚后 loadPools 拿到新值，基线仍停在旧值会导致误判。
+        members.forEach((m) => rememberMemberSaved(m))
       }),
     )
   } catch (err: any) {
@@ -559,30 +562,105 @@ async function togglePoolEnabled(pool: ModelPool) {
   }
 }
 
+// 每个成员最近一次「已确认写入成功」的值。
+//
+// 为什么需要：输入框改成 v-model 之后，用户一按 +/- 就把 member.priority 改了，
+// 再拿它跟 patchFields 比较永远相等，防重复判断会失效。这里单独记住服务端
+// 确认过的值，用它做比较——只有真正偏离已保存状态时才发请求。
+const savedMemberFields = reactive<Record<string, { priority: number; weight: number; enabled: boolean }>>({})
+
+// 同一成员的在途保存请求。快速连点时后一次点击等前一次完成，
+// 避免乱序响应把界面数值覆盖回旧值（表现为「点了没变化」）。
+const pendingMemberSaves = new Map<string, Promise<void>>()
+
+function rememberMemberSaved(member: ModelPoolMember) {
+  savedMemberFields[member.id] = {
+    priority: member.priority,
+    weight: member.weight,
+    enabled: member.enabled,
+  }
+}
+
 async function saveMemberField(
   poolId: string,
   member: ModelPoolMember,
   patchFields: { priority?: number; weight?: number; enabled?: boolean },
 ) {
-  try {
-    const nextPriority = patchFields.priority ?? member.priority
-    const nextWeight = patchFields.weight ?? member.weight
-    const nextEnabled = patchFields.enabled ?? member.enabled
-    if (
-      nextPriority === member.priority &&
-      nextWeight === member.weight &&
-      nextEnabled === member.enabled
-    ) {
-      return
-    }
+  // 同步阶段先做一次快速判断：值没变就立刻返回，避免用户点了个已经
+  // 在边界上的按钮时还要等一拍。
+  const saved = savedMemberFields[member.id]
+  const baseline = saved ?? {
+    priority: member.priority,
+    weight: member.weight,
+    enabled: member.enabled,
+  }
+  const nextPriority = patchFields.priority ?? baseline.priority
+  const nextWeight = patchFields.weight ?? baseline.weight
+  const nextEnabled = patchFields.enabled ?? baseline.enabled
+  if (
+    nextPriority === baseline.priority &&
+    nextWeight === baseline.weight &&
+    nextEnabled === baseline.enabled
+  ) {
+    return
+  }
+
+  // 同一成员同时只允许一个在途请求：快速连点时后一次点击会等待前一次完成，
+  // 避免乱序响应把界面数值覆盖回旧值（表现为「点了没变化」）。
+  const pending = pendingMemberSaves.get(member.id)
+  if (pending) {
+    await pending.catch(() => undefined)
+  }
+
+  // 注意：baseline 必须在 await 之后再取。等待期间前一个请求可能已经成功并
+  // 刷新了 savedMemberFields，用 await 之前的旧基线算 committed 会把前一次的
+  // 成果覆盖掉。
+  const current = savedMemberFields[member.id] ?? {
+    priority: member.priority,
+    weight: member.weight,
+    enabled: member.enabled,
+  }
+
+  // 等待结束后重新判断是否还有实际变化：等前一次请求落盘时，用户可能已经把
+  // 值改回原样了，这种情况不该再发一次请求。
+  const afterPriority = patchFields.priority ?? current.priority
+  const afterWeight = patchFields.weight ?? current.weight
+  const afterEnabled = patchFields.enabled ?? current.enabled
+  if (
+    afterPriority === current.priority &&
+    afterWeight === current.weight &&
+    afterEnabled === current.enabled
+  ) {
+    return
+  }
+
+  // 本次提交的完整状态：未出现在 patchFields 里的字段沿用当前基线，
+  // 这样一次只改 weight 时不会把 priority 的基线也刷新掉。
+  const committed = {
+    priority: afterPriority,
+    weight: afterWeight,
+    enabled: afterEnabled,
+  }
+
+  const task = (async () => {
     await updatePoolMember(poolId, member.id, patchFields, rootPoolRequestConfig.value)
-    member.priority = nextPriority
-    member.weight = nextWeight
-    member.enabled = nextEnabled
+    // 基线只记录本次请求真正提交的值。不能在这里展开 member —— 等待期间
+    // 用户可能又点了 +/-，member 上已是最新值，把它当基线会让下一次比较
+    // 认为「没有变化」而丢掉这次改动。
+    savedMemberFields[member.id] = { ...committed }
+  })()
+  pendingMemberSaves.set(member.id, task)
+
+  try {
+    await task
     MessagePlugin.success(t('modelPool.memberUpdated'))
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('modelPool.memberUpdateFailed'))
     await loadPools()
+  } finally {
+    if (pendingMemberSaves.get(member.id) === task) {
+      pendingMemberSaves.delete(member.id)
+    }
   }
 }
 
