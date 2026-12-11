@@ -16,7 +16,7 @@
       "lf_bytes": 47
     },
     "frontend/package-lock.json": {
-      "sha256": "910ddf41be1416e477ba6979e89987c7475b5d53412ab5cab477da66a33dc81c",
+      "sha256": "b58abd4e7ef37e03ee8070bf3866ae7ef1ad49a9b73dbd518ba9db0df3c094f3",
       "lf_bytes": 188588
     },
     "docreader/pyproject.toml": {
