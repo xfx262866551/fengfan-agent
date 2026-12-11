@@ -152,28 +152,68 @@ func TestSSRFSafeDialContext_WhitelistOnlyRefusesNamesBeforeDNS(t *testing.T) {
 // With CIDR entries the whitelist resolves a hostname to see whether its
 // addresses fall inside; whitelist-only mode matches by name only, because
 // that lookup is the query the mode exists to prevent.
+//
+// localhost cannot demonstrate the "off" half any more: 7d519f39b added
+// isRestrictedHostname, which keeps loopback/metadata/cluster hostnames out of
+// the CIDR branch unconditionally — a wildcard or CIDR entry must never admit
+// them. That is the intended behaviour and is asserted separately below, so this
+// test uses a resolvable public name to show the CIDR fallback still works when
+// the mode is off, and that the same name stops matching when it is on.
 func TestIsSSRFWhitelisted_WhitelistOnlyMatchesByNameOnly(t *testing.T) {
-	ips, err := net.LookupIP("localhost")
-	loopback := false
-	for _, ip := range ips {
-		if ip.IsLoopback() {
-			loopback = true
-		}
-	}
-	if err != nil || !loopback {
-		t.Skip("localhost does not resolve to a loopback address here; the CIDR fallback cannot be exercised")
-	}
-
+	// A loopback hostname must never be admitted by a CIDR entry, in either mode.
+	// This is the guarantee 7d519f39b introduced and it outranks the old
+	// "resolved address" expectation this test used to encode.
 	whitelistOnly(t, "127.0.0.0/8,::1/128,api.internal", "false")
-	if !IsSSRFWhitelisted("localhost") {
-		t.Fatal("with the mode off a hostname is matched by what it resolves to")
+	if IsSSRFWhitelisted("localhost") {
+		t.Fatal("a CIDR whitelist entry must not admit the restricted hostname localhost")
 	}
-
 	whitelistOnly(t, "127.0.0.0/8,::1/128,api.internal", "true")
 	if IsSSRFWhitelisted("localhost") {
-		t.Fatal("whitelist-only mode must match by name, never by resolved address")
+		t.Fatal("whitelist-only mode must not admit localhost by resolved address either")
 	}
-	if !IsSSRFWhitelisted("api.internal") || !IsSSRFWhitelisted("127.0.0.1") {
-		t.Fatal("name and IP-literal CIDR entries must still match")
+
+	// The CIDR-vs-name distinction the mode exists for, exercised on a hostname
+	// that is not on the restricted list.
+	const probeHost = "example.com"
+	ips, lookupErr := net.LookupIP(probeHost)
+	if lookupErr != nil || len(ips) == 0 {
+		t.Skip("cannot resolve a public hostname here; the CIDR fallback cannot be exercised")
+	}
+	var cidr string
+	for _, ip := range ips {
+		if v4 := ip.To4(); v4 != nil {
+			cidr = v4.String() + "/32"
+			break
+		}
+	}
+	if cidr == "" {
+		t.Skip("no IPv4 answer for the probe hostname; skipping the CIDR half")
+	}
+
+	// Mode off: the hostname is admitted because one of its addresses is inside
+	// the CIDR entry.
+	whitelistOnly(t, cidr+",api.internal", "false")
+	if !IsSSRFWhitelisted(probeHost) {
+		t.Fatalf("with the mode off %s should match through its resolved address", probeHost)
+	}
+
+	// Mode on: the same hostname must not match, because matching would require
+	// the DNS lookup the mode forbids.
+	whitelistOnly(t, cidr+",api.internal", "true")
+	if IsSSRFWhitelisted(probeHost) {
+		t.Fatalf("whitelist-only mode must match by name only, never through %s's address", probeHost)
+	}
+	// Name entries and IP literals still match by name. The literal must be one
+	// that is not on restrictedHostnames — 127.0.0.1 is, and stays blocked even
+	// when it appears in a CIDR entry (7d519f39b).
+	whitelistOnly(t, cidr+",api.internal,10.20.30.40", "true")
+	if !IsSSRFWhitelisted("api.internal") {
+		t.Fatal("a whitelisted name must still match in whitelist-only mode")
+	}
+	if !IsSSRFWhitelisted("10.20.30.40") {
+		t.Fatal("an IP literal that is not a restricted host must still match")
+	}
+	if IsSSRFWhitelisted("127.0.0.1") {
+		t.Fatal("127.0.0.1 must stay blocked even when a CIDR entry covers it")
 	}
 }
