@@ -6,11 +6,11 @@
 # 手工 openssl 或理解各个变量。幂等：已有 .env 的值一律不覆盖，可重复执行。
 #
 # 用法:
-#   ./scripts/deploy.sh                    # 生产加固模式（默认，本地构建镜像）
+#   ./scripts/deploy.sh                    # 生产加固模式（默认，优先拉 GHCR 镜像）
 #   ./scripts/deploy.sh --dev              # 开发模式（端口 80/8080，开放注册）
 #   ./scripts/deploy.sh --prepare-only     # 只生成 .env，不启动容器
 #   ./scripts/deploy.sh --admin you@corp.com
-#   ./scripts/deploy.sh --pull             # 从 GHCR 拉预构建镜像（需已发布 release tag）
+#   ./scripts/deploy.sh --build            # 强制本地源码构建，不碰 GHCR
 #
 # 退出码: 0 成功 / 1 前置检查失败 / 2 启动失败 / 3 健康检查超时
 
@@ -29,7 +29,7 @@ log_error()   { printf "%b\n" "${RED}[FAIL]${NC} $*"; }
 
 MODE="prod"
 PREPARE_ONLY=0
-DO_PULL=0
+DO_BUILD=0
 ADMIN_EMAIL=""
 ADMIN_PASSWORD=""
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-300}"
@@ -41,8 +41,8 @@ while [ $# -gt 0 ]; do
         --dev)           MODE="dev"; shift ;;
         --prod)          MODE="prod"; shift ;;
         --prepare-only)  PREPARE_ONLY=1; shift ;;
-        --pull)          DO_PULL=1; shift ;;
-        --build)         DO_PULL=0; shift ;;   # 保留旧参数名，等价于默认行为
+        --build)         DO_BUILD=1; shift ;;
+        --pull)          DO_BUILD=0; shift ;;   # 默认就是优先拉取，保留参数以兼容旧用法
         --admin)         ADMIN_EMAIL="${2:-}"; shift 2 ;;
         --admin-password) ADMIN_PASSWORD="${2:-}"; shift 2 ;;
         --health-timeout) HEALTH_TIMEOUT="${2:-300}"; shift 2 ;;
@@ -348,50 +348,49 @@ start_stack() {
     # 才会被 .github/workflows/docker-image.yml 推送。当前仓库从未打过 tag，
     # 所以这些镜像在 GHCR 上是 404 —— 不能把「拉预构建镜像」当作默认路径。
     #
-    # 因此：
-    #   - 默认（无 --pull）：本地源码构建。慢，但一定能成，且不依赖外部仓库。
-    #   - --pull：尝试从 GHCR 拉取。仅在你已经 push 过 release tag、或改用自有
-    #     镜像仓库（FENGFAN_IMAGE_REGISTRY）时才可用。
-    if [ "$DO_PULL" -eq 1 ]; then
-        export FENGFAN_PULL_POLICY="${FENGFAN_PULL_POLICY:-missing}"
+    # 策略：默认优先用预构建镜像，拉不到再退回源码构建。
+    #   - 默认：FENGFAN_PULL_POLICY=missing + GHCR 前缀。本地已有镜像直接复用；
+    #     没有则从 GHCR 拉。三者都拉不到时才 --build（见下方 fallback）。
+    #   - --build：强制源码构建，不碰 GHCR（完全离线/改过代码时用）。
+    #
+    # 注意：GHCR 上的包默认是私有的（CI 用 GITHUB_TOKEN 推送）。私有包必须
+    # 先 `docker login ghcr.io`，否则匿名拉取会 404 —— 注意 404 而不是 401，
+    # 容易误判成「镜像不存在」。
+    if [ "$DO_BUILD" -eq 1 ]; then
+        export FENGFAN_IMAGE_REGISTRY=""
+        export FENGFAN_PULL_POLICY="missing"
+        up_args+=( --build )
+        log_info "强制本地源码构建（--build）"
+        log_info "  首次构建需编译 Go + 前端 + Python 依赖（含 Rust 工具链），约 20–40 分钟"
+    else
         if [ -z "${FENGFAN_IMAGE_REGISTRY:-}" ]; then
             export FENGFAN_IMAGE_REGISTRY="ghcr.io/xfx262866551/"
         fi
-        log_info "尝试拉取预构建镜像（${FENGFAN_IMAGE_REGISTRY}fengfan-*）"
-        log_warn "  该仓库尚未发布 release tag，GHCR 上这些镜像可能不存在（404）"
-        log_warn "  如拉取失败，去掉 --pull 改用本地构建"
-    else
-        # 空值 → compose 退化为纯本地镜像名
-        export FENGFAN_IMAGE_REGISTRY=""
-
-        # 关键：不能沿用 prod overlay 的默认 pull_policy=build。
-        # 那个默认值会让 `up` 无条件重建镜像——即使本地已有，也会重新解析
-        # Dockerfile、刷新 apt/pip 索引，实际白等好几分钟。改成 missing：
-        # 本地有就直接用，没有才构建。
-        export FENGFAN_PULL_POLICY="missing"
-
-        local missing=0 img
-        for img in fengfan-app:latest fengfan-ui:latest fengfan-docreader:latest; do
-            if ! docker image inspect "$img" >/dev/null 2>&1; then
-                missing=1
-                break
-            fi
-        done
-
-        if [ "$missing" -eq 1 ]; then
-            # 镜像不存在：pull_policy=missing 只会报「not found」而不会构建，
-            # 所以这里必须显式 --build 让它走 Dockerfile。
-            up_args+=( --build )
-            log_info "镜像缺失，执行本地源码构建"
-            log_info "  首次构建需编译 Go + 前端 + Python 依赖（含 Rust 工具链），约 20–40 分钟"
-            log_info "  构建完成后再次运行本脚本会直接复用镜像，只做启动"
-        else
-            log_info "复用已构建的本地镜像（如需强制重建，先 docker rmi fengfan-app:latest 等）"
+        export FENGFAN_PULL_POLICY="${FENGFAN_PULL_POLICY:-missing}"
+        log_info "镜像来源：${FENGFAN_IMAGE_REGISTRY}fengfan-*:${FENGFAN_VERSION:-latest}"
+        log_info "  本地缺失时会自动从 GHCR 拉取（pull_policy=${FENGFAN_PULL_POLICY}）"
+        if [ -z "${GHCR_USER:-}" ]; then
+            log_warn "  GHCR 包默认私有：首次部署需先 docker login ghcr.io"
+            log_warn "  未登录时拉取会返回 404（不是 401），脚本会自动回退到源码构建"
         fi
     fi
 
     log_info "启动容器..."
     if ! ( cd "$PROJECT_ROOT" && "${COMPOSE[@]}" "${up_args[@]}" ); then
+        # 拉取失败的回退：GHCR 不可达 / 未登录 / 包被删时，退回本地构建，
+        # 避免用户卡在一个「镜像拉不下来」的死局里。
+        if [ "$DO_BUILD" -eq 0 ]; then
+            log_warn "镜像拉取或启动失败，回退到本地源码构建（约 20–40 分钟）"
+            export FENGFAN_IMAGE_REGISTRY=""
+            compose_args
+            if ! ( cd "$PROJECT_ROOT" && "${COMPOSE[@]}" up -d --build ); then
+                log_error "本地构建也失败了。查看日志："
+                log_info "  ${COMPOSE[*]} logs --tail=80"
+                exit 2
+            fi
+            log_success "容器已启动（本地构建）"
+            return 0
+        fi
         log_error "容器启动失败。查看日志："
         log_info "  ${COMPOSE[*]} logs --tail=80"
         exit 2

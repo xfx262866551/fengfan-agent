@@ -137,7 +137,7 @@ curl -o /dev/null -w '%{http_code}' https://<host>/swagger/index.html    # 期�
 
 | 项 | 现状 | 建议 |
 |---|---|---|
-| **GHCR 预构建镜像不存在** | `README` 声称「默认免登录拉取 `ghcr.io/xfx262866551/fengfan-*`」，实测三个镜像**全部 404**。`.github/workflows/docker-image.yml` 仅在推送 `v*.*.*` tag 时构建，本仓库从未打过 tag | 首次部署走本地构建（`deploy.sh` 默认），需 4 核 / 8GB / 20GB。要恢复一键拉取：打 release tag 触发 CI，之后可 `--pull` |
+| **GHCR 包为私有，需先登录** | CI 用 `GITHUB_TOKEN` 推送，GHCR 默认把这类包设为私有。匿名 `manifest` 查询返回 **404**（不是 401），极易误判为「镜像不存在」——本次审计就一度据此下了错误结论。实测 `docker pull ghcr.io/xfx262866551/fengfan-{ui,app,docreader}:v1.3.1` 与 `:latest` 均可拉取，digest 与 CI 日志一致 | 部署前 `docker login ghcr.io`（PAT 需 `read:packages`）。仓库闭源后包仍是私有，登录步骤保留 |
 | **`container_name` 硬编码** | `docker-compose.yml` 给服务写死 `fengfan-*` 容器名。同机跑第二套实例会撞名，无法用 `-p` 隔离 | 当前单机单栈场景无影响；多实例需求出现时改为 `name:` 前缀变量 |
 | **无备份/恢复 Runbook** | `scripts/prod-backup.sh` 与 `prod-restore.sh` 实现完整（`pg_dump -Fc`、校验、保留策略、钉钉告警），但 `README.md:456` 指向的 runbook **零备份内容**，脚本处于孤儿状态 | 上线前手工确认备份 cron 与 **`SYSTEM_AES_KEY` 的独立保管**（没有 AES key，dump 恢复出来也解不开凭据） |
 | **无 PITR** | 只有每日逻辑备份，RPO = 24h | 接受则明确记录，否则开 WAL 归档 |

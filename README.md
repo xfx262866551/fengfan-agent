@@ -261,15 +261,25 @@ fengfan-agent/
 
 | 部署方式 | 适用场景 | 准备耗时 | 说明 |
 | :--- | :--- | :---: | :--- |
-| **方式一：Docker Compose 一键部署** | 快速体验 / 团队试用 / 单机部署 | **20–40 分钟**（首次构建） | `./scripts/deploy.sh` 自动生成密钥并本地构建镜像 |
-| **方式二：公网生产加固** | 公网生产 / 私有化交付 | 首次同上 + ~5 分钟配置 | 叠加 `docker-compose.prod.yml`，仅绑 `127.0.0.1` + 限额 + 日志滚动 + HTTPS 反代 |
-| **方式三：Kubernetes Helm Chart** | 多副本高可用集群 | ~10 分钟（镜像另备） | 含 `pg_advisory_lock` 串行迁移、独立 Migration Job、`NetworkPolicy` 与 `PDB` |
+| **方式一：Docker Compose 一键部署** | 快速体验 / 团队试用 / 单机部署 | **~5 分钟** | `./scripts/deploy.sh` 自动生成密钥并从 GHCR 拉取镜像 |
+| **方式二：公网生产加固** | 公网生产 / 私有化交付 | ~5–15 分钟 | 叠加 `docker-compose.prod.yml`，仅绑 `127.0.0.1` + 限额 + 日志滚动 + HTTPS 反代 |
+| **方式三：Kubernetes Helm Chart** | 多副本高可用集群 | ~10 分钟 | 含 `pg_advisory_lock` 串行迁移、独立 Migration Job、`NetworkPolicy` 与 `PDB` |
 | **方式四：本地源码开发** | 二次开发 / 贡献 PR | ~5 分钟 | Go 1.26（CGO）+ Node 20 + 本地 PG/Redis + `verify-enterprise.py` |
 
-> **关于预构建镜像**：GHCR 上的 `fengfan-{ui,app,docreader}` 只在推送
-> `v*.*.*` release tag 时由 CI 构建发布。本仓库当前尚未发布 release tag，
-> 因此 `deploy.sh` 默认走**本地源码构建**。硬件要求：4 核 / 8GB 内存 / 20GB 磁盘。
-> 如果你已经发布过 tag，或用自有镜像仓库，可加 `--pull` 复用预构建镜像。
+> **关于预构建镜像**：`deploy.sh` 默认从 GHCR 拉取预构建镜像
+> （`ghcr.io/xfx262866551/fengfan-{ui,app,docreader}`），版本由 `.env` 里的
+> `FENGFAN_VERSION` 决定（默认 `latest`，生产建议锁定为 `v1.3.1` 这样的具体 tag）。
+>
+> **GHCR 包默认是私有的**（CI 用 `GITHUB_TOKEN` 推送）。首次部署前需要登录：
+>
+> ```bash
+> echo "$GHCR_TOKEN" | docker login ghcr.io -u <你的GitHub用户名> --password-stdin
+> ```
+>
+> `GHCR_TOKEN` 是带 `read:packages` 权限的 GitHub PAT。未登录时拉取返回 **404**
+> （不是 401，容易误判成镜像不存在）；脚本会自动回退到本地源码构建（20–40 分钟）。
+> 若仓库已闭源或不需要远程拉取，直接用 `--build` 强制本地构建即可。
+
 
 ---
 
@@ -281,12 +291,20 @@ fengfan-agent/
 git clone https://github.com/xfx262866551/fengfan-agent.git
 cd fengfan-agent
 
-# 一条命令：生成全部密钥 → 写 .env → 构建镜像 → 启动 → 健康检查
+# 一条命令：生成全部密钥 → 写 .env → 拉取镜像 → 启动 → 健康检查
 ./scripts/deploy.sh
 ```
 
-首次执行会构建三个镜像（app / frontend / docreader），约 20–40 分钟。
-**应用服务没有构建产物也能跑**，可以直接放着让它跑完。
+首次执行约 3–5 分钟（拉取镜像 + 初始化数据库 + 跑完全部迁移）。
+
+拉取镜像前需要登录 GHCR（私有包），否则会回退到本地源码构建：
+
+```bash
+echo "$GHCR_TOKEN" | docker login ghcr.io -u <你的GitHub用户名> --password-stdin
+```
+
+完全离线或想改代码时用 `--build`：本地构建三个镜像，约 20–40 分钟，
+需要 4 核 / 8GB 内存 / 20GB 磁盘。
 
 登录密码在首次空库启动时由服务端 CSPRNG 生成，写入容器内 600 权限文件（**不打印到日志**）：
 
@@ -302,7 +320,7 @@ docker compose exec app cat /data/files/.bootstrap_admin_credentials
 ./scripts/deploy.sh --prepare-only          # 只生成 .env，暂不启动
 ./scripts/deploy.sh --admin you@corp.com    # 指定初始超管邮箱
 ./scripts/deploy.sh --dev                   # 开发模式（GIN_MODE=debug，开放注册）
-./scripts/deploy.sh --pull                  # 从 GHCR 拉预构建镜像（需已发布 release tag）
+./scripts/deploy.sh --build                 # 强制本地源码构建，不碰 GHCR
 ```
 
 脚本是**幂等**的：已有 `.env` 的值一律不覆盖，可重复执行。它会自动生成 5 个密钥
