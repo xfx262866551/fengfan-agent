@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.3] - 2026-12-12
+
+### Release Fix
+
+- **Deploy Script Executable on Linux**: `scripts/deploy.sh`, `scripts/prod-backup.sh`, `scripts/prod-restore.sh` and `scripts/gen-grpc-tls.sh` were committed without the executable bit (git mode `100644`), because they were authored on Windows. On a Linux server the documented `./scripts/deploy.sh` failed with exit 126 (`Permission denied`), measured on a fresh clone of `v1.3.2` inside a Linux container. All 30 scripts under `scripts/` now carry mode `100755`.
+- **Gate Against Recurrence**: `scripts/verify-enterprise.py` reads the git index for `scripts/*.sh` and fails on any mode other than `100755`. Its negative and positive controls live in `scripts/test_verify_enterprise.py`, which the Frontend workflow now runs.
+- **Registry Prefix in `.env` Honored**: `deploy.sh` exported its default `FENGFAN_IMAGE_REGISTRY=ghcr.io/xfx262866551/` whenever the variable was unset in the process environment, and an exported variable overrides what Compose reads from `.env`. A private registry or GHCR mirror prefix written in `.env` was therefore ignored and the pull went to ghcr.io. Measured from mainland China: 23–47 KB/s against 2.1 GB of images, with no timeout in the script. The script now resolves `FENGFAN_IMAGE_REGISTRY` and `FENGFAN_VERSION` as process environment, then `.env`, then default, and prints the resolved source.
+- **Upgrade Guidance**: when the running image revision differs from `HEAD`, the summary names `docker compose pull` as the remedy for a published newer version and reserves `--build` for unreleased code. README gains an upgrade procedure.
+- **No Source Build on an Unhealthy Dependency**: `up` failing with `container ... is unhealthy` (a first-start database initialisation that exceeds the health-check budget on a slow disk) was reported as "image pull or start failed" and sent the script into a 20–40 minute source build, which then failed on an unreachable Go module proxy. The script now waits for the reported containers to become healthy (bounded by `HEALTH_TIMEOUT`), runs `up` once more, and prints the container logs on timeout. Other failures keep the source-build fallback.
+
 ## [1.3.2] - 2026-12-12
 
 ### Production-Readiness Audit Fixes

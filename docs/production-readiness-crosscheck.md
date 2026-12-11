@@ -6,7 +6,8 @@
 > 新增 7 个回归测试文件（含 1 个负对照）。**M-3 也已修复**（回滚兼容，见 `internal/database/rollback_guard.go`）。
 >
 > **发版状态（2026-12-12 更新）**：R-1、R-2、K-1、K-2 由 `v1.3.2` 发版处理，过程与实测见第十二节。
-> 同节记录两项新发现：GHCR 包可见性与拉取吞吐（N-1）、docreader 镜像源与 `uv.lock` 冲突（N-2）。
+> 同节记录三项新发现及其修复（N-3 脚本可执行位、N-4 `.env` 镜像前缀、N-5 依赖未就绪时的回退），
+> 以及两项未修的发现（N-1 GHCR 拉取吞吐、N-2 docreader 镜像源与 `uv.lock` 冲突）。修复随 `v1.3.3` 发布。
 > 仍未处理：T-1（需改 CI）。
 
 > 分支：`audit/prod-readiness`（HEAD `25995ca4c`，基于 `fe6762fd4` 演进 **68 个提交**，该基线领先发布 tag `v1.3.1` 7 个提交）
@@ -478,18 +479,21 @@ PGPASSWORD=... pg_dump -U <non-superuser> -d <db> -f out.dump
 
 ---
 
-## 十二、发版 `v1.3.2` 与拉取链路（2026-12-12）
+## 十二、发版与拉取链路（2026-12-12）
 
-### 12.1 发版操作
+### 12.1 发版 `v1.3.2`
 
 | 步骤 | 操作 | 结果 |
 |---|---|---|
-| 1 | 版本号统一为 `1.3.2`（`VERSION`、`frontend/package.json`、`frontend/package-lock.json`、`helm/Chart.yaml`），新增 `CHANGELOG.md` 条目，README 三处版本建议更新 | 本提交 |
-| 2 | PR #1 全量 CI | 除 Go Lint 外全部通过；Go Lint 剩余条目均为 `main` 既有 |
-| 3 | `main` 快进到本分支同一提交（`git merge-base --is-ancestor origin/main HEAD` 成立，领先 77 个提交，无合并提交） | K-2 关闭 |
-| 4 | 推送注释标签 `v1.3.2`，触发 `docker-image.yml` | 发布 `v1.3.2`、`1.3.2`、`1.3`、`latest`、`sha-<短哈希>`，amd64 + arm64 |
-| 5 | GitHub Release `v1.3.2` | 沿用 `v1.3.1` 的命名 |
-| 6 | 全新克隆后执行 `./scripts/deploy.sh` | 结果记录在本提交之后的审计分支提交中 |
+| 1 | 版本号统一为 `1.3.2`（`VERSION`、`frontend/package.json`、`frontend/package-lock.json`、`helm/Chart.yaml`），新增 `CHANGELOG.md` 条目 | `eb11c9daa`。CI 的 Supply-Chain 作业报 `checksum drift for frontend/package-lock.json`：`supply-chain-checksums.json` 记录该文件的哈希，版本号变更后需重新生成，已在 `65901f2e3` 补上 |
+| 2 | PR #1 全量 CI（`65901f2e3`） | 除 Go Lint 外全部通过；Go Lint 剩余条目均为 `main` 既有 |
+| 3 | `main` 快进到本分支同一提交（`git merge-base --is-ancestor origin/main HEAD` 成立，无合并提交） | `fe6762fd4..65901f2e3`，PR #1 被 GitHub 标记为 MERGED，K-2 关闭 |
+| 4 | 推送注释标签 `v1.3.2`，触发 `docker-image.yml`（run 48838275407） | 成功，17:37–17:51 UTC，amd64 + arm64；发布 `v1.3.2`、`1.3.2`、`1.3`、`latest`、`sha-65901f2` |
+| 5 | registry 匿名接口核对 | 三个镜像的 `latest` 与 `1.3.2` 索引摘要相同，revision 均为 `65901f2e`，version 标签均为 `v1.3.2` |
+| 6 | 全新克隆后执行 `./scripts/deploy.sh` | 发现 N-3、N-4、N-5（12.4–12.6），全栈结果见 12.7 |
+| 7 | GitHub Release | 未为 `v1.3.2` 创建，由 `v1.3.3` 承接（12.8） |
+
+发版过程中另有一次偶发失败：`eb11c9daa` 上 DocReader 的 `test_large_pdf_buffers_are_released_after_rpc` 断言 `46661632 < 33554432` 失败，这是内存回收阈值断言，取决于运行机的回收时机；docreader 目录在 `65901f2e3` 未改动，同一用例通过。
 
 `latest` 随标签推送一起更新：`docker-image.yml` 对 `refs/tags/v*` 且不含 `-` 的引用置 `push_latest=true`。R-1 的成因（默认部署路径拉到 `fe6762fd4` 的镜像）由此消除。
 
@@ -513,7 +517,7 @@ PGPASSWORD=... pg_dump -U <non-superuser> -d <db> -f out.dump
 | blob，28 MB 层的前 1 MiB | 22 秒，约 47 KB/s |
 | Docker 虚拟机网卡 5 秒接收量 | 约 400 字节 |
 
-`fengfan-app` amd64 的层压缩后合计约 492 MB，按 23–47 KB/s 计需 3–6 小时。同一网络下本地源码构建也不可用：`Dockerfile.app:40` 的 rustup 安装以 exit 128 失败。
+`fengfan-app` amd64 的层压缩后合计约 454 MiB，`fengfan-ui` 36 MiB，`fengfan-docreader` 1624 MiB，合计约 2.1 GB；按 23–47 KB/s 计需 13–26 小时。同一网络下本地源码构建也不可用：`Dockerfile.app:40` 的 rustup 安装以 exit 128 失败。
 
 **加速站**（同一层）：
 
@@ -525,7 +529,45 @@ PGPASSWORD=... pg_dump -U <non-superuser> -d <db> -f out.dump
 | `ghcr.linkos.org` | 200 | 404 |
 | `ghcr.1panel.live`、`ghcr-proxy.com` | 连接失败 | 未测 |
 
-用法：`.env` 中设置 `FENGFAN_IMAGE_REGISTRY=ghcr.nju.edu.cn/xfx262866551/`，compose 按 `${FENGFAN_IMAGE_REGISTRY}fengfan-app:${FENGFAN_VERSION}` 解析镜像名。README 已补充该说明。加速站属于第三方服务。
+用法：`.env` 中设置 `FENGFAN_IMAGE_REGISTRY=ghcr.nju.edu.cn/xfx262866551/`，compose 按 `${FENGFAN_IMAGE_REGISTRY}fengfan-app:${FENGFAN_VERSION}` 解析镜像名。`v1.3.2` 的 `deploy.sh` 不读取 `.env` 中的该变量（N-4，12.5），`v1.3.3` 起两种写法均可：写入 `.env`，或以环境变量形式 `FENGFAN_IMAGE_REGISTRY=... ./scripts/deploy.sh` 传入。README 已补充说明。加速站属于第三方服务。
+
+### 12.4 N-3：`scripts/` 下 10 个脚本没有可执行位，Linux 上按文档执行报 `Permission denied`
+
+**现象**（Linux 容器内克隆 `v1.3.2` 实测）：
+
+| 操作 | 结果 |
+|---|---|
+| `./scripts/deploy.sh --help` | exit 126，`./scripts/deploy.sh: Permission denied` |
+| `bash scripts/deploy.sh --prepare-only`（桩 `docker`） | 正常：5 个密钥长度为 48/48/64/32/64，`.env` 权限 600，重复执行密钥不变 |
+
+**原因**：`git ls-files -s` 显示 `scripts/deploy.sh` 等 10 个脚本的模式为 `100644`，其余 20 个为 `100755`。这些文件在 Windows 上创建并提交，Windows 不记录可执行位。Windows 工作树上该问题不体现，所以在 Windows 上做过的部署验证都未发现。
+
+**影响**：README 以 `./scripts/` 方式调用的 4 个脚本（`deploy.sh` 11 处，`prod-backup.sh`、`prod-restore.sh`、`gen-grpc-tls.sh` 各 1 处）在 Linux 服务器上全部无法按文档执行。
+
+`scripts/` 之外同为 `100644` 的 13 个 `.sh` 未纳入本次修复，已核实的 4 个有各自的执行方式：`frontend/docker-entrypoint.sh` 与 `docker/scripts/wk-browser-sync.sh`、`wk-ua-governor.sh` 在 Dockerfile 中显式 `chmod 0755`；`examples/mcp-erp-server/start.sh` 的 README 要求先 `chmod +x`。其余 9 个（`docker/scripts/tests/` 下 6 个、`docker/sandbox-pty-prompt.sh`、`internal/sandbox/desktopscripts/` 下 2 个）的调用方式未逐个核实，工作流、Makefile 与脚本中均未找到对它们的直接执行。
+
+**来源**：`deploy.sh`、`gen-grpc-tls.sh` 由本分支引入，自加入起即为 `100644`；`prod-backup.sh`、`prod-restore.sh` 在 `main` 与 `v1.3.1` 上即为 `100644`。
+
+**修复**：`scripts/` 下 30 个脚本统一为 `100755`（仅模式变化，无内容差异）。`verify-enterprise.py` 新增门禁，读取 git 索引中 `scripts/*.sh` 的模式，非 `100755` 即失败并给出 `git update-index --chmod=+x` 命令；修复前该门禁在当前仓库报出全部 10 个文件，修复后通过。门禁的负对照与正对照写在 `scripts/test_verify_enterprise.py`，Frontend 工作流新增执行该测试文件。
+
+### 12.5 N-4：`deploy.sh` 不读取 `.env` 中的 `FENGFAN_IMAGE_REGISTRY` 与 `FENGFAN_VERSION`
+
+**现象**：全新克隆的 `.env` 设置 `FENGFAN_IMAGE_REGISTRY=ghcr.nju.edu.cn/xfx262866551/` 后执行 `./scripts/deploy.sh`，输出为
+
+```
+[INFO] 镜像来源：ghcr.io/xfx262866551/fengfan-*:latest
+ Image ghcr.io/xfx262866551/fengfan-ui:latest Pulled
+```
+
+`docker compose config` 的渲染结果是加速站前缀，脚本实际拉取的是 `ghcr.io`。
+
+**原因**：`start_stack` 只判断进程环境变量，未设置时 `export FENGFAN_IMAGE_REGISTRY="ghcr.io/xfx262866551/"`。导出的变量优先于 compose 对 `.env` 的读取，`.env` 的值被默认值覆盖。日志行中的 `${FENGFAN_VERSION:-latest}` 同理，`.env` 锁定版本后日志仍显示 `latest`。
+
+**影响**：README 写明可把该变量指向私有仓库或加速站，用户写入 `.env` 后设置被静默忽略。中国大陆网络下随后以 23–47 KB/s 拉取 2.1 GB 镜像，脚本没有超时，也不会触发回退。
+
+**来源**：本分支引入（`e3585ac8f`），自 `deploy.sh` 加入起即存在。
+
+**修复**：镜像前缀与标签按"进程环境变量 > `.env` > 默认值"取值后再导出，日志输出解析后的来源。运行摘要中镜像提交号与 HEAD 不一致时，分别给出两种处理方式：已发布新版本时先执行 `docker compose pull`，当前代码未发版时用 `--build`。README 新增升级步骤。
 
 ### 12.3 N-2：配置 PyPI 镜像源后 docreader 镜像构建必然失败
 
@@ -544,17 +586,78 @@ error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provide
 
 **处理**：本次仅在 `.env.example` 与 README 注明保持这三项为空，未修改 Dockerfile。修复方向：镜像源通过 uv 的 `[[tool.uv.index]]` 显式命名并写入锁文件，或在构建时以 `--frozen` 替代 `--locked` 并另行校验锁文件哈希。
 
-### 12.4 本次关闭的条目
+### 12.6 N-5：依赖服务未就绪时回退到源码构建（D-6 的实测触发）
+
+**现象**：全新克隆首次执行 `./scripts/deploy.sh`，镜像拉取成功、容器创建后失败：
+
+```
+ Container fengfan-postgres Error dependency postgres failed to start
+dependency failed to start: container fengfan-postgres is unhealthy
+[WARN] 镜像拉取或启动失败，回退到本地源码构建（约 20–40 分钟）
+...
+[FAIL] 本地构建也失败了。查看日志：
+```
+
+**过程**（容器状态与日志）：
+
+| 时间（UTC） | 事件 |
+|---|---|
+| 18:04:20 | `fengfan-postgres` 创建并启动，开始 `initdb` 与 ParadeDB 扩展加载 |
+| 18:05:41 | 数据库就绪 |
+| 18:05:59 | 入口脚本按常规流程关闭临时服务进程；关机检查点的 fsync 在本机磁盘上未在 60 秒内完成，超过 `pg_ctl stop` 的默认等待上限，入口脚本退出 |
+| 18:06:59 | 容器退出，`unless-stopped` 重启（`RestartCount=1`） |
+| 18:07:05 起 | 进入"未正常关闭"恢复流程，数据目录 fsync 140 秒 |
+| 约 18:07:15 | 健康检查连续失败 10 次（`interval` 10 秒 × `retries` 10），判为 unhealthy，`up` 中止 |
+| 18:07 起 | 脚本回退到源码构建，`go install .../migrate` 访问 `proxy.golang.org` 失败 |
+
+postgres 恢复为 healthy 后重跑脚本，45 秒内收敛。
+
+**原因**：`start_stack` 对 `up` 的任何失败都执行同一段回退，日志写的是"镜像拉取或启动失败"。依赖服务未就绪与镜像拉取无关，源码构建不解决该问题。
+
+**来源**：本分支引入（`e3585ac8f`）。D-6 已记录"任何失败都转为长时间源码构建"，本次是实测触发。
+
+**修复**：`up` 的输出同时写入临时文件；输出含 `container ... is unhealthy` 时不再回退，改为等待这些容器转为 healthy（上限 `HEALTH_TIMEOUT`）后重新 `up` 一次，超时则输出该容器日志并以退出码 2 结束。其余失败保留原有的源码构建回退。
+
+**触发条件**：60 秒的关机检查点由本机磁盘决定。健康检查预算为 `start_period` 90 秒加 10 次 × 10 秒，Linux 服务器首次初始化耗时取决于磁盘。
+
+### 12.7 `v1.3.2` 全栈部署验证
+
+环境：全新克隆（`HEAD=65901f2`，`main`），Windows Docker Desktop；`.env` 中 `APP_PORT=18080`（本机 8080 被其他容器占用），镜像前缀以环境变量 `FENGFAN_IMAGE_REGISTRY=ghcr.nju.edu.cn/xfx262866551/` 传入。
+
+| 项 | 结果 |
+|---|---|
+| 容器状态 | app、frontend、docreader、postgres、redis 均 healthy |
+| 运行镜像 | 三个镜像 revision 均为 `65901f2`，version 均为 `v1.3.2`，摘要与 GHCR 索引摘要一致（`d1b3833e` / `2fb8cc9d` / `b7aaf31f`） |
+| 未登录访问 | `/health` 200；`/health/ready` 返回 `{"checks":{"db":"ok","redis":"ok"},"status":"ok"}`；前端与静态资源 200；受保护接口 401；公开注册 403 |
+| 超管登录 | 凭据文件存在（权限 600，密码长度 20），登录返回 token |
+| `/api/v1/system/info` | `version=1.3.2`，`commit_id=65901f2`，`docreader_version=1.3.2`，`docreader_commit_id=65901f2`，关键词索引与向量存储均为 `postgres` |
+| 业务接口 | `auth/me`、`sessions`、`knowledge-bases`、`agents`、`me/todos`、`workflows`、`artifacts`、`agents/tools`、`automations` 均 200 |
+| 日志脱敏 | 已登录 `POST /knowledge-bases` 返回 201，日志中 `api_token`、`hmac_secret` 记为 `***`，`max_tokens` 保留原值，探测值未出现在日志中 |
+| 数据库 | `schema_migrations` 版本 197、`dirty=f`，public 下 135 张表 |
+| `prod-backup.sh` | 退出码 0，9 秒；转储 488 KB、权限 600，归档含 141 张表的数据（含受 RLS 保护的 `kb_access_requests`、`tenants`、`users`），文件卷归档成功 |
+
+冒烟脚本共 29 项检查，全部通过。未覆盖：页面交互、AI 对话、文档解析、写操作的业务流。
+
+本机运行环境带来两项干扰，Linux 服务器上不存在：Git Bash 把传给 `docker exec` 的容器内路径改写为 Windows 路径；`prod-backup.sh` 的文件卷备份需加 `MSYS_NO_PATHCONV=1`。
+
+### 12.8 发版 `v1.3.3`
+
+`v1.3.2` 的标签与镜像保留。N-3、N-4、N-5 的修复在 `v1.3.3` 发布，应用代码与 `v1.3.2` 相同。步骤同 12.1：提交推送、PR CI、`main` 快进、推送标签、镜像发布、GitHub Release。`v1.3.3` 上的全新克隆复验结果记录在发版后的审计分支提交中。
+
+### 12.9 本次关闭的条目
 
 | 编号 | 关闭依据 |
 |---|---|
-| R-1 | `v1.3.2` 镜像由本分支代码构建，`latest` 同步更新 |
-| R-2 | `VERSION` 为 `1.3.2`，四处一致；手动触发 `docker-image.yml` 发布的是 `1.3.2` 标签 |
-| R-4 | README 三处版本建议更新为 `v1.3.2`；README_EN 的部署步骤改为 `./scripts/deploy.sh`（原步骤未设置 `DB_PASSWORD`，`POSTGRES_PASSWORD: ${DB_PASSWORD}` 为空，postgres 无法初始化） |
+| R-1 | `v1.3.2` 镜像由本分支代码构建，`latest` 同步更新；全新克隆部署的运行镜像 revision 与 `HEAD` 一致（12.7） |
+| R-2 | `VERSION` 与 `frontend/package.json`、`package-lock.json`、`helm/Chart.yaml` 一致；手动触发 `docker-image.yml` 发布的是当前版本标签 |
+| R-4 | README 三处版本建议更新为当前版本；README_EN 的部署步骤改为 `./scripts/deploy.sh`（原步骤未设置 `DB_PASSWORD`，`POSTGRES_PASSWORD: ${DB_PASSWORD}` 为空，postgres 无法初始化） |
 | K-1 | `latest` 指向带标签的提交 |
 | K-2 | 默认分支 `main` 即发版代码 |
+| N-3 | `scripts/` 下 30 个脚本为 `100755`，门禁已接入 |
+| N-4 | `deploy.sh` 按"进程环境变量、`.env`、默认值"的顺序取镜像前缀与标签 |
+| N-5 | 依赖服务未就绪时等待并重试，不再回退源码构建 |
 
-### 12.5 遗留
+### 12.10 遗留
 
 | 编号 | 内容 |
 |---|---|
@@ -562,3 +665,7 @@ error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provide
 | Go Lint | 剩余条目均为 `main` 既有，`--new-from-merge-base` 按 git hunk 取范围，改动文件会把相邻既有代码纳入 |
 | N-2 | docreader 镜像源与 `uv.lock` 冲突，未修 |
 | D-6 | `print_summary` 的 revision 比对只告警不阻断；`deploy.sh` 的 GHCR 可见性提示为静态文案，包可见性变更后需同步修改 |
+| 升级 | `FENGFAN_VERSION=latest` 时 `pull_policy=missing` 不重新拉取，升级需先 `docker compose pull` 或改用版本标签；README 已写明 |
+| 脚本模式 | `scripts/` 之外 9 个 `100644` 脚本的调用方式未逐个核实（12.4） |
+| 测试稳定性 | DocReader 的 `test_large_pdf_buffers_are_released_after_rpc` 为内存回收阈值断言，存在偶发失败（12.1） |
+| `deploy.sh` 测试 | 没有自动化测试，验证依赖全新克隆部署 |
