@@ -430,8 +430,9 @@ start_stack() {
         return 0
     fi
 
+    # grep 无匹配时返回 1，pipefail 下会让 set -e 终止脚本，这里只取输出。
     local unhealthy
-    unhealthy="$(grep -oE 'container [A-Za-z0-9_.-]+ is unhealthy' "$up_log" | awk '{print $2}' | sort -u | tr '\n' ' ')"
+    unhealthy="$( { grep -oE 'container [A-Za-z0-9_.-]+ is unhealthy' "$up_log" || true; } | awk '{print $2}' | sort -u | tr '\n' ' ')"
     rm -f "$up_log"
     if [ "$DO_BUILD" -eq 0 ] && [ -n "${unhealthy// /}" ]; then
         wait_unhealthy_dependencies "$unhealthy" || exit 2
