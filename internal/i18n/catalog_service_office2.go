@@ -6,17 +6,17 @@ package i18n
 func init() {
 	RegisterExact(map[string]string{
 		// ── my_todo_aggregator.go – default titles & assistant prompts ──
-		"待审公文":               "Document pending review",
-		"有一个工具调用等待我确认":       "A tool invocation is waiting for my confirmation",
-		"有一个 MCP 授权等待我完成":    "An MCP authorization is waiting for me to complete",
-		"助手有一个问题等待我回答":       "The assistant has a question waiting for my answer",
-		"有一个助手操作等待我确认":       "An assistant operation is waiting for my confirmation",
-		"有一个自动化运行等待我授权":      "An automation run is waiting for my authorization",
-		"未读通知":               "Unread notification",
-		"工作流人工审批待处理":         "Workflow manual approval pending",
+		"待审公文":            "Document pending review",
+		"有一个工具调用等待我确认":    "A tool invocation is waiting for my confirmation",
+		"有一个 MCP 授权等待我完成": "An MCP authorization is waiting for me to complete",
+		"助手有一个问题等待我回答":    "The assistant has a question waiting for my answer",
+		"有一个助手操作等待我确认":    "An assistant operation is waiting for my confirmation",
+		"有一个自动化运行等待我授权":   "An automation run is waiting for my authorization",
+		"未读通知":            "Unread notification",
+		"工作流人工审批待处理":      "Workflow manual approval pending",
 
 		// ── my_todo_aggregator.go – assistant prompt prefixes ───────────
-		"帮我看一下这条批示需要我做什么：":    "Help me check what I need to do with this directive: ",
+		"帮我看一下这条批示需要我做什么：":     "Help me check what I need to do with this directive: ",
 		"帮我看一下这份待审公文： ":        "Help me review this document pending approval: ",
 		"我有一个待确认的操作，帮我判断要不要继续": "I have a pending action; help me decide whether to proceed",
 		"帮我看看这个自动化运行为什么需要我授权":  "Help me check why this automation run needs my authorization",
@@ -27,12 +27,12 @@ func init() {
 		"该渠道已进入长冷却，自动切备会绕开它；请检查 API Key 或账户余额后手动解除冷却。": "This channel has entered a long cooldown and will be bypassed by automatic failover. Please check the API Key or account balance and manually lift the cooldown.",
 
 		// ── automation_datasource.go – answer format labels ─────────────
-		"行数": "row count",
-		"满足": "met",
+		"行数":  "row count",
+		"满足":  "met",
 		"未满足": "not met",
 
 		// ── external_query_executor.go – truncation ────────────────────
-		"行数上限":  "row limit",
+		"行数上限":   "row limit",
 		"结果体积上限": "result size limit",
 
 		// ── weknoracloud.go ────────────────────────────────────────────

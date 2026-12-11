@@ -7,21 +7,21 @@ package i18n
 func init() {
 	RegisterExact(map[string]string{
 		// ── types/sandbox_network_policy.go – parseTarget errors ────────
-		"不能为空":           "must not be empty",
-		"不能包含空格":         "must not contain spaces",
-		"暂不支持 IPv6":      "IPv6 is not currently supported",
-		"暂不支持 IPv6 CIDR": "IPv6 CIDR is not currently supported",
-		"不能带端口":          "must not include a port",
-		"此处不支持通配域名":      "wildcard domains are not supported here",
-		"不是合法 IPv4 地址":   "not a valid IPv4 address",
-		"不是合法域名":         "not a valid domain name",
-		"不能包含换行或 NUL":    "must not contain newlines or NUL characters",
+		"不能为空":               "must not be empty",
+		"不能包含空格":             "must not contain spaces",
+		"暂不支持 IPv6":          "IPv6 is not currently supported",
+		"暂不支持 IPv6 CIDR":     "IPv6 CIDR is not currently supported",
+		"不能带端口":              "must not include a port",
+		"此处不支持通配域名":          "wildcard domains are not supported here",
+		"不是合法 IPv4 地址":       "not a valid IPv4 address",
+		"不是合法域名":             "not a valid domain name",
+		"不能包含换行或 NUL":        "must not contain newlines or NUL characters",
 		"不是合法 HTTP header 名": "not a valid HTTP header name",
 
 		// ── types/sandbox_network_policy.go – top-level messages ───────
-		"通配符只能是单层前缀，例如 *.example.com": "Wildcards must be a single-level prefix, e.g. *.example.com",
+		"通配符只能是单层前缀，例如 *.example.com":       "Wildcards must be a single-level prefix, e.g. *.example.com",
 		"每条 Cube HTTP 规则都需要 name，用于审计与模板合并": "Every Cube HTTP rule requires a name for auditing and template merging",
-		"e2b host 规则的 host 不能为空": "e2b host rule host must not be empty",
+		"e2b host 规则的 host 不能为空":            "e2b host rule host must not be empty",
 
 		// ── types/qa_request.go ─────────────────────────────────────────
 		"请根据我上传的内容回答。": "Please answer based on what I uploaded.",

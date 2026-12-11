@@ -3,20 +3,20 @@ package i18n
 func init() {
 	RegisterExact(map[string]string{
 		// ── agent_workflow.go – tool result summaries ──────────────────
-		"当前工作区暂无已发布的可视化工作流。":                "No published visual workflows in this workspace.",
+		"当前工作区暂无已发布的可视化工作流。":                 "No published visual workflows in this workspace.",
 		"。流程已暂停在人工审批节点，请审批人前往工作流编排器完成审批后续跑。": "The workflow paused at a human approval node; ask the approver to complete it in the workflow console.",
 		"。错误：":  ". Error: ",
-		"\n输出：":  "\nOutput: ",
+		"\n输出：": "\nOutput: ",
 
 		// ── external_db.go – formatExternalDBResult ───────────────────
 		"（查询未返回结果）":          "(No results returned)",
 		"查询成功，但没有符合条件的记录。\n": "Query succeeded but found no matching records.\n",
-		"\n[数据来源] ":            "\n[Data source] ",
-		"外部数据源":               "External data source",
-		"；表: ":                 "; Tables: ",
-		"；SQL摘要: ":             "; SQL digest: ",
-		"行数上限":                 "row limit",
-		"结果体积上限":               "result size limit",
+		"\n[数据来源] ":          "\n[Data source] ",
+		"外部数据源":              "External data source",
+		"；表: ":               "; Tables: ",
+		"；SQL摘要: ":           "; SQL digest: ",
+		"行数上限":               "row limit",
+		"结果体积上限":             "result size limit",
 	})
 
 	// ── agent_workflow.go – parameterised summaries ───────────────

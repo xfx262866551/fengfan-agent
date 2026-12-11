@@ -155,4 +155,3 @@ func MaskSensitiveOutputWithContext(ctx context.Context, text string) string {
 	}
 	return MaskSensitiveOutputForLocale(text, types.LanguageFromContextOrDefault(ctx))
 }
-

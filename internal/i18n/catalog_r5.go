@@ -6,21 +6,21 @@ package i18n
 func init() {
 	RegisterExact(map[string]string{
 		// ── automation_datasource.go  format templates ────────────────
-		"数据源：%s\n":                "Data source: %s\n",
-		"表：%s\n":                   "Tables: %s\n",
-		"命中 %d 行":                 "Matched %d rows",
-		"（已截断）":                   " (truncated)",
-		"，耗时 %dms，SQL 摘要 %s\n":   ", took %dms, SQL digest %s\n",
+		"数据源：%s\n":                   "Data source: %s\n",
+		"表：%s\n":                     "Tables: %s\n",
+		"命中 %d 行":                    "Matched %d rows",
+		"（已截断）":                      " (truncated)",
+		"，耗时 %dms，SQL 摘要 %s\n":       ", took %dms, SQL digest %s\n",
 		"阈值：%s %s %g，实际 %.4g → %s\n": "Threshold: %s %s %g, actual %.4g -> %s\n",
-		"行数":                       "row count",
-		"未满足":                      "not met",
-		"满足":                       "met",
-		"列 ":                       "column ",
+		"行数":  "row count",
+		"未满足": "not met",
+		"满足":  "met",
+		"列 ":  "column ",
 
 		// ── automation_push.go ───────────────────────────────────────
-		"自动化失败：":  "Automation failed: ",
-		"原因：":     "Reason: ",
-		"自动化结果：":  "Automation result: ",
+		"自动化失败：": "Automation failed: ",
+		"原因：":    "Reason: ",
+		"自动化结果：": "Automation result: ",
 
 		// ── directive_im_notifier.go ─────────────────────────────────
 		"上级批示": "Supervisor directive",

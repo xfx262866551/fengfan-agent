@@ -362,4 +362,3 @@ func TestStreamingOutputSanitizerForLocaleChineseDefault(t *testing.T) {
 	assert.Contains(t, out1, "[已脱敏:secret_key]")
 	assert.Contains(t, out1, "[已脱敏:phone]")
 }
-
