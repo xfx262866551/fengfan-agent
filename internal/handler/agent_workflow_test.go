@@ -8,7 +8,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service"
@@ -56,7 +58,9 @@ func setupWorkflowHandlerTest(t *testing.T) (*gin.Engine, *AgentWorkflowHandler)
 
 	auth := r.Group("/api/v1", func(c *gin.Context) {
 		ctx := context.WithValue(c.Request.Context(), types.TenantIDContextKey, uint64(42))
-		ctx = context.WithValue(ctx, types.UserIDContextKey, "tester-1")
+		if _, ok := types.UserIDFromContext(ctx); !ok {
+			ctx = context.WithValue(ctx, types.UserIDContextKey, "tester-1")
+		}
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	})
@@ -76,6 +80,71 @@ func setupWorkflowHandlerTest(t *testing.T) (*gin.Engine, *AgentWorkflowHandler)
 	auth.POST("/workflow-runs/:run_id/nodes/:node_id/approve", h.ApproveNode)
 	auth.POST("/workflow-runs/:run_id/nodes/:node_id/reject", h.RejectNode)
 	return r, h
+}
+
+type workflowStreamRecorder struct {
+	*httptest.ResponseRecorder
+	firstFlush chan struct{}
+}
+
+func (w *workflowStreamRecorder) Flush() {
+	w.ResponseRecorder.Flush()
+	select {
+	case <-w.firstFlush:
+	default:
+		close(w.firstFlush)
+	}
+}
+
+func TestAgentWorkflowHandler_CancelAndResolve(t *testing.T) {
+	router, h := setupWorkflowHandlerTest(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	def, _, err := h.svc.Create(ctx, 42, "tester-1", service.WorkflowCreateInput{
+		Name: "cancel", Graph: service.BuiltinWorkflowTemplates()[0].Graph,
+	})
+	require.NoError(t, err)
+	run, err := h.svc.StartRun(ctx, 42, "tester-1", def.ID,
+		types.WorkflowTriggerManual, map[string]any{"risk_score": 85}, true)
+	require.NoError(t, err)
+	require.Equal(t, types.WorkflowRunWaitingApproval, run.Status)
+
+	base := "/api/v1/workflow-runs/" + run.ID
+	stream := &workflowStreamRecorder{httptest.NewRecorder(), make(chan struct{})}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		router.ServeHTTP(stream, httptest.NewRequest(http.MethodGet, base+"/stream", nil).WithContext(ctx))
+	}()
+	select {
+	case <-stream.firstFlush:
+	case <-ctx.Done():
+		t.Fatal("initial snapshot missing")
+	}
+	for _, suffix := range []string{"/cancel", "/cancel", "/nodes/approval_1/approve", "/nodes/approval_1/reject"} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, base+suffix, strings.NewReader("{}"))
+		if suffix != "/cancel" {
+			req = req.WithContext(context.WithValue(ctx, types.UserIDContextKey, "approver"))
+		}
+		router.ServeHTTP(w, req)
+		if suffix == "/cancel" {
+			require.Equal(t, http.StatusOK, w.Code)
+		} else {
+			require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+		}
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("stream did not close after cancellation")
+	}
+	snapshots := strings.Split(stream.Body.String(), "event: snapshot\n")
+	require.GreaterOrEqual(t, len(snapshots), 3)
+	last := snapshots[len(snapshots)-1]
+	require.Contains(t, last, `"status":"cancelled"`)
+	require.NotContains(t, last, `"status":"waiting_approval"`)
+	require.Contains(t, last, "event: run_cancelled")
 }
 
 func TestAgentWorkflowHandler_LifecycleAndSSEAndWebhook(t *testing.T) {

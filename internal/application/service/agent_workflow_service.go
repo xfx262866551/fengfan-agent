@@ -820,8 +820,18 @@ func (s *AgentWorkflowService) CancelRun(ctx context.Context, tenantID uint64, r
 	if !s.canCallerCancelRun(ctx, tenantID, run) {
 		return ErrWorkflowForbidden
 	}
-	if err := s.repo.CancelRun(ctx, tenantID, runID, "cancelled by user"); err != nil {
+	graph := run.GraphSnapshot
+	if len(graph.Nodes) == 0 {
+		if def, defErr := s.repo.GetDefinition(ctx, tenantID, run.WorkflowID); defErr == nil && def != nil {
+			graph = def.Graph
+		}
+	}
+	cancelled, err := s.repo.CancelRun(ctx, tenantID, runID, "cancelled by user", graph)
+	if err != nil {
 		return err
+	}
+	if !cancelled {
+		return nil
 	}
 	s.cancelMu.Lock()
 	if cancelFn, ok := s.activeCancels[runID]; ok {
@@ -1122,7 +1132,7 @@ func (s *AgentWorkflowService) dispatchAsyncRun(
 // cancellation, or a human_approval checkpoint pause.
 func (s *AgentWorkflowService) executeRun(
 	ctx context.Context, tenantID uint64, actorID, runID string,
-) error {
+) (runErr error) {
 	run, err := s.repo.GetRun(ctx, tenantID, runID)
 	if err != nil {
 		return err
@@ -1130,6 +1140,12 @@ func (s *AgentWorkflowService) executeRun(
 	if types.WorkflowRunTerminal(run.Status) {
 		return nil
 	}
+	// A competing terminal write wins. Do not retry this task or publish a stale transition.
+	defer func() {
+		if errors.Is(runErr, repository.ErrWorkflowRunTerminal) {
+			runErr = nil
+		}
+	}()
 	if actorID == "" {
 		actorID = run.CreatedBy
 	}
@@ -1173,6 +1189,11 @@ func (s *AgentWorkflowService) executeRun(
 	}
 	execCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	defer func() {
+		if errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
+			runErr = s.handleCancellationOrTimeout(run, activeGraph, runErr)
+		}
+	}()
 
 	s.cancelMu.Lock()
 	s.activeCancels[runID] = cancel
@@ -1289,9 +1310,13 @@ func (s *AgentWorkflowService) executeRun(
 
 	for {
 		if execCtx.Err() != nil {
-			return s.handleCancellationOrTimeout(run, execCtx.Err())
+			return execCtx.Err()
 		}
-		if latest, err := s.repo.GetRun(execCtx, tenantID, run.ID); err == nil && latest.Status == types.WorkflowRunCancelled {
+		latest, err := s.repo.GetRun(execCtx, tenantID, run.ID)
+		if err != nil {
+			return err
+		}
+		if types.WorkflowRunTerminal(latest.Status) {
 			return nil
 		}
 
@@ -1321,7 +1346,7 @@ func (s *AgentWorkflowService) executeRun(
 				if allResolved && !anyActive {
 					nodeStatus[n.ID] = types.WorkflowNodeStatusSkipped
 					nowSkip := time.Now()
-					_ = s.repo.UpsertNodeExecution(execCtx, &types.WorkflowNodeExecution{
+					if err := s.repo.UpsertNodeExecution(execCtx, &types.WorkflowNodeExecution{
 						RunID:       run.ID,
 						TenantID:    tenantID,
 						NodeID:      n.ID,
@@ -1330,7 +1355,9 @@ func (s *AgentWorkflowService) executeRun(
 						Status:      types.WorkflowNodeStatusSkipped,
 						StartedAt:   &nowSkip,
 						CompletedAt: &nowSkip,
-					})
+					}); err != nil {
+						return err
+					}
 					s.hub.Publish(types.WorkflowRunEvent{
 						Type:      "node_skipped",
 						RunID:     run.ID,
@@ -1429,7 +1456,11 @@ func (s *AgentWorkflowService) executeRun(
 			wg.Add(1)
 			go func(i int, n types.WorkflowNode) {
 				defer wg.Done()
-				sem <- struct{}{}
+				select {
+				case sem <- struct{}{}:
+				case <-execCtx.Done():
+					return
+				}
 				defer func() { <-sem }()
 
 				started := time.Now()
@@ -1446,9 +1477,15 @@ func (s *AgentWorkflowService) executeRun(
 					Status:    types.WorkflowNodeStatusRunning,
 					StartedAt: &started,
 				}
-				_ = s.repo.UpsertNodeExecution(execCtx, runRec)
+				if writeErr := s.repo.UpsertNodeExecution(execCtx, runRec); writeErr != nil {
+					results[i] = nodeOutcome{node: n, err: writeErr}
+					return
+				}
 				if runRec.ID != "" {
 					execID = runRec.ID
+				}
+				if execCtx.Err() != nil {
+					return
 				}
 				s.hub.Publish(types.WorkflowRunEvent{
 					Type:      "node_started",
@@ -1478,7 +1515,10 @@ func (s *AgentWorkflowService) executeRun(
 						StartedAt:      &started,
 						DurationMs:     dur,
 					}
-					_ = s.repo.UpsertNodeExecution(execCtx, waitExec)
+					if writeErr := s.repo.UpsertNodeExecution(execCtx, waitExec); writeErr != nil {
+						results[i] = nodeOutcome{node: n, err: writeErr}
+						return
+					}
 					s.dispatchApprovalIMCard(execCtx, tenantID, wfName, run, waitExec, waitErr.Payload)
 					s.hub.Publish(types.WorkflowRunEvent{
 						Type:      "node_waiting_approval",
@@ -1494,7 +1534,7 @@ func (s *AgentWorkflowService) executeRun(
 				}
 
 				if execErr != nil {
-					_ = s.repo.UpsertNodeExecution(execCtx, &types.WorkflowNodeExecution{
+					writeErr := s.repo.UpsertNodeExecution(execCtx, &types.WorkflowNodeExecution{
 						ID:           execID,
 						RunID:        run.ID,
 						TenantID:     tenantID,
@@ -1508,6 +1548,10 @@ func (s *AgentWorkflowService) executeRun(
 						CompletedAt:  &finished,
 						DurationMs:   dur,
 					})
+					if writeErr != nil {
+						results[i] = nodeOutcome{node: n, err: writeErr}
+						return
+					}
 					s.hub.Publish(types.WorkflowRunEvent{
 						Type:      "node_failed",
 						RunID:     run.ID,
@@ -1523,7 +1567,7 @@ func (s *AgentWorkflowService) executeRun(
 				}
 
 				state.SetNodeOutput(n.ID, nodeOut)
-				_ = s.repo.UpsertNodeExecution(execCtx, &types.WorkflowNodeExecution{
+				writeErr := s.repo.UpsertNodeExecution(execCtx, &types.WorkflowNodeExecution{
 					ID:          execID,
 					RunID:       run.ID,
 					TenantID:    tenantID,
@@ -1537,6 +1581,10 @@ func (s *AgentWorkflowService) executeRun(
 					CompletedAt: &finished,
 					DurationMs:  dur,
 				})
+				if writeErr != nil {
+					results[i] = nodeOutcome{node: n, err: writeErr}
+					return
+				}
 				s.hub.Publish(types.WorkflowRunEvent{
 					Type:      "node_completed",
 					RunID:     run.ID,
@@ -1551,10 +1599,16 @@ func (s *AgentWorkflowService) executeRun(
 			}(idx, node)
 		}
 		wg.Wait()
+		if execCtx.Err() != nil {
+			return execCtx.Err()
+		}
 
 		var firstErr error
 		var firstErrNode string
 		for _, res := range results {
+			if errors.Is(res.err, repository.ErrWorkflowRunTerminal) {
+				return nil
+			}
 			if res.waitErr != nil {
 				nodeStatus[res.node.ID] = types.WorkflowNodeStatusWaitingApproval
 				continue
@@ -1578,9 +1632,6 @@ func (s *AgentWorkflowService) executeRun(
 
 		if firstErr != nil {
 			checkCtx := context.WithoutCancel(ctx)
-			if cur, gErr := s.repo.GetRun(checkCtx, tenantID, run.ID); gErr == nil && cur != nil && cur.Status == types.WorkflowRunCancelled {
-				return nil
-			}
 			run.Variables = state.SnapshotVars()
 			return s.failRun(checkCtx, run, fmt.Sprintf("node %s failed: %v", firstErrNode, firstErr))
 		}
@@ -1677,7 +1728,9 @@ func (s *AgentWorkflowService) failRun(ctx context.Context, run *types.WorkflowR
 	run.Status = types.WorkflowRunFailed
 	run.ErrorMessage = msg
 	run.CompletedAt = &now
-	_ = s.repo.UpdateRun(ctx, run)
+	if err := s.repo.UpdateRun(ctx, run); err != nil {
+		return err
+	}
 	s.hub.Publish(types.WorkflowRunEvent{
 		Type:   "run_failed",
 		RunID:  run.ID,
@@ -1687,22 +1740,23 @@ func (s *AgentWorkflowService) failRun(ctx context.Context, run *types.WorkflowR
 	return nil
 }
 
-func (s *AgentWorkflowService) handleCancellationOrTimeout(run *types.WorkflowRun, ctxErr error) error {
-	now := time.Now()
+func (s *AgentWorkflowService) handleCancellationOrTimeout(
+	run *types.WorkflowRun, graph types.WorkflowGraph, ctxErr error,
+) error {
+	ctx := context.Background()
 	if errors.Is(ctxErr, context.DeadlineExceeded) {
-		run.Status = types.WorkflowRunFailed
-		run.ErrorMessage = "workflow run timed out"
-	} else {
-		run.Status = types.WorkflowRunCancelled
-		run.ErrorMessage = "workflow run cancelled"
+		return s.failRun(ctx, run, "workflow run timed out")
 	}
-	run.CompletedAt = &now
-	_ = s.repo.UpdateRun(context.Background(), run)
+	const reason = "workflow run cancelled"
+	cancelled, err := s.repo.CancelRun(ctx, run.TenantID, run.ID, reason, graph)
+	if err != nil || !cancelled {
+		return err
+	}
 	s.hub.Publish(types.WorkflowRunEvent{
-		Type:   "run_" + run.Status,
+		Type:   "run_cancelled",
 		RunID:  run.ID,
-		Status: run.Status,
-		Error:  run.ErrorMessage,
+		Status: types.WorkflowRunCancelled,
+		Error:  reason,
 	})
 	return nil
 }

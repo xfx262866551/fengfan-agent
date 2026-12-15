@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/repository"
@@ -634,6 +635,10 @@ func (h *KnowledgeBaseHandler) CreateKnowledgeBase(c *gin.Context) {
 		_ = c.Error(apperrors.NewBadRequestError("name cannot be empty"))
 		return
 	}
+	if err := validateKBNameLength(req.Name); err != nil {
+		_ = c.Error(err)
+		return
+	}
 	// A partial indexing_strategy must not turn the omitted pipelines off.
 	// Missing flags keep the defaults: vector and keyword on, wiki and graph off.
 	fillOmittedIndexingFlags(body, &req)
@@ -1042,6 +1047,10 @@ func (h *KnowledgeBaseHandler) UpdateKnowledgeBase(c *gin.Context) {
 		c.Error(apperrors.NewBadRequestError("Invalid request parameters").WithDetails(err.Error()))
 		return
 	}
+	if err := validateKBNameLength(req.Name); err != nil {
+		_ = c.Error(err)
+		return
+	}
 	if !req.questionModelProvided && req.Config != nil && req.Config.QuestionGenerationConfig != nil &&
 		currentKB.QuestionGenerationConfig != nil {
 		req.Config.QuestionGenerationConfig.ModelID = currentKB.QuestionGenerationConfig.ModelID
@@ -1180,6 +1189,14 @@ type knowledgeBaseUpdate struct {
 	VLM         *types.VLMConfig
 }
 
+// Both database schemas use VARCHAR(255), measured in characters.
+func validateKBNameLength(name string) error {
+	if utf8.RuneCountInString(name) > 255 {
+		return apperrors.NewBadRequestError("知识库名称不能超过 255 个字符")
+	}
+	return nil
+}
+
 // applyKnowledgeBasePatch overlays the JSON sections that are present onto
 // the stored knowledge base. Omitted flags and nested fields stay.
 func applyKnowledgeBasePatch(
@@ -1188,6 +1205,9 @@ func applyKnowledgeBasePatch(
 	out := knowledgeBaseUpdate{Name: kb.Name, Description: kb.Description}
 	if patch.Name != nil {
 		out.Name = strings.TrimSpace(*patch.Name)
+		if err := validateKBNameLength(out.Name); err != nil {
+			return out, err
+		}
 		if out.Name == "" {
 			return out, apperrors.NewBadRequestError("name cannot be empty")
 		}

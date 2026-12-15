@@ -203,7 +203,11 @@ func (s *kbBorrowService) CreateBorrowRequestWithTarget(
 		}
 		seen[kb.ID] = true
 		// 同库同人 pending 去重（唯一部分索引兜底，这里给友好报错）。
-		if pending, pErr := s.requests.HasPending(ctx, kb.ID, caller.UserID); pErr == nil && pending {
+		pending, pErr := s.requests.HasPending(ctx, kb.ID, caller.UserID)
+		if pErr != nil {
+			return nil, pErr
+		}
+		if pending {
 			return nil, werrors.NewConflictError("该知识库已有待审批的借调申请")
 		}
 		tCopy := normTarget
@@ -216,7 +220,7 @@ func (s *kbBorrowService) CreateBorrowRequestWithTarget(
 			Target:          &tCopy,
 		})
 	}
-	if err := s.requests.CreateBatch(ctx, requests); err != nil {
+	if err := s.submitBorrowBatch(ctx, requests); err != nil {
 		return nil, err
 	}
 	for _, req := range requests {
@@ -257,6 +261,41 @@ func (s *kbBorrowService) CreateBorrowRequestWithTarget(
 		}
 	}
 	return requests, nil
+}
+
+func (s *kbBorrowService) submitBorrowBatch(ctx context.Context, requests []*types.KBBorrowRequest) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		repo := repository.NewKBBorrowRequestRepository(tx)
+		if err := repo.CreateBatch(ctx, requests); err != nil {
+			return err
+		}
+		recipients := make(map[uint64][]string)
+		var rows []types.Notification
+		for _, req := range requests {
+			id := req.OwnerTenantID
+			if _, ok := recipients[id]; !ok {
+				ids, err := repo.BorrowManagers(ctx, id)
+				if err != nil {
+					return err
+				}
+				recipients[id] = ids
+				if len(ids) == 0 {
+					logger.Warnf(ctx, "No active department approver for borrow request: tenant=%d", id)
+				}
+			}
+			for _, uid := range recipients[id] {
+				rows = append(rows, types.Notification{
+					TenantID: id, UserID: uid, Kind: "kb_borrow", Title: "知识库借调待审批",
+					Body: "有新的跨部门知识库借调申请，请前往部门管理审批。", Link: "/settings?section=departments",
+					SourceType: "kb_borrow_request", SourceID: req.ID,
+				})
+			}
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		return tx.CreateInBatches(rows, 100).Error
+	})
 }
 
 // ListPendingBorrowRequests returns the pending queue across the departments
@@ -476,6 +515,38 @@ func (s *kbBorrowService) notifyGrant(
 	}
 }
 
+// reviewAndNotify commits the synchronous outcome and its inbox entry together.
+// Outbox approvals keep their existing relay and idempotency key.
+func (s *kbBorrowService) reviewAndNotify(
+	ctx context.Context, req *types.KBBorrowRequest, tenantID uint64, reviewer, target, comment string,
+	grant *types.KBBorrowGrant,
+) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		repo := repository.NewKBBorrowRequestRepository(tx)
+		notice := types.Notification{
+			TenantID: tenantID, UserID: req.RequesterUserID, Kind: "kb_borrow",
+			SourceType: "kb_access_grant", SourceID: req.ID, Link: "/knowledge",
+		}
+		if grant == nil {
+			err := repo.SetReviewed(ctx, req.ID, types.KBBorrowStatusRejected, "", reviewer, "", comment)
+			if err != nil {
+				return err
+			}
+			notice.Title, notice.Body = "借调申请被拒绝", "你申请借调的知识库被部门管理者拒绝。"
+		} else {
+			if err := repo.ApproveWithGrant(ctx, req.ID, target, reviewer, comment, grant); err != nil {
+				return err
+			}
+			notice.Title, notice.Body = "借调申请已批准", "你申请借调的知识库已获批准。"
+		}
+		return tx.Create(&notice).Error
+	})
+	if errors.Is(err, repository.ErrKBBorrowGrantNotFound) {
+		return werrors.NewConflictError("该借调申请已被处理")
+	}
+	return err
+}
+
 // ReviewBorrowRequest approves/rejects one request row（A56③④⑤⑥）。
 // 只有库所属部门的管理者可审批；批准时确定去向：
 //
@@ -520,15 +591,13 @@ func (s *kbBorrowService) ReviewBorrowRequest(
 		return nil, werrors.NewForbiddenError("知识库所属部门已变更，请重新申请")
 	}
 	if !approve {
-		if err := s.requests.SetReviewed(ctx, req.ID, types.KBBorrowStatusRejected, "", caller.UserID, "", comment); err != nil {
+		if err := s.reviewAndNotify(ctx, req, recipientTenant, caller.UserID, "", comment, nil); err != nil {
 			return nil, err
 		}
 		s.emitGrantAudit(ctx, caller, types.AuditActionKBBorrowRejected, req.KBID, req.ID, map[string]interface{}{
 			"requester": req.RequesterUserID,
 			"comment":   comment,
 		})
-		s.notifyGrant(ctx, recipientTenant, req.RequesterUserID, "kb_borrow",
-			"借调申请被拒绝", "你申请借调的知识库被部门管理者拒绝。", "/knowledge", req.ID)
 		return s.requests.GetByID(ctx, req.ID)
 	}
 
@@ -600,17 +669,12 @@ func (s *kbBorrowService) ReviewBorrowRequest(
 			req.ID, target, grant.ID, caller.UserID, evt.ID)
 		return s.requests.GetByID(ctx, req.ID)
 	}
-	if err := s.requests.ApproveWithGrant(ctx, req.ID, target, caller.UserID, comment, grant); err != nil {
-		if errors.Is(err, repository.ErrKBBorrowGrantNotFound) {
-			return nil, werrors.NewConflictError("该借调申请已被处理")
-		}
+	if err := s.reviewAndNotify(ctx, req, recipientTenant, caller.UserID, target, comment, grant); err != nil {
 		return nil, err
 	}
 	s.emitGrantAudit(ctx, caller, types.AuditActionKBBorrowApproved, req.KBID, grant.ID, map[string]interface{}{
 		"target": target, "requester": req.RequesterUserID, "days": d,
 	})
-	s.notifyGrant(ctx, recipientTenant, req.RequesterUserID, "kb_borrow",
-		"借调申请已批准", "你申请借调的知识库已获批准。", "/knowledge", req.ID)
 	logger.Infof(ctx, "Borrow request approved: id=%s target=%s grant=%s by=%s",
 		req.ID, target, grant.ID, caller.UserID)
 	return s.requests.GetByID(ctx, req.ID)
@@ -733,10 +797,10 @@ func (s *kbBorrowService) AssignDepartmentGrant(
 // 幂等性由 ExpireDue 的 active → expired 状态翻转保证：同一授权第二轮返回 0 条、
 // 不再发第二条通知。这正是「被动触发」升级为「主动结算」所依赖的性质。
 func (s *kbBorrowService) SettleExpiredGrants(ctx context.Context) (int, error) {
-	due, err := s.grants.ExpireDue(ctx)
+	due, err := s.grants.ExpireDue(ctx, s.expiryNotices(ctx))
 	settled := 0
 	if len(due) > 0 {
-		settled = s.notifySettledGrants(ctx, due)
+		settled = s.auditSettledGrants(ctx, due)
 	}
 	return settled, err
 }
@@ -744,14 +808,17 @@ func (s *kbBorrowService) SettleExpiredGrants(ctx context.Context) (int, error) 
 // settleExpiredGrantsForUser 仅结算当前调用者本人的到期授权（A56⑦/A58⑦），
 // 避免 GET /kb-grants/mine 触发全表跨租户全局写（GO-BIZ-9）。
 func (s *kbBorrowService) settleExpiredGrantsForUser(ctx context.Context, userID string) {
-	due, _ := s.grants.ExpireDueForUser(ctx, userID)
+	due, err := s.grants.ExpireDueForUser(ctx, userID, s.expiryNotices(ctx))
+	if err != nil {
+		logger.Warnf(ctx, "Borrow expiry settlement failed: %v", err)
+	}
 	if len(due) == 0 {
 		return
 	}
-	_ = s.notifySettledGrants(ctx, due)
+	_ = s.auditSettledGrants(ctx, due)
 }
 
-func (s *kbBorrowService) notifySettledGrants(ctx context.Context, due []*types.KBBorrowGrant) int {
+func (s *kbBorrowService) auditSettledGrants(ctx context.Context, due []*types.KBBorrowGrant) int {
 	settled := 0
 	for _, g := range due {
 		settled++
@@ -765,27 +832,47 @@ func (s *kbBorrowService) notifySettledGrants(ctx context.Context, due []*types.
 				"kind": g.GrantKind, "expires_at": g.ExpiresAt, "user_id": g.GranteeUserID, "department_id": g.GranteeTenantID,
 			})
 		}
-		if g.GranteeUserID == nil {
-			continue
+	}
+	return settled
+}
+
+func (s *kbBorrowService) expiryNotices(ctx context.Context) repository.ExpiryNotices {
+	return func(g *types.KBBorrowGrant) ([]types.Notification, error) {
+		var tenant uint64
+		var ids []string
+		if g.GranteeUserID != nil {
+			ids = []string{*g.GranteeUserID}
 		}
-		kbName := s.kbName(ctx, g.KBID)
-		var notifyTenant uint64
 		if s.orgEnabled(ctx) {
 			company, err := loadKBCompany(ctx, s.tenantRepo, s.memberSvc)
 			if err != nil {
-				continue
+				return nil, err
 			}
-			notifyTenant, err = company.recipient(ctx, *g.GranteeUserID)
+			switch {
+			case g.GranteeUserID != nil:
+				tenant, err = company.recipient(ctx, *g.GranteeUserID)
+				var denied *werrors.AppError
+				if errors.As(err, &denied) && denied.HTTPCode == 403 {
+					return nil, nil // Former employee. Settle without disclosing the KB.
+				}
+			case g.GranteeTenantID != nil && company.contains(ctx, *g.GranteeTenantID):
+				tenant = *g.GranteeTenantID
+				ids, err = s.requests.BorrowManagers(ctx, tenant)
+			}
 			if err != nil {
-				continue
+				return nil, err
 			}
 		}
-		s.notifyGrant(ctx, notifyTenant, *g.GranteeUserID, "kb_grant",
-			"知识库授权已到期",
-			fmt.Sprintf("你对「%s」的访问授权已到期，如需继续使用请重新申请。", kbName),
-			"/knowledge", g.ID)
+		body := fmt.Sprintf("对「%s」的访问授权已到期，如需继续使用请重新申请。", s.kbName(ctx, g.KBID))
+		rows := make([]types.Notification, 0, len(ids))
+		for _, uid := range ids {
+			rows = append(rows, types.Notification{
+				TenantID: tenant, UserID: uid, Kind: "kb_grant", Title: "知识库授权已到期",
+				Body: body, Link: "/knowledge", SourceType: "kb_access_grant", SourceID: g.ID,
+			})
+		}
+		return rows, nil
 	}
-	return settled
 }
 
 // kbName 查库名（元数据展示用；best-effort）。

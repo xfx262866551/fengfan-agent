@@ -73,7 +73,7 @@ func TestToolRetryLedgerRefusesUnknownToolImmediately(t *testing.T) {
 	require.Equal(t, 1, ledger.Executions("ghost_tool", args))
 }
 
-func TestToolRetryLedgerCorrectedArgumentsGetTheirOwnBudget(t *testing.T) {
+func TestToolRetryLedgerSuccessfulCorrectionClearsBothSignatures(t *testing.T) {
 	ledger := newToolRetryLedger()
 	bad := map[string]any{"sql": "SELECT * FORM orders"}
 	good := map[string]any{"sql": "SELECT * FROM orders"}
@@ -88,16 +88,8 @@ func TestToolRetryLedgerCorrectedArgumentsGetTheirOwnBudget(t *testing.T) {
 	require.Empty(t, refusal)
 	ledger.Complete("query_external_db", good, "")
 
-	// Success does not reset the counted executions (cap is on executions).
-	attempt, refusal = ledger.Reserve("query_external_db", good)
-	require.Equal(t, 2, attempt)
-	require.Empty(t, refusal)
-
-	_, refusal = ledger.Reserve("query_external_db", good)
-	require.NotEmpty(t, refusal)
-	require.Contains(t, refusal, "已执行 2 次")
-	require.Equal(t, 1, ledger.Executions("query_external_db", bad))
-	require.Equal(t, 2, ledger.Executions("query_external_db", good))
+	require.Zero(t, ledger.Executions("query_external_db", bad))
+	require.Zero(t, ledger.Executions("query_external_db", good))
 }
 
 func TestToolRetryLedgerConcurrentReserveNeverExceedsCap(t *testing.T) {
@@ -280,16 +272,11 @@ func TestToolRetryEngineRefusesThirdIdenticalCallAndExplainsBothFailures(t *test
 	require.Equal(t, maxToolExecutionsPerSignature, tool.callCount(),
 		"the hard cap must block the third identical execution")
 
-	afterSecondFailure := toolMessages(model.calls[2])
-	require.Contains(t, afterSecondFailure, `SQL 语法错误 near "FORM"`,
-		"the second failure itself must show the first error (spec §2.4)")
-	require.Contains(t, afterSecondFailure, "表 `orders` 不存在")
-	require.Contains(t, afterSecondFailure, "已尝试修正一次仍失败")
-
-	forRound := toolMessages(model.calls[3])
-	require.Contains(t, forRound, `SQL 语法错误 near "FORM"`, "first error must reach the model")
-	require.Contains(t, forRound, "表 `orders` 不存在", "corrected error must reach the model")
-	require.Contains(t, forRound, "已尝试修正一次仍失败")
+	require.Len(t, model.calls, 2)
+	require.Len(t, state.RoundSteps, 2)
+	require.Contains(t, state.RoundSteps[1].ToolCalls[0].Result.Error, "已尝试修正一次仍失败")
+	require.Contains(t, state.FinalAnswer, `SQL 语法错误 near "FORM"`)
+	require.Contains(t, state.FinalAnswer, "表 `orders` 不存在")
 }
 
 func TestToolRetryEngineNeverRetriesPermissionFailure(t *testing.T) {
@@ -372,7 +359,7 @@ func TestToolRetryEngineAuditsEveryAttempt(t *testing.T) {
 		emptyMessages(), emptyTools(), "session", "message")
 	require.NoError(t, err)
 
-	require.Len(t, events, 3, "every attempt, including the refusal, must be audited")
+	require.Len(t, events, 2, "the turn ends before a third attempt")
 	require.Equal(t, 1, events[0].attempt)
 	require.False(t, events[0].refused)
 	require.False(t, events[0].success)
@@ -384,7 +371,37 @@ func TestToolRetryEngineAuditsEveryAttempt(t *testing.T) {
 	require.Contains(t, events[1].errText, "已尝试修正一次仍失败",
 		"the audit of the exhausted correction must carry the full explanation")
 
-	require.Equal(t, 3, events[2].attempt)
-	require.True(t, events[2].refused, "the third attempt never reached the tool")
-	require.Contains(t, events[2].errText, "已尝试修正一次仍失败")
+}
+
+func TestToolRetrySuccessReset(t *testing.T) {
+	l := newToolRetryLedger()
+	for _, outcome := range []string{"bad", "", "bad again", ""} {
+		_, refusal := l.Reserve("wiki_write_page", nil)
+		require.Empty(t, refusal)
+		require.Empty(t, l.Complete("wiki_write_page", nil, outcome))
+	}
+}
+
+func TestToolRetryTurnBoundary(t *testing.T) {
+	model := &mockChat{responses: []mockResponse{
+		toolCallResponse("query_external_db", "a", `{"sql":"a"}`),
+		toolCallResponse("query_external_db", "b", `{"sql":"b"}`),
+		toolCallResponse("query_external_db", "c", `{"sql":"a"}`),
+		finalAnswer("done"),
+	}}
+	e := newTestEngine(t, model)
+	tool := &scriptedQueryTool{
+		BaseTool: agenttools.NewBaseTool("query_external_db", "query", json.RawMessage(`{"type":"object"}`)),
+		errors:   []string{"bad input", "still invalid", ""},
+	}
+	e.toolRegistry = agenttools.NewToolRegistry()
+	e.toolRegistry.RegisterTool(tool)
+	for _, want := range []string{"still invalid", "done"} {
+		state, err := e.executeLoop(context.Background(), &types.AgentState{}, "query",
+			emptyMessages(), emptyTools(), "s", want)
+		require.NoError(t, err)
+		require.True(t, state.IsComplete)
+		require.Contains(t, state.FinalAnswer, want)
+	}
+	require.Equal(t, 3, tool.callCount())
 }

@@ -64,7 +64,10 @@ func TestFAQIndexConsistency(t *testing.T) {
 			f.svc.modelService = parentChildModelService{embedder: parentChildEmbedder{}}
 			f.svc.chunkService = &chunkService{
 				chunkRepository: f.chunks, knowledgeRepo: f.svc.repo,
-				kbRepository: &imageReaderKBRepo{kb: f.kb},
+				kbRepository:   &imageReaderKBRepo{kb: f.kb},
+				modelService:   f.svc.modelService,
+				retrieveEngine: f.svc.retrieveEngine,
+				ownership:      f.svc.ownership,
 			}
 			rows := func() []faqIndexRow {
 				t.Helper()

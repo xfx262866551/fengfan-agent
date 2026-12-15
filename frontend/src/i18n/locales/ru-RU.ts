@@ -11141,6 +11141,7 @@ export default {
     refreshHealth: 'Обновить статус',
     deleteConfirm: 'Удалить пул? Участники также будут удалены.',
     columnModel: 'Канал',
+    priorityHint: 'Чем больше число, тем выше приоритет. Например, задайте 10 для основной модели и 1 для резервной.',
     columnPriority: 'Приоритет',
     columnWeight: 'Вес',
     columnEnabled: 'Включён',

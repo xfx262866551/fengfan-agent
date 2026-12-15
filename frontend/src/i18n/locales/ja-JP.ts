@@ -11140,6 +11140,7 @@ export default {
     refreshHealth: 'ヘルス更新',
     deleteConfirm: 'このプールを削除しますか？メンバーも削除されます。',
     columnModel: 'チャネル',
+    priorityHint: '数値が大きいほど優先度が高くなります。例として、メインは 10、予備は 1 に設定します。',
     columnPriority: '優先度',
     columnWeight: '重み',
     columnEnabled: '有効',

@@ -11146,6 +11146,7 @@ export default {
     refreshHealth: 'Refresh health',
     deleteConfirm: 'Delete this pool? Its members are removed too.',
     columnModel: 'Channel',
+    priorityHint: 'Higher numbers have higher priority. For example, use 10 for the primary and 1 for the standby.',
     columnPriority: 'Priority',
     columnWeight: 'Weight',
     columnEnabled: 'Enabled',

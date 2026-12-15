@@ -416,3 +416,75 @@ func TestAutoTagHandleFeedsOCRChunksToClassifier(t *testing.T) {
 		"the placeholder itself is still part of the document")
 	assert.Equal(t, []string{"tag-a"}, fixture.repo.added)
 }
+
+func TestAutoTagResponseFormats(t *testing.T) {
+	for _, tc := range []struct {
+		name, response string
+		want           []string
+	}{
+		{"fenced", "说明\n```json\n{\"matches\":[{\"index\":\"2\",\"confidence\":90}]}\n```", []string{"tag-b"}},
+		{"markdown", `* {"matches":["**hr**",{"tag_name":" FINANCE "},1]}`, []string{"tag-a", "tag-b"}},
+		{"aliases", `{"tags":[{"alias":"hr"},{"name":"人力资源"}]}`, []string{"tag-a"}},
+		{"list", "- hr\n* Finance", []string{"tag-a", "tag-b"}},
+		{"array", `[{"tag":" hr "},"Finance"]`, []string{"tag-a", "tag-b"}},
+		{"suffix", `{"matches":[2]} see notes`, []string{"tag-b"}},
+		{"plain", "标签：FINANCE、HR", []string{"tag-b", "tag-a"}},
+		{"unknown", "HR guidelines", nil},
+		{"conflict", `{"matches":[{"index":2,"tag":"HR"},{"index":99,"name":"Finance"}]}`, nil},
+		{"low confidence", `{"matches":[{"tag":"HR","confidence":0.74},{"index":2,"confidence":110}]}`, nil},
+		{"none", `{"matches":[]}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAutoTagFixture(t, tc.response)
+			f.service.tagRepo.(*autoTagTagRepo).tags[0].Name = "人力资源（HR）"
+			require.NoError(t, f.handle(t))
+			require.Equal(t, tc.want, f.repo.added)
+			if len(tc.want) == 0 {
+				require.Nil(t, f.repo.writeCtx)
+			}
+		})
+	}
+}
+
+func TestAutoTagRefusesMalformedPayload(t *testing.T) {
+	for _, raw := range []string{
+		"", "null", "{}", `{"matches":[1]`, `{"matches":[1*2]}`, `{"matches":[{"index":1,"confidence":null}]}`,
+	} {
+		f := newAutoTagFixture(t, raw)
+		require.Error(t, f.handle(t), raw)
+		require.Nil(t, f.repo.writeCtx)
+	}
+}
+
+func TestAutoTagUniqueAliasesAndFullNames(t *testing.T) {
+	tags := []*types.KnowledgeTag{
+		nil, {ID: "a", Name: "Human Resources (HR)"}, {ID: "b", Name: "Hiring (HR)"}, {ID: "c", Name: "C*"},
+	}
+	match := func(name string) []string {
+		return validateAutoTagMatches(tags, []autoTagModelMatch{{Tag: name}}, 3)
+	}
+	require.Empty(t, match("hr"))
+	require.Equal(t, []string{"a"}, match("  HUMAN\t resources "))
+	require.Equal(t, []string{"c"}, match("c*"))
+	require.Empty(t, match("C"))
+	tags = append(tags, &types.KnowledgeTag{ID: "d", Name: "HR"})
+	require.Equal(t, []string{"d"}, match("hr"))
+	tags = append(tags, &types.KnowledgeTag{ID: "e", Name: " hr "})
+	require.Empty(t, match("HR"))
+}
+
+func TestAutoTagPersistsCandidateOnce(t *testing.T) {
+	db := newDocumentWriteFixture(t)
+	f := newAutoTagFixture(t, `{"matches":["HR",1,"unknown"]}`)
+	f.service.knowledgeRepo = db.repo
+	f.service.tagRepo = db.svc.tagRepo
+	require.NoError(t, db.db.Model(&types.KnowledgeTag{}).Where("id = ?", "tag").
+		Update("name", "Human Resources (HR)").Error)
+	require.NoError(t, f.handle(t))
+	require.NoError(t, f.handle(t))
+	var relations []types.KnowledgeTagRelation
+	require.NoError(t, db.db.Find(&relations).Error)
+	require.Len(t, relations, 1)
+	require.Equal(t, "tag", relations[0].TagID)
+	require.Equal(t, "doc", relations[0].KnowledgeID)
+}

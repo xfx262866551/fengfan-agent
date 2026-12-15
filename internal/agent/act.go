@@ -282,6 +282,9 @@ func (e *AgentEngine) executeToolCalls(
 	}
 
 	for i, tc := range response.ToolCalls {
+		if e.toolRetryLedger.terminalError() != "" {
+			break
+		}
 		if s := e.executeSingleToolCall(ctx, tc, i, step, iteration, round, sessionID, assistantMessageID); s != nil {
 			return s
 		}
@@ -339,6 +342,10 @@ func (e *AgentEngine) executeToolCallsParallel(
 			// Drain preceding reads before a mutation, and finish the mutation
 			// before starting later reads. Preserve model order across barriers.
 			_ = g.Wait()
+			if e.toolRetryLedger.terminalError() != "" {
+				results = results[:i]
+				break
+			}
 			results[i] = e.runToolCall(ctx, tc, i, iteration, round, sessionID, assistantMessageID)
 			if s := suspensionOf(results[i]); s != nil {
 				// Everything before the barrier has finished; keep it.
@@ -346,6 +353,10 @@ func (e *AgentEngine) executeToolCallsParallel(
 				return s
 			}
 			e.recordCall(i, results[i])
+			if e.toolRetryLedger.terminalError() != "" {
+				results = results[:i+1]
+				break
+			}
 			g, gCtx = errgroup.WithContext(ctx)
 			g.SetLimit(8)
 			continue
@@ -561,9 +572,7 @@ func (e *AgentEngine) runToolCallAnswered(
 		executionName, executionArgs = target.Name, target.Args
 	}
 
-	// 任务87/A45：重试台账闸门。同一回合内「同工具 + 同参数」的执行次数由
-	// 代码硬性封顶（1 次原始 + 1 次修正）；权限类/工具不存在类首次失败即封锁。
-	// 闸门在参数解析之后、任何工具 I/O 之前，被拒的调用不触达工具。
+	// Reserve before tool I/O so concurrent duplicates cannot bypass the cap.
 	retryAttempt, retryRefusal := e.gateOneExecution(ctx, tc.Function.Name, args)
 	if retryRefusal != "" {
 		logger.Warnf(ctx, "%s Refused by retry ledger (attempt %d): %s",
@@ -717,32 +726,20 @@ func (e *AgentEngine) runToolCallAnswered(
 			toolTag, duration, success, outputLen)
 	}
 
-	// 任务87/A45：把本次执行的结局记进台账（成功不释放名额，上限按执行次数
-	// 计），并写入重试审计（第几次、错误、最终结果）。当这次失败用光修正名额
-	// （或属于权限/工具不存在类）时，guidance 会把「第一次/修正后/仍失败」附到
-	// 工具结果上，模型和用户都能直接看到完整解释（spec §2.4）。
-	toolSucceeded := err == nil && toolCall.Result != nil && toolCall.Result.Success
+	if toolCall.Result == nil {
+		toolCall.Result = &types.ToolResult{Error: "工具未返回结果"}
+	}
 	retryErrorText := ""
-	if err != nil {
-		retryErrorText = err.Error()
-	} else if toolCall.Result != nil && !toolCall.Result.Success {
-		retryErrorText = toolCall.Result.Error
-		if retryErrorText == "" {
-			retryErrorText = "tool reported failure"
+	if !toolCall.Result.Success {
+		if strings.TrimSpace(toolCall.Result.Error) == "" {
+			toolCall.Result.Error = "工具执行失败，未提供原因"
 		}
+		retryErrorText = toolCall.Result.Error
 	}
 	if guidance := e.completeOneExecution(
-		ctx, tc.Function.Name, args, retryAttempt, toolSucceeded, retryErrorText,
+		ctx, tc.Function.Name, args, retryAttempt, toolCall.Result.Success, retryErrorText,
 	); guidance != "" {
-		if toolCall.Result == nil {
-			toolCall.Result = &types.ToolResult{}
-		}
-		toolCall.Result.Success = false
-		if toolCall.Result.Error == "" {
-			toolCall.Result.Error = retryErrorText + guidance
-		} else {
-			toolCall.Result.Error += guidance
-		}
+		toolCall.Result.Error += guidance
 	}
 	finishToolSpan(toolSpan, toolCall, err, duration)
 

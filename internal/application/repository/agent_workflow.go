@@ -17,6 +17,9 @@ var ErrWorkflowNotFound = errors.New("workflow definition not found")
 // ErrWorkflowRunNotFound indicates a missing or cross-tenant workflow run.
 var ErrWorkflowRunNotFound = errors.New("workflow run not found")
 
+// ErrWorkflowRunTerminal indicates a write was rejected because the run has ended.
+var ErrWorkflowRunTerminal = errors.New("workflow run is terminal")
+
 // ErrWorkflowApprovalState indicates a node is no longer waiting for approval.
 var ErrWorkflowApprovalState = errors.New("workflow node is not waiting for approval")
 
@@ -291,15 +294,29 @@ func (r *AgentWorkflowRepository) DeleteRun(ctx context.Context, tenantID uint64
 	})
 }
 
+// writableRun serializes updates to a run and its nodes with cancellation.
+func writableRun(tx *gorm.DB, tenantID uint64, runID string) *gorm.DB {
+	return tx.Model(&types.WorkflowRun{}).
+		Where("id = ? AND tenant_id = ? AND status IN ?", runID, tenantID, []string{
+			types.WorkflowRunPending, types.WorkflowRunRunning, types.WorkflowRunWaitingApproval,
+		})
+}
+
+// Reject stale writes before publishing any progress or terminal events.
+func checkRunWrite(res *gorm.DB) error {
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return ErrWorkflowRunTerminal
+	}
+	return nil
+}
+
 // UpdateRun updates mutable run fields scoped to tenantID without resurrecting a run that was
 // already transitioned into a terminal state (cancelled/completed/failed — 任务203/R2-#12).
 func (r *AgentWorkflowRepository) UpdateRun(ctx context.Context, run *types.WorkflowRun) error {
-	return r.db.WithContext(ctx).Model(&types.WorkflowRun{}).
-		Where("id = ? AND tenant_id = ? AND status NOT IN ?", run.ID, run.TenantID, []string{
-			types.WorkflowRunCancelled,
-			types.WorkflowRunCompleted,
-			types.WorkflowRunFailed,
-		}).
+	res := writableRun(r.db.WithContext(ctx), run.TenantID, run.ID).
 		Updates(map[string]any{
 			"status":         run.Status,
 			"output_json":    run.Output,
@@ -308,7 +325,8 @@ func (r *AgentWorkflowRepository) UpdateRun(ctx context.Context, run *types.Work
 			"started_at":     run.StartedAt,
 			"completed_at":   run.CompletedAt,
 			"updated_at":     time.Now(),
-		}).Error
+		})
+	return checkRunWrite(res)
 }
 
 // TryClaimResumeAfterApproval atomically transitions a run from waiting_approval -> running ONLY when
@@ -345,36 +363,58 @@ func (r *AgentWorkflowRepository) TryClaimResumeAfterApproval(
 	return claimed, err
 }
 
-// CancelRun transitions a non-terminal run into cancelled state atomically.
-func (r *AgentWorkflowRepository) CancelRun(ctx context.Context, tenantID uint64, runID, reason string) error {
+// CancelRun transitions a run and all unfinished nodes to cancelled atomically.
+func (r *AgentWorkflowRepository) CancelRun(
+	ctx context.Context, tenantID uint64, runID, reason string, graph types.WorkflowGraph,
+) (bool, error) {
 	now := time.Now()
-	res := r.db.WithContext(ctx).Model(&types.WorkflowRun{}).
-		Where("id = ? AND tenant_id = ? AND status IN ?", runID, tenantID, []string{
-			types.WorkflowRunPending,
-			types.WorkflowRunRunning,
-			types.WorkflowRunWaitingApproval,
-		}).
-		Updates(map[string]any{
-			"status":        types.WorkflowRunCancelled,
-			"error_message": reason,
-			"completed_at":  &now,
-			"updated_at":    now,
+	cancelled := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := writableRun(tx, tenantID, runID).Updates(map[string]any{
+			"status": types.WorkflowRunCancelled, "error_message": reason, "completed_at": &now, "updated_at": now,
 		})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		// Distinguish not-found vs already terminal.
-		var count int64
-		if err := r.db.WithContext(ctx).Model(&types.WorkflowRun{}).
-			Where("id = ? AND tenant_id = ?", runID, tenantID).Count(&count).Error; err != nil {
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			var count int64
+			if err := tx.Model(&types.WorkflowRun{}).Where("id = ? AND tenant_id = ?", runID, tenantID).
+				Count(&count).Error; err != nil {
+				return err
+			}
+			if count == 0 {
+				return ErrWorkflowRunNotFound
+			}
+			return nil
+		}
+		if err := tx.Model(&types.WorkflowNodeExecution{}).
+			Where("run_id = ? AND tenant_id = ? AND status NOT IN ?", runID, tenantID, []string{
+				types.WorkflowNodeStatusCompleted, types.WorkflowNodeStatusFailed,
+				types.WorkflowNodeStatusSkipped, types.WorkflowNodeStatusCancelled,
+			}).Updates(map[string]any{
+			"status": types.WorkflowNodeStatusCancelled, "approval_status": "",
+			"error_message": reason, "completed_at": &now, "updated_at": now,
+		}).Error; err != nil {
 			return err
 		}
-		if count == 0 {
-			return ErrWorkflowRunNotFound
+		// Persist cancellation for graph nodes that had not yet been scheduled and
+		// therefore did not have an execution row when cancellation won the race.
+		for _, node := range graph.Nodes {
+			exec := types.WorkflowNodeExecution{
+				RunID: runID, TenantID: tenantID, NodeID: node.ID, NodeType: node.Type,
+				NodeLabel: node.Label, Status: types.WorkflowNodeStatusCancelled,
+				ErrorMessage: reason, CompletedAt: &now, UpdatedAt: now,
+			}
+			if err := tx.Clauses(clause.OnConflict{
+				Columns: []clause.Column{{Name: "run_id"}, {Name: "node_id"}}, DoNothing: true,
+			}).Create(&exec).Error; err != nil {
+				return err
+			}
 		}
-	}
-	return nil
+		cancelled = true
+		return nil
+	})
+	return cancelled, err
 }
 
 // UpsertNodeExecution atomically inserts or updates a node execution row for (run_id, node_id)
@@ -386,27 +426,34 @@ func (r *AgentWorkflowRepository) UpsertNodeExecution(
 	if exec.UpdatedAt.IsZero() {
 		exec.UpdatedAt = now
 	}
-	if err := r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{
-			Columns: []clause.Column{{Name: "run_id"}, {Name: "node_id"}},
-			DoUpdates: clause.Assignments(map[string]any{
-				"node_type":        exec.NodeType,
-				"node_label":       exec.NodeLabel,
-				"status":           exec.Status,
-				"attempt":          exec.Attempt,
-				"input_json":       exec.Input,
-				"output_json":      exec.Output,
-				"error_message":    exec.ErrorMessage,
-				"approval_status":  exec.ApprovalStatus,
-				"approved_by":      exec.ApprovedBy,
-				"approval_comment": exec.ApprovalComment,
-				"started_at":       exec.StartedAt,
-				"completed_at":     exec.CompletedAt,
-				"duration_ms":      exec.DurationMs,
-				"updated_at":       now,
-			}),
-		}).
-		Create(exec).Error; err != nil {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		guard := writableRun(tx, exec.TenantID, exec.RunID).Update("updated_at", now)
+		if err := checkRunWrite(guard); err != nil {
+			return err
+		}
+		return tx.
+			Clauses(clause.OnConflict{
+				Columns: []clause.Column{{Name: "run_id"}, {Name: "node_id"}},
+				DoUpdates: clause.Assignments(map[string]any{
+					"node_type":        exec.NodeType,
+					"node_label":       exec.NodeLabel,
+					"status":           exec.Status,
+					"attempt":          exec.Attempt,
+					"input_json":       exec.Input,
+					"output_json":      exec.Output,
+					"error_message":    exec.ErrorMessage,
+					"approval_status":  exec.ApprovalStatus,
+					"approved_by":      exec.ApprovedBy,
+					"approval_comment": exec.ApprovalComment,
+					"started_at":       exec.StartedAt,
+					"completed_at":     exec.CompletedAt,
+					"duration_ms":      exec.DurationMs,
+					"updated_at":       now,
+				}),
+			}).
+			Create(exec).Error
+	})
+	if err != nil {
 		return err
 	}
 	// PROD-P0-08: On conflict DO UPDATE, PostgreSQL/SQLite keep the original row's `id` while GORM BeforeCreate
@@ -446,32 +493,33 @@ func (r *AgentWorkflowRepository) ResolveApproval(
 	output types.WorkflowJSON,
 ) (*types.WorkflowNodeExecution, error) {
 	now := time.Now()
-	nextNodeStatus := types.WorkflowNodeStatusCompleted
-	if approvalStatus == types.WorkflowApprovalRejected {
-		nextNodeStatus = types.WorkflowNodeStatusCompleted
-	}
-	res := r.db.WithContext(ctx).Model(&types.WorkflowNodeExecution{}).
-		Where("run_id = ? AND tenant_id = ? AND node_id = ? AND status = ?",
-			runID, tenantID, nodeID, types.WorkflowNodeStatusWaitingApproval).
-		Updates(map[string]any{
-			"status":           nextNodeStatus,
-			"approval_status":  approvalStatus,
-			"approved_by":      actorID,
-			"approval_comment": comment,
-			"output_json":      output,
-			"completed_at":     &now,
-			"updated_at":       now,
-		})
-	if res.Error != nil {
-		return nil, res.Error
-	}
-	if res.RowsAffected == 0 {
-		return nil, ErrWorkflowApprovalState
-	}
 	var updated types.WorkflowNodeExecution
-	if err := r.db.WithContext(ctx).
-		Where("run_id = ? AND tenant_id = ? AND node_id = ?", runID, tenantID, nodeID).
-		First(&updated).Error; err != nil {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		guard := writableRun(tx, tenantID, runID).Update("updated_at", now)
+		if err := checkRunWrite(guard); err != nil {
+			if errors.Is(err, ErrWorkflowRunTerminal) {
+				return errors.Join(ErrWorkflowApprovalState, err)
+			}
+			return err
+		}
+		res := tx.Model(&types.WorkflowNodeExecution{}).
+			Where("run_id = ? AND tenant_id = ? AND node_id = ? AND status = ?",
+				runID, tenantID, nodeID, types.WorkflowNodeStatusWaitingApproval).
+			Updates(map[string]any{
+				"status": types.WorkflowNodeStatusCompleted, "approval_status": approvalStatus,
+				"approved_by": actorID, "approval_comment": comment, "output_json": output,
+				"completed_at": &now, "updated_at": now,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrWorkflowApprovalState
+		}
+		return tx.Where("run_id = ? AND tenant_id = ? AND node_id = ?", runID, tenantID, nodeID).
+			First(&updated).Error
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &updated, nil

@@ -92,12 +92,71 @@ func TestUpdateTenantRejectsThreeLevelHierarchy(t *testing.T) {
 	require.Equal(t, company, *updated.ParentID)
 }
 
+type firstWorkspaceRace struct {
+	interfaces.TenantRepository
+	first bool
+}
+
+func (r *firstWorkspaceRace) GetCompanyRootTenant(ctx context.Context) (*types.Tenant, error) {
+	if !r.first {
+		r.first = true
+		return nil, nil // Concurrent bootstrap commits just after this read.
+	}
+	return r.TenantRepository.GetCompanyRootTenant(ctx)
+}
+
+func TestR29RegisterUnderSingleRoot(t *testing.T) {
+	t.Setenv("STORAGE_TYPE", "local")
+	t.Setenv(types.OrgStructureEnvName, "false")
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&types.Tenant{}, &types.TenantMember{}, &types.StorageBackend{}))
+	require.NoError(t, db.Exec(`CREATE UNIQUE INDEX uq_tenants_single_root ON tenants(COALESCE(parent_id,-1))
+		WHERE parent_id IS NULL AND deleted_at IS NULL`).Error)
+	ctx := context.Background()
+	settings := quotaTestSettings(nil)
+	repo := repository.NewTenantRepository(db)
+	tenants := NewTenantService(repo, repository.NewStorageBackendRepository(db), settings)
+	root, err := tenants.CreateTenant(ctx, &types.Tenant{Name: "company"})
+	require.NoError(t, err)
+	require.Nil(t, root.ParentID)
+	require.ErrorContains(t, repo.CreateTenant(ctx, &types.Tenant{Name: "rogue"}), "uq_tenants_single_root")
+	racing := NewTenantService(&firstWorkspaceRace{TenantRepository: repo}, nil, settings)
+	retried, err := racing.CreateTenant(ctx, &types.Tenant{Name: "racing"})
+	require.NoError(t, err)
+	require.Equal(t, &root.ID, retried.ParentID)
+	members := NewTenantMemberService(repository.NewTenantMemberRepository(db), nil, nil, nil)
+	svc := &userService{userRepo: &provisioningUserRepo{}, tenantService: tenants, memberService: members}
+	req := &types.RegisterRequest{Username: "test", Email: "test@example.com", Password: "password123",
+		TenantProvisioning: types.TenantProvisioningTenantless}
+	user, err := svc.Register(ctx, req)
+	require.NoError(t, err)
+	require.Zero(t, user.TenantID)
+	req.TenantProvisioning = types.TenantProvisioningCreatePersonal
+	user, err = svc.Register(ctx, req)
+	require.NoError(t, err)
+	child, err := repo.GetTenantByID(ctx, user.TenantID)
+	require.NoError(t, err)
+	require.Equal(t, &root.ID, child.ParentID)
+	require.NotNil(t, child.DefaultStorageBackendID)
+	require.NotEqual(t, root.DefaultStorageBackendID, child.DefaultStorageBackendID)
+	rows, err := members.ListByUser(ctx, user.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, child.ID, rows[0].TenantID)
+	require.Equal(t, types.TenantRoleOwner, rows[0].Role)
+	require.NoError(t, tenants.DeleteTenant(ctx, child.ID))
+	_, err = repo.GetTenantByID(ctx, child.ID)
+	require.ErrorIs(t, err, repository.ErrTenantNotFound)
+}
+
 func TestCreateTenantWithoutParentStillWorks(t *testing.T) {
 	svc := newTenantHierarchyHarness(t)
 	ctx := context.Background()
 
-	// 旧流程（org_structure 关闭时）：注册即建根租户，不带 parent_id —— 必须不受影响
+	// Existing root and no explicit parent: legacy creation must still succeed under the single-root index.
 	created, err := svc.CreateTenant(ctx, &types.Tenant{Name: "legacy-personal"})
 	require.NoError(t, err)
-	require.Nil(t, created.ParentID)
+	require.NotNil(t, created.ParentID)
+	require.Equal(t, uint64(1), *created.ParentID)
 }

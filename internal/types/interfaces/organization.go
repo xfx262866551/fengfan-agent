@@ -89,6 +89,8 @@ type OrganizationRepository interface {
 	GetPendingRequestByTenantAndType(ctx context.Context, orgID string, tenantID uint64, requestType types.JoinRequestType) (*types.OrganizationJoinRequest, error)
 	ListJoinRequests(ctx context.Context, orgID string, status types.JoinRequestStatus) ([]*types.OrganizationJoinRequest, error)
 	CountJoinRequests(ctx context.Context, orgID string, status types.JoinRequestStatus) (int64, error)
+	ReviewUpgrade(ctx context.Context, req *types.OrganizationJoinRequest, status types.JoinRequestStatus,
+		role types.OrgMemberRole, reviewer, message string) error
 	UpdateJoinRequestStatus(ctx context.Context, id string, status types.JoinRequestStatus, reviewedBy string, reviewMessage string) error
 }
 

@@ -69,6 +69,29 @@ func TestListSearchableSQLiteSupportsCaseInsensitiveIDAndEscapedSearch(t *testin
 	}
 }
 
+func TestR28UpgradeReviewRollsBackOnRoleChange(t *testing.T) {
+	db := setupOrganizationSQLiteTestDB(t)
+	require.NoError(t, db.AutoMigrate(&types.OrganizationTenantMember{}))
+	repo := NewOrganizationRepository(db)
+	ctx := context.Background()
+	req := &types.OrganizationJoinRequest{ID: "up", OrganizationID: "org", TenantID: 2,
+		RequestType: types.JoinRequestTypeUpgrade, PrevRole: types.OrgRoleViewer, RequestedRole: types.OrgRoleEditor}
+	require.NoError(t, repo.CreateJoinRequest(ctx, req))
+	require.NoError(t, db.Create(&types.OrganizationTenantMember{
+		ID: "member", OrganizationID: "org", TenantID: 2, Role: types.OrgRoleAdmin,
+	}).Error)
+	err := repo.ReviewUpgrade(ctx, req, types.JoinRequestStatusApproved, types.OrgRoleEditor, "admin", "")
+	require.ErrorIs(t, err, ErrUpgradeChanged)
+	_, err = repo.GetPendingRequestByTenantAndType(ctx, "org", 2, types.JoinRequestTypeUpgrade)
+	require.NoError(t, err)
+	require.NoError(t, repo.ReviewUpgrade(ctx, req, types.JoinRequestStatusRejected, "", "admin", "stale"))
+	err = repo.ReviewUpgrade(ctx, req, types.JoinRequestStatusRejected, "", "admin", "")
+	require.ErrorIs(t, err, ErrUpgradeChanged)
+	member, err := repo.GetTenantMember(ctx, "org", 2)
+	require.NoError(t, err)
+	require.Equal(t, types.OrgRoleAdmin, member.Role)
+}
+
 func TestUpdateJoinRequestStatusSQLiteSetsReviewedAt(t *testing.T) {
 	db := setupOrganizationSQLiteTestDB(t)
 	repo := &organizationRepository{db: db}

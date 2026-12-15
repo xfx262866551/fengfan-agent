@@ -78,7 +78,7 @@
 | `redis` | `unconfigured`（Lite 模式）或 `Ping` 失败标红 `down` | 检查 `REDIS_ADDR` / `REDIS_PASSWORD` 及网络防火墙 |
 | `vector_store` | 按 `RETRIEVE_DRIVER` 与 `vector_stores` 测试连接 | 检查 ParadeDB / ES / Qdrant / Milvus 地址与白名单 |
 | `doc_parser` | 检测 DocReader / MinerU 连接状态 | 检查 `DOCREADER_ADDR`、容器健康检查或重启 docreader |
-| `model_pool` | 汇总公司默认模型池成员健康与 Redis 冷却态 | 若部分成员冷却标黄 `degraded`；全部成员冷却标红 `down`，需检查上游 Key/配额或等待冷却到期 |
+| `model_pool` | 汇总公司默认模型池成员健康与 Redis 冷却态。数值越大优先级越高（如 10 主力、1 备用），同级按权重分配。停用主力或主力进入冷却后使用健康备用，主力恢复可用后新请求优先使用主力。续接请求保留模型亲和策略。 | 若部分成员冷却标黄 `degraded`；全部成员冷却标红 `down`，需检查上游 Key/配额或等待冷却到期 |
 | `im_channels` | 仅展示钉钉/飞书/企微配置就绪布尔标志与启用通道数 | 若未配置显示 `unconfigured`，按第 2 节补齐凭据 |
 | `external_datasources` | 并发轻探已启用外部数据源 `PingContext`（不改写库状态） | 部分不可用标黄 `degraded`、全部不可用标红 `down` |
 

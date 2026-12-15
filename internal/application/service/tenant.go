@@ -46,11 +46,27 @@ func (s *tenantService) SetOrgChangeNotifier(notifier OfficeOrgChangeNotifier) {
 func (s *tenantService) CreateTenant(ctx context.Context, tenant *types.Tenant) (*types.Tenant, error) {
 	logger.Info(ctx, "Start creating tenant")
 
-	if tenant.Name == "" {
+	if strings.TrimSpace(tenant.Name) == "" {
 		logger.Error(ctx, "Workspace name cannot be empty")
-		return nil, errors.New("workspace name cannot be empty")
+		return nil, werrors.NewValidationError("workspace name cannot be empty")
 	}
 
+	// The single-root index is installed even when organization mode is off.
+	// Both registration and manual creation use the live root, never the caller's
+	// current department. Only the first workspace can bootstrap the root.
+	explicitParent := tenant.ParentID != nil
+	if !explicitParent {
+		root, err := s.repo.GetCompanyRootTenant(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if root != nil {
+			if OrgStructureEnabled(ctx, s.settings) {
+				return nil, werrors.NewValidationError("company root already exists, specify a parent workspace")
+			}
+			tenant.ParentID = &root.ID
+		}
+	}
 	// 阶段 1d（design D1）：部门 = 子租户，禁止三级租户。校验见方法注释。
 	if err := s.validateTenantParentHierarchy(ctx, tenant); err != nil {
 		return nil, err
@@ -77,7 +93,7 @@ func (s *tenantService) CreateTenant(ctx context.Context, tenant *types.Tenant) 
 	}
 
 	logger.Info(ctx, "Saving tenant information to database")
-	if err := s.repo.CreateTenant(ctx, tenant); err != nil {
+	if err := s.insertTenant(ctx, tenant); err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"tenant_name": tenant.Name,
 		})
@@ -91,11 +107,31 @@ func (s *tenantService) CreateTenant(ctx context.Context, tenant *types.Tenant) 
 	}
 
 	logger.Infof(ctx, "Tenant created successfully, ID: %d, name: %s", tenant.ID, tenant.Name)
-	if tenant.ParentID != nil {
+	if explicitParent {
 		// Parent validation above guarantees this is the company root.
 		notifyOrgChanged(s.notifier, *tenant.ParentID, "tenant.created")
 	}
 	return tenant, nil
+}
+
+// Two first workspaces can both observe an empty catalog. Retry only the
+// single-root collision, leaving unrelated database failures untouched.
+func (s *tenantService) insertTenant(ctx context.Context, tenant *types.Tenant) error {
+	err := s.repo.CreateTenant(ctx, tenant)
+	if err == nil || tenant.ParentID != nil || !strings.Contains(err.Error(), "uq_tenants_single_root") {
+		return err
+	}
+	if !OrgStructureEnabled(ctx, s.settings) {
+		root, readErr := s.repo.GetCompanyRootTenant(ctx)
+		if readErr != nil {
+			return readErr
+		}
+		if root != nil {
+			tenant.ParentID = &root.ID
+			return s.repo.CreateTenant(ctx, tenant)
+		}
+	}
+	return werrors.NewValidationError("company root already exists, retry workspace creation")
 }
 
 // validateTenantParentHierarchy enforces the two-level tenant hierarchy from
@@ -278,13 +314,19 @@ func (
 	}
 	// 阶段 1d（A49③）：部门 = 子租户，不可改名（只能停用）。改名的唯一入口
 	// 是这里，所以在服务层统一拦截；部门管理页不提供改名入口。
-	if tenant, err := s.repo.GetTenantByID(ctx, id); err == nil && tenant != nil && tenant.ParentID != nil {
+	if tenant, err := s.repo.GetTenantByID(ctx, id); err == nil && s.isDepartment(ctx, tenant) {
 		return nil, werrors.NewForbiddenError("部门不可改名，只能停用")
 	}
 	if err := s.repo.UpdateTenantProfile(ctx, id, name, description); err != nil {
 		return nil, err
 	}
 	return s.GetTenantByID(ctx, id)
+}
+
+// A structural parent outside organization mode must not prevent rollback
+// of a failed owner bootstrap or a concurrent quota overrun.
+func (s *tenantService) isDepartment(ctx context.Context, tenant *types.Tenant) bool {
+	return tenant != nil && tenant.ParentID != nil && (s.settings == nil || OrgStructureEnabled(ctx, s.settings))
 }
 
 // DeleteTenant removes a tenant by their ID
@@ -315,7 +357,7 @@ func (s *tenantService) DeleteTenant(ctx context.Context, id uint64) error {
 
 	// 阶段 1d（A49③）：部门 = 子租户，不可删除，只能停用（A52⑤ 停用冻结）。
 	// 公司根租户与历史独立工作区仍走原删除路径。
-	if tenant != nil && tenant.ParentID != nil {
+	if s.isDepartment(ctx, tenant) {
 		return werrors.NewForbiddenError("部门不可删除，只能停用")
 	}
 

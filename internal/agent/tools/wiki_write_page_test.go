@@ -5,8 +5,12 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 type sourceRefWikiService struct {
@@ -173,7 +177,7 @@ func TestWikiWritePageRoutesNewPageFromAuthorizedSourceRefs(t *testing.T) {
 		ID: "doc-2", KnowledgeBaseID: "kb-2", Title: "Document 2",
 	}}
 	searchTargets := types.SearchTargets{{
-		Type: types.SearchTargetTypeKnowledge, KnowledgeBaseID: "kb-2", KnowledgeIDs: []string{"doc-2"},
+		Type: types.SearchTargetTypeKnowledge, TenantID: 99, KnowledgeBaseID: "kb-2", KnowledgeIDs: []string{"doc-2"},
 	}}
 	tool := NewWikiWritePageTool(
 		service, []string{"kb-1", "kb-2"}, knowledgeService, NewWikiRouteResolver(),
@@ -185,7 +189,95 @@ func TestWikiWritePageRoutesNewPageFromAuthorizedSourceRefs(t *testing.T) {
 	if err != nil || result == nil || !result.Success {
 		t.Fatalf("write failed: result=%+v err=%v", result, err)
 	}
+	require.Equal(t, uint64(99), service.page.TenantID)
 	if service.createdKB != "kb-2" {
 		t.Fatalf("new page routed to %q, want source-owned kb-2", service.createdKB)
 	}
+}
+
+func TestWikiWriteTarget(t *testing.T) {
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(42))
+	for _, tc := range []struct {
+		target string
+		ids    []string
+		ok     bool
+	}{
+		{"", []string{"wiki"}, true},
+		{"wiki", []string{"second", "wiki"}, true},
+		{"docs", []string{"wiki"}, false},
+		{"unknown", []string{"wiki"}, false},
+		{"", []string{"second", "wiki"}, false},
+	} {
+		svc := &sourceRefWikiService{}
+		targets := types.SearchTargets{
+			{Type: types.SearchTargetTypeKnowledgeBase, KnowledgeBaseID: "docs"},
+			{Type: types.SearchTargetTypeKnowledgeBase, KnowledgeBaseID: "wiki"},
+		}
+		tool := NewWikiWritePageTool(svc, tc.ids, nil).WithSearchTargets(targets)
+		args := `{"slug":"concept/test","title":"Test","summary":"Summary","content":"Read me","page_type":"concept"`
+		if tc.target != "" {
+			args += `,"knowledge_base_id":"` + tc.target + `"`
+		}
+		result, err := tool.Execute(ctx, json.RawMessage(args+"}"))
+		require.NoError(t, err)
+		require.Equal(t, tc.ok, result.Success, result.Error)
+		if !tc.ok {
+			require.Nil(t, svc.page)
+			continue
+		}
+		require.Equal(t, uint64(42), svc.page.TenantID)
+		require.Equal(t, "wiki", svc.createdKB)
+		svc.page.Status = types.WikiPageStatusPublished
+		reader := NewWikiReadPageTool(svc, nil, NewWikiScopesFromKBIDs(tc.ids), nil)
+		result, err = reader.Execute(ctx, json.RawMessage(`{"slugs":["concept/test"],"knowledge_base_id":"wiki"}`))
+		require.NoError(t, err)
+		require.True(t, result.Success, result.Error)
+		require.Contains(t, result.Output, "Read me")
+	}
+}
+
+type storedWikiService struct {
+	sourceRefWikiService
+	repo interfaces.WikiPageRepository
+}
+
+func (s *storedWikiService) GetPageBySlug(ctx context.Context, kb, slug string) (*types.WikiPage, error) {
+	return s.repo.GetBySlug(ctx, kb, slug)
+}
+
+func (s *storedWikiService) CreatePage(ctx context.Context, page *types.WikiPage) (*types.WikiPage, error) {
+	page.ID = "page"
+	page.Status = types.WikiPageStatusPublished
+	return page, s.repo.Create(ctx, page)
+}
+
+func TestWikiWriteSharedTargetSQLite(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	conn, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	require.NoError(t, db.AutoMigrate(&types.WikiPage{}))
+	require.NoError(t, db.Exec("CREATE TABLE knowledge_bases (id TEXT, tenant_id INTEGER, deleted_at DATETIME)").Error)
+	require.NoError(t, db.Exec("INSERT INTO knowledge_bases (id,tenant_id) VALUES ('docs',1),('wiki',2)").Error)
+	svc := &storedWikiService{repo: repository.NewWikiPageRepository(db)}
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	targets := types.SearchTargets{
+		{Type: types.SearchTargetTypeKnowledgeBase, KnowledgeBaseID: "docs", TenantID: 1},
+		{Type: types.SearchTargetTypeKnowledgeBase, KnowledgeBaseID: "wiki", TenantID: 2},
+	}
+	// Exercise the repository's tenant + KB check with a wrong owner before creating the page.
+	bad := newPublishedPage("wrong", "wiki", "concept/test", "Test", "Body")
+	require.ErrorIs(t, svc.repo.Create(ctx, bad), repository.ErrKnowledgeBaseNotFound)
+	writer := NewWikiWritePageTool(svc, []string{"wiki"}, nil).WithSearchTargets(targets)
+	result, err := writer.Execute(ctx, json.RawMessage(
+		`{"slug":"concept/test","title":"Test","summary":"Summary","content":"Saved in Wiki","page_type":"concept"}`))
+	require.NoError(t, err)
+	require.True(t, result.Success, result.Error)
+	scopes := NewWikiScopesFromSearchTargets(targets, []string{"wiki"})
+	reader := NewWikiReadPageTool(svc, nil, scopes, nil)
+	result, err = reader.Execute(ctx, json.RawMessage(`{"knowledge_base_id":"wiki","slugs":["concept/test"]}`))
+	require.NoError(t, err)
+	require.True(t, result.Success, result.Error)
+	require.Contains(t, result.Output, "Saved in Wiki")
 }

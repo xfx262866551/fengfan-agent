@@ -139,25 +139,43 @@ func (r *KBAccessGrantRepository) Revoke(ctx context.Context, id string) error {
 	return nil
 }
 
+// BorrowManagers resolves active, non-deleted approvers in the owning department.
+func (r *KBBorrowRequestRepository) BorrowManagers(ctx context.Context, tenantID uint64) ([]string, error) {
+	var ids []string
+	err := r.db.WithContext(ctx).Model(&types.TenantMember{}).
+		Joins("JOIN users u ON u.id = tenant_members.user_id AND u.deleted_at IS NULL AND u.is_active = ?", true).
+		Where("tenant_members.tenant_id = ? AND tenant_members.status = ?", tenantID, types.TenantMemberStatusActive).
+		Where("tenant_members.role IN ?", []types.TenantRole{types.TenantRoleOwner, types.TenantRoleAdmin}).
+		Distinct("tenant_members.user_id").Pluck("tenant_members.user_id", &ids).Error
+	return ids, err
+}
+
 // ExpireDue marks expired active grants and returns only the rows transitioned
 // by this call (A56⑦/A58⑦：到期通知). Each candidate is flipped with a
 // conditional WHERE status = 'active' update so concurrent callers never
 // double-notify for the same grant.
-func (r *KBAccessGrantRepository) ExpireDue(ctx context.Context) ([]*types.KBBorrowGrant, error) {
-	return r.expireDueFiltered(ctx, "")
+func (r *KBAccessGrantRepository) ExpireDue(
+	ctx context.Context, notices ExpiryNotices,
+) ([]*types.KBBorrowGrant, error) {
+	return r.expireDueFiltered(ctx, "", notices)
 }
 
 // ExpireDueForUser marks only the given user's expired active grants without
 // triggering a global cross-tenant/cross-user table write.
-func (r *KBAccessGrantRepository) ExpireDueForUser(ctx context.Context, userID string) ([]*types.KBBorrowGrant, error) {
+func (r *KBAccessGrantRepository) ExpireDueForUser(
+	ctx context.Context, userID string, notices ExpiryNotices,
+) ([]*types.KBBorrowGrant, error) {
 	if userID == "" {
 		return nil, nil
 	}
-	return r.expireDueFiltered(ctx, userID)
+	return r.expireDueFiltered(ctx, userID, notices)
 }
 
+// ExpiryNotices prepares delivery before the conditional write. Only the winning transaction sends it.
+type ExpiryNotices func(*types.KBBorrowGrant) ([]types.Notification, error)
+
 func (r *KBAccessGrantRepository) expireDueFiltered(
-	ctx context.Context, userID string,
+	ctx context.Context, userID string, notices ExpiryNotices,
 ) ([]*types.KBBorrowGrant, error) {
 	now := time.Now().UTC()
 	var due []*types.KBBorrowGrant
@@ -174,13 +192,29 @@ func (r *KBAccessGrantRepository) expireDueFiltered(
 	}
 	transitioned := make([]*types.KBBorrowGrant, 0, len(due))
 	for _, g := range due {
-		res := r.db.WithContext(ctx).Model(&types.KBBorrowGrant{}).
-			Where("id = ? AND status = ?", g.ID, types.KBGrantStatusActive).
-			Updates(map[string]interface{}{"status": types.KBGrantStatusExpired})
-		if res.Error != nil {
-			return transitioned, res.Error
+		var rows []types.Notification
+		var err error
+		if notices != nil {
+			rows, err = notices(g)
 		}
-		if res.RowsAffected > 0 {
+		if err != nil {
+			return transitioned, err
+		}
+		var changed bool
+		err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			res := tx.Model(&types.KBBorrowGrant{}).
+				Where("id = ? AND status = ? AND expires_at <= ?", g.ID, types.KBGrantStatusActive, now).
+				Update("status", types.KBGrantStatusExpired)
+			changed = res.RowsAffected > 0
+			if res.Error != nil || !changed || len(rows) == 0 {
+				return res.Error
+			}
+			return tx.CreateInBatches(rows, 100).Error
+		})
+		if err != nil {
+			return transitioned, err
+		}
+		if changed {
 			g.Status = types.KBGrantStatusExpired
 			transitioned = append(transitioned, g)
 		}

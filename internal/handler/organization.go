@@ -847,23 +847,18 @@ func (h *OrganizationHandler) RequestRoleUpgrade(c *gin.Context) {
 	request, err := h.orgService.RequestRoleUpgrade(ctx, orgID, userID, tenantID, req.RequestedRole, req.Message)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to submit role upgrade request: %v", err)
-		if err.Error() == "pending request already exists" {
+		switch {
+		case errors.Is(err, service.ErrPendingRequestExists):
 			c.Error(apperrors.NewValidationError("You already have a pending upgrade request"))
-			return
+		case errors.Is(err, service.ErrTenantNotInOrg):
+			c.Error(apperrors.NewForbiddenError("Your workspace is not a member of this organization"))
+		case errors.Is(err, service.ErrAlreadyAdmin):
+			c.Error(apperrors.NewValidationError("Your workspace is already an admin"))
+		case errors.Is(err, service.ErrCannotUpgradeToSameRole), errors.Is(err, service.ErrInvalidRole):
+			c.Error(apperrors.NewValidationError("Request a higher valid role"))
+		default:
+			c.Error(apperrors.NewInternalServerError("Failed to submit upgrade request"))
 		}
-		if err.Error() == "user is not a member of this organization" {
-			c.Error(apperrors.NewValidationError("You are not a member of this organization"))
-			return
-		}
-		if err.Error() == "user is already an admin" {
-			c.Error(apperrors.NewValidationError("You are already an admin"))
-			return
-		}
-		if err.Error() == "cannot request upgrade to same or lower role" {
-			c.Error(apperrors.NewValidationError("Cannot request upgrade to same or lower role"))
-			return
-		}
-		c.Error(apperrors.NewInternalServerError("Failed to submit upgrade request"))
 		return
 	}
 
@@ -1034,7 +1029,15 @@ func (h *OrganizationHandler) ReviewJoinRequest(c *gin.Context) {
 			c.Error(apperrors.NewValidationError("空间成员已满，无法通过该加入申请"))
 			return
 		}
-		if err.Error() == "request has already been reviewed" {
+		if errors.Is(err, service.ErrJoinRequestNotFound) {
+			c.Error(apperrors.NewNotFoundError("Request not found"))
+			return
+		}
+		if errors.Is(err, service.ErrUpgradeChanged) || errors.Is(err, service.ErrCannotUpgradeToSameRole) {
+			c.Error(apperrors.NewConflictError("Upgrade no longer applies to this workspace role"))
+			return
+		}
+		if errors.Is(err, service.ErrAlreadyReviewed) {
 			c.Error(apperrors.NewValidationError("Request has already been reviewed"))
 			return
 		}

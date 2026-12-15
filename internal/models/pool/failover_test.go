@@ -639,3 +639,45 @@ func TestSchedulerPrefersSameUpstreamFamilyEvenWhenPreferredCoolingAndLowerPrior
 	require.Equal(t, "bailian-ds", order[0].ID, "首选成员冷却后必须仍优先选同 UpstreamModel 家族的成员")
 	require.Equal(t, "zhipu-glm", order[1].ID)
 }
+
+func TestDefaultPoolPriorityRecovery(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock()
+	health := NewMemoryHealth().WithClock(clock.Now)
+	members := twoMembers()
+	primary := &fakeChat{id: members[0].ID, name: "primary"}
+	backup := &fakeChat{id: members[1].ID, name: "backup"}
+	// Resolvers supply only enabled members. Put the standby first to exercise ordering.
+	build := func(enabled bool) *FailoverChat {
+		cfg := Config{
+			PoolID: "default", Members: []Member{members[1]}, Health: health,
+			FailureThreshold: 1, CooldownSeconds: 60,
+		}
+		instances := []chat.Chat{backup}
+		if enabled {
+			cfg.Members = append(cfg.Members, members[0])
+			instances = append(instances, primary)
+		}
+		p, err := NewFailoverChat(NewScheduler(cfg), instances, nil)
+		require.NoError(t, err)
+		return p
+	}
+	check := func(p *FailoverChat, want string) {
+		t.Helper()
+		result, err := p.Chat(ctx, nil, nil)
+		require.NoError(t, err)
+		require.Equal(t, want, result.ResolvedModelID)
+	}
+	p := build(true)
+	check(p, primary.id)
+	primary.chatErr = errors.New("503 upstream down")
+	check(p, backup.id)
+	primary.chatErr = nil
+	check(p, backup.id)
+	require.EqualValues(t, 2, primary.calls.Load())
+	clock.Advance(time.Hour)
+	check(p, primary.id)
+	check(build(false), backup.id)
+	check(build(true), primary.id)
+	require.Empty(t, NewScheduler(Config{}).Order(ctx, ""))
+}

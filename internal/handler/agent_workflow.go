@@ -531,6 +531,12 @@ func (h *AgentWorkflowHandler) StreamRun(c *gin.Context) {
 			if !open {
 				return
 			}
+			// Send the committed node states before the terminal event closes the stream.
+			if evt.Type == "run_cancelled" {
+				if latest, err := h.svc.GetRun(c.Request.Context(), tenantID, runID); err == nil {
+					writeSSE("snapshot", latest)
+				}
+			}
 			writeSSE(evt.Type, evt)
 			if evt.Type == "run_completed" || evt.Type == "run_failed" || evt.Type == "run_cancelled" {
 				return

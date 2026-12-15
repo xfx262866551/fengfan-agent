@@ -169,13 +169,13 @@ func TestWikiToolsInAvailableDefinitions(t *testing.T) {
 	}
 }
 
-func TestWikiReadPageSchemaUsesAutomaticKBRouting(t *testing.T) {
+func TestWikiReadPageSchemaSupportsOptionalKBRouting(t *testing.T) {
 	tool := NewWikiReadPageTool(
 		&fakeWikiPageService{}, nil,
 		NewWikiScopesFromKBIDs([]string{"kb-1"}), NewWikiRouteResolver(),
 	)
-	if strings.Contains(string(tool.Parameters()), "knowledge_base_id") {
-		t.Fatalf("wiki_read_page schema must not ask the model to choose a knowledge base: %s", tool.Parameters())
+	if !strings.Contains(string(tool.Parameters()), "knowledge_base_id") {
+		t.Fatalf("wiki_read_page schema must expose optional routing: %s", tool.Parameters())
 	}
 }
 
@@ -232,7 +232,7 @@ func TestWikiReadPageFallsBackWhenCachedRouteIsStale(t *testing.T) {
 	}
 }
 
-func TestWikiReadPageDoesNotLetLegacyKBArgumentPinAllSlugs(t *testing.T) {
+func TestWikiReadPageRejectsOutOfScopeTarget(t *testing.T) {
 	page := newTestWikiPage("kb-2", "concept/target")
 	service := &fakeWikiPageService{pages: map[string]*types.WikiPage{
 		wikiPageKey("kb-2", page.Slug): page,
@@ -245,15 +245,8 @@ func TestWikiReadPageDoesNotLetLegacyKBArgumentPinAllSlugs(t *testing.T) {
 	result, err := tool.Execute(context.Background(), json.RawMessage(
 		`{"slugs":["concept/target"],"knowledge_base_id":"b2"}`,
 	))
-	if err != nil || result == nil || !result.Success {
-		t.Fatalf("legacy KB argument must not pin wiki_read_page: result=%+v err=%v", result, err)
-	}
-	wantCalls := []string{
-		wikiPageKey("kb-1", page.Slug),
-		wikiPageKey("kb-2", page.Slug),
-	}
-	if !reflect.DeepEqual(service.getCalls, wantCalls) {
-		t.Fatalf("GetPageBySlug calls = %v, want automatic scope scan %v", service.getCalls, wantCalls)
+	if err != nil || result == nil || result.Success || len(service.getCalls) != 0 {
+		t.Fatalf("invalid target must fail before lookup: result=%+v err=%v calls=%v", result, err, service.getCalls)
 	}
 }
 

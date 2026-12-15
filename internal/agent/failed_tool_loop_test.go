@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"testing"
 
 	agenttools "github.com/Tencent/WeKnora/internal/agent/tools"
@@ -37,7 +36,7 @@ func failedToolResponse(id string) mockResponse {
 	}}}
 }
 
-func TestExecuteLoopPromptsForAlternativeAfterRepeatedFailedToolCall(t *testing.T) {
+func TestExecuteLoopStopsAfterFailedCorrection(t *testing.T) {
 	model := &mockChat{responses: []mockResponse{
 		failedToolResponse("call-1"),
 		failedToolResponse("call-2"),
@@ -62,15 +61,8 @@ func TestExecuteLoopPromptsForAlternativeAfterRepeatedFailedToolCall(t *testing.
 	require.NoError(t, err)
 	require.True(t, state.IsComplete)
 	require.Equal(t, 2, tool.calls,
-		"任务87 hard cap: identical failed calls run at most twice (original + correction); the third is refused by the ledger")
-	require.Len(t, model.calls, 4)
-
-	var retryGuidance strings.Builder
-	for _, message := range model.calls[3] {
-		if message.Role == "user" {
-			retryGuidance.WriteString(message.Content)
-		}
-	}
-	require.Contains(t, retryGuidance.String(), "Do not call it again with those arguments")
-	require.Contains(t, retryGuidance.String(), "Switch to a different tool or use another approach")
+		"任务87 hard cap: identical failed calls run at most twice (original + correction); no third round")
+	require.Len(t, model.calls, 2)
+	require.Contains(t, state.FinalAnswer, "browser unavailable")
+	require.Contains(t, state.FinalAnswer, "已尝试修正一次仍失败")
 }

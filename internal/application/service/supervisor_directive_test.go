@@ -311,6 +311,73 @@ func TestDirectiveStateMachineForwardOnly(t *testing.T) {
 	}
 }
 
+func TestDirectiveConcurrentCompleteUsesCAS(t *testing.T) {
+	svc, db, _, _, _, _ := directiveHarness(t)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1) // SQLite :memory: is private to each connection.
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	admin := directiveCaller(11, "u-dept-admin", types.TenantRoleAdmin)
+	rows, err := svc.CreateDirective(admin, types.DirectiveCreateInput{
+		TargetUserID: "u-lisi", DirectiveType: types.DirectiveTypeAssign,
+		Title: "并发完结", Content: "正文在完结竞争期间必须保持不变",
+	})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	id := rows[0].ID
+	stale := *rows[0]
+
+	const concurrency = 4
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	successes := 0
+	conflicts := 0
+	otherErrors := make([]error, 0)
+	for range concurrency {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, completeErr := svc.Complete(admin, id)
+			mu.Lock()
+			defer mu.Unlock()
+			if completeErr == nil {
+				successes++
+			} else if errors.Is(completeErr, types.ErrDirectiveStateConflict) {
+				conflicts++
+			} else {
+				otherErrors = append(otherErrors, completeErr)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	assert.Empty(t, otherErrors)
+	assert.Equal(t, 1, successes)
+	assert.Equal(t, concurrency-1, conflicts)
+	stored, err := svc.repo.GetDirective(context.Background(), id)
+	require.NoError(t, err)
+	assert.Equal(t, types.DirectiveStatusCompleted, stored.Status)
+	require.NotNil(t, stored.CompletedAt)
+	// Even a caller that read the old status before the winner committed must lose the CAS.
+	err = svc.advance(admin, &stale, types.DirectiveStatusCompleted, "u-dept-admin", types.DirectiveChannelWebSSE, "")
+	require.ErrorIs(t, err, types.ErrDirectiveStateConflict)
+	_, err = svc.Complete(admin, id)
+	require.ErrorIs(t, err, types.ErrDirectiveStateConflict)
+	assert.Equal(t, "正文在完结竞争期间必须保持不变", stored.Content)
+	events, err := svc.repo.ListEvents(context.Background(), id)
+	require.NoError(t, err)
+	completedEvents := 0
+	for _, event := range events {
+		if event.EventType == string(types.DirectiveStatusCompleted) {
+			completedEvents++
+		}
+	}
+	assert.Equal(t, 1, completedEvents)
+}
+
 // A92③：收件人之外的人不能标记已读。
 func TestDirectiveReadRequiresRecipient(t *testing.T) {
 	svc, _, _, _, _, _ := directiveHarness(t)

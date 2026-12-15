@@ -472,10 +472,12 @@ func NewWikiReadPageTool(
 			ToolWikiReadPage,
 			`Read one or more wiki pages by their slugs. Returns the full markdown content, metadata, and links.
 Use this to read specific wiki pages when you know their slug (e.g. "entity/acme-corp", "concept/rag").
-Knowledge-base routing is automatic. Known link/search provenance is preferred; otherwise every wiki knowledge base in scope is checked and ambiguous matches are returned.`,
+Omit knowledge_base_id for automatic routing across all accessible Wiki knowledge bases.
+Supply it to restrict all slugs to a specific Wiki knowledge base.`,
 			json.RawMessage(`{
   "type": "object",
   "properties": {
+    "knowledge_base_id": {"type":"string","description":"Optional Wiki KB ID (kb://N)."},
     "slugs": {
       "type": "array",
       "items": { "type": "string" },
@@ -501,13 +503,26 @@ func seenLinkKey(kbID, slug string) string {
 
 func (t *wikiReadPageTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
 	var params struct {
-		Slug  any `json:"slug"`
-		Slugs any `json:"slugs"`
+		KnowledgeBaseID string `json:"knowledge_base_id"`
+		Slug            any    `json:"slug"`
+		Slugs           any    `json:"slugs"`
 	}
 	if err := json.Unmarshal(args, &params); err != nil {
 		return &types.ToolResult{Success: false, Error: "Invalid parameters: " + err.Error()}, nil
 	}
 
+	scopes := t.scopes
+	if params.KnowledgeBaseID != "" {
+		scopes = nil
+		for _, sc := range t.scopes {
+			if sc.KnowledgeBaseID == params.KnowledgeBaseID {
+				scopes = append(scopes, sc)
+			}
+		}
+		if len(scopes) == 0 {
+			return &types.ToolResult{Error: "knowledge_base_id is outside the Wiki scope"}, nil
+		}
+	}
 	var slugsToFetch []string
 	slugsToFetch = append(slugsToFetch, parseStringOrArray(params.Slugs)...)
 	slugsToFetch = append(slugsToFetch, parseStringOrArray(params.Slug)...)
@@ -626,13 +641,13 @@ func (t *wikiReadPageTool) Execute(ctx context.Context, args json.RawMessage) (*
 			page *types.WikiPage
 			kbID string
 		}
-		cachedScopes := t.routes.scopesForSlug(slug, t.scopes)
+		cachedScopes := t.routes.scopesForSlug(slug, scopes)
 		// Provenance is an ordering hint, never an authority boundary. Always
 		// inspect every legal scope so a cached hit cannot hide a duplicate slug
 		// in another Wiki KB and make the model act on an apparently unique page.
 		effectiveScopes := append(
 			append([]WikiScope(nil), cachedScopes...),
-			scopesOutsideKBs(t.scopes, cachedScopes)...,
+			scopesOutsideKBs(scopes, cachedScopes)...,
 		)
 
 		lookupScopes := func(scopes []WikiScope) {

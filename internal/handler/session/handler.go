@@ -773,6 +773,9 @@ func validateSessionTitle(title string) error {
 	if title == "" {
 		return nil
 	}
+	if utf8.RuneCountInString(title) > 255 {
+		return errors.NewValidationError("会话标题不能超过 255 个字符")
+	}
 	if !utf8.ValidString(title) || strings.ContainsRune(title, '\uFFFD') {
 		return errors.NewValidationError("会话标题包含无效编码或乱码字符，请使用 UTF-8 编码重试")
 	}

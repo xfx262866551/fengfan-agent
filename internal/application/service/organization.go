@@ -628,6 +628,8 @@ func generateInviteCode() string {
 // ----------------
 
 var (
+	ErrUpgradeChanged          = repository.ErrUpgradeChanged
+	ErrAlreadyReviewed         = errors.New("request has already been reviewed")
 	ErrPendingRequestExists    = errors.New("pending request already exists")
 	ErrJoinRequestNotFound     = errors.New("join request not found")
 	ErrCannotUpgradeToSameRole = errors.New("cannot request upgrade to same or lower role")
@@ -703,14 +705,17 @@ func (s *organizationService) CountPendingJoinRequests(ctx context.Context, orgI
 func (s *organizationService) ReviewJoinRequest(ctx context.Context, orgID string, requestID string, approved bool, reviewerID string, reviewerTenantID uint64, message string, assignRole *types.OrgMemberRole) error {
 	request, err := s.orgRepo.GetJoinRequestByID(ctx, requestID)
 	if err != nil {
-		return ErrJoinRequestNotFound
+		if errors.Is(err, repository.ErrJoinRequestNotFound) {
+			return ErrJoinRequestNotFound
+		}
+		return err
 	}
 	if request.OrganizationID != orgID {
 		return ErrJoinRequestNotFound
 	}
 
 	if request.Status != types.JoinRequestStatusPending {
-		return errors.New("request has already been reviewed")
+		return ErrAlreadyReviewed
 	}
 
 	var status types.JoinRequestStatus
@@ -725,10 +730,10 @@ func (s *organizationService) ReviewJoinRequest(ctx context.Context, orgID strin
 		}
 
 		if request.RequestType == types.JoinRequestTypeUpgrade {
-			if err := s.orgRepo.UpdateTenantMemberRole(ctx, request.OrganizationID, request.TenantID, role); err != nil {
-				return err
+			if !role.HasPermission(request.PrevRole) || role == request.PrevRole {
+				return ErrCannotUpgradeToSameRole
 			}
-			logger.Infof(ctx, "Upgrade request %s approved, tenant %d role updated to %s in organization %s", requestID, request.TenantID, role, request.OrganizationID)
+			return s.orgRepo.ReviewUpgrade(ctx, request, status, role, reviewerID, message)
 		} else {
 			org, errOrg := s.orgRepo.GetByID(ctx, request.OrganizationID)
 			if errOrg != nil {
@@ -752,6 +757,9 @@ func (s *organizationService) ReviewJoinRequest(ctx context.Context, orgID strin
 		}
 	} else {
 		status = types.JoinRequestStatusRejected
+		if request.RequestType == types.JoinRequestTypeUpgrade {
+			return s.orgRepo.ReviewUpgrade(ctx, request, status, "", reviewerID, message)
+		}
 		logger.Infof(ctx, "Request %s rejected for tenant %d", requestID, request.TenantID)
 	}
 	_ = reviewerTenantID
@@ -784,7 +792,10 @@ func (s *organizationService) RequestRoleUpgrade(ctx context.Context, orgID stri
 	}
 
 	existing, err := s.orgRepo.GetPendingRequestByTenantAndType(ctx, orgID, tenantID, types.JoinRequestTypeUpgrade)
-	if err == nil && existing != nil {
+	if err != nil && !errors.Is(err, repository.ErrJoinRequestNotFound) {
+		return nil, err
+	}
+	if existing != nil {
 		return nil, ErrPendingRequestExists
 	}
 
@@ -803,6 +814,11 @@ func (s *organizationService) RequestRoleUpgrade(ctx context.Context, orgID stri
 	}
 
 	if err := s.orgRepo.CreateJoinRequest(ctx, request); err != nil {
+		// A concurrent submit can win the unique pending index after our check.
+		pending, readErr := s.GetPendingUpgradeRequest(ctx, orgID, tenantID)
+		if readErr == nil && pending != nil {
+			return nil, ErrPendingRequestExists
+		}
 		return nil, err
 	}
 

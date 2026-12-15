@@ -51,6 +51,8 @@ type OrgStructureService interface {
 	// Readable by any authenticated user; content stays behind the gates.
 	ListCompanyDepartmentKBs(ctx context.Context) ([]*types.DepartmentKBEntry, error)
 
+	GetDepartmentSummary(ctx context.Context, departmentID uint64) (*types.DepartmentSummary, error)
+
 	// GetDepartmentByID returns the department tenant or an error when the
 	// id is not a department (child tenant).
 	GetDepartmentByID(ctx context.Context, departmentID uint64) (*types.Tenant, error)

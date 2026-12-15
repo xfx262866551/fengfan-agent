@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -66,5 +68,35 @@ func TestValidateRegistrationModes(t *testing.T) {
 	}
 	if _, err := svc.Update(ctx, "auth.registration_mode", "unknown"); err == nil {
 		t.Fatal("unknown registration mode accepted")
+	}
+}
+
+func TestGalleryPolicyValidationBeforeWrite(t *testing.T) {
+	const key = "gallery.policy"
+	const initial = `{"overrides":{"builtin:caption":{"in_searchfield":false,"in_filter":true,"in_sortfield":true}}}`
+	repo := &registrationSettingRepo{}
+	svc := &systemSettingService{repo: repo, cache: make(map[string]*types.SystemSetting)}
+	ctx := context.WithValue(context.Background(), types.UserIDContextKey, "system-admin")
+	_, err := svc.Update(ctx, key, initial)
+	require.NoError(t, err)
+	original := repo.row
+	for _, raw := range []any{
+		42, " ", "null", "invalid", "[]", `{} {}`, `{"mode":"all"}`, `{"status":{}}`,
+		`{"sources":null}`, `{"sources":{"builtin":null}}`, `{"sources":{"builtin":1}}`,
+		`{"sources":{"unknown":true}}`, `{"sources":{"builtin":true,"builtin":false}}`,
+		`{"overrides":[]}`, `{"overrides":{"builtin:unknown":{}}}`, `{"overrides":{"builtin:caption":null}}`,
+		`{"overrides":{"builtin:caption":{"in_filter":null}}}`,
+		`{"overrides":{"builtin:caption":{"in_sortfield":"true"}}}`,
+		`{"overrides":{"builtin:caption":{"IN_FILTER":false}}}`, `{"overrides":{"builtin:caption":{"extra":true}}}`,
+	} {
+		_, err = svc.Update(ctx, key, raw)
+		require.Error(t, err, "%v", raw)
+		require.Same(t, original, repo.row)
+		require.Equal(t, initial, svc.GetString(ctx, key, "", ""))
+	}
+	for _, raw := range []string{`{"sources":{"builtin":false}}`, "{}", "", initial} {
+		_, err = svc.Update(ctx, key, raw)
+		require.NoError(t, err)
+		require.Equal(t, raw, svc.GetString(ctx, key, "", ""))
 	}
 }

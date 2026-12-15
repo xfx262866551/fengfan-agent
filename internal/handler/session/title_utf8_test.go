@@ -6,6 +6,7 @@ import (
 	stderrors "errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
@@ -200,4 +201,37 @@ func TestUpdateSessionTitleUTF8Guard(t *testing.T) {
 		require.Nil(t, svc.updated)
 		require.Contains(t, w.Body.String(), "UTF-8")
 	})
+}
+
+func TestSessionTitleLength(t *testing.T) {
+	for _, method := range []string{"POST", "PUT"} {
+		for _, n := range []int{255, 256} {
+			svc := &titleGuardSessionService{}
+			path := "/sessions"
+			status := http.StatusCreated
+			if method == "PUT" {
+				path += "/sess-1"
+				status = http.StatusOK
+			}
+			title := strings.Repeat("界", n)
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(method, path, strings.NewReader(`{"title":"`+title+`"}`))
+			req.Header.Set("Content-Type", "application/json")
+			newTitleGuardTestRouter(svc).ServeHTTP(w, req)
+			if n > 255 {
+				require.Equal(t, 400, w.Code)
+				require.Contains(t, w.Body.String(), "255")
+				require.Nil(t, svc.created)
+				require.Nil(t, svc.updated)
+				continue
+			}
+			require.Equal(t, status, w.Code, w.Body.String())
+			saved := svc.created
+			if method == "PUT" {
+				saved = svc.updated
+			}
+			require.NotNil(t, saved)
+			require.Equal(t, title, saved.Title)
+		}
+	}
 }

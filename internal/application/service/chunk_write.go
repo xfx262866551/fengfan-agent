@@ -8,26 +8,33 @@ import (
 )
 
 func (s *chunkService) writableChunk(ctx context.Context, id string) (*types.Chunk, error) {
+	chunk, _, err := s.writableChunkWithParent(ctx, id)
+	return chunk, err
+}
+
+func (s *chunkService) writableChunkWithParent(
+	ctx context.Context, id string,
+) (*types.Chunk, *types.Knowledge, error) {
 	tenant, err := writeExecutionTenant(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	chunk, err := s.chunkRepository.GetChunkByID(ctx, tenant, id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if chunk == nil || chunk.ID != id || chunk.TenantID != tenant {
-		return nil, apperrors.NewNotFoundError("chunk not found")
+		return nil, nil, apperrors.NewNotFoundError("chunk not found")
 	}
 	knowledge, _, err := loadKnowledgeWrite(ctx, s.knowledgeRepo, s.kbRepository, chunk.KnowledgeID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if chunk.KnowledgeBaseID != knowledge.KnowledgeBaseID {
-		return nil, apperrors.NewInternalServerError("chunk does not belong to its knowledge base")
+		return nil, nil, apperrors.NewInternalServerError("chunk does not belong to its knowledge base")
 	}
 	copyOfChunk := *chunk
-	return &copyOfChunk, nil
+	return &copyOfChunk, knowledge, nil
 }
 
 func sameChunkDocument(a, b *types.Chunk) bool {
@@ -84,18 +91,20 @@ func (s *chunkService) validateChunkWrites(ctx context.Context, chunks []*types.
 	return nil
 }
 
-func (s *chunkService) writableChunkIDs(ctx context.Context, ids []string) ([]string, error) {
+func (s *chunkService) writableChunks(
+	ctx context.Context, ids []string,
+) ([]*types.Chunk, []*types.Knowledge, error) {
 	ids, err := writeResourceIDs(ids)
 	if err != nil || len(ids) == 0 {
-		return ids, err
+		return nil, nil, err
 	}
 	tenant, err := writeExecutionTenant(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	chunks, err := s.chunkRepository.ListChunksByID(ctx, tenant, ids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	byID := make(map[string]*types.Chunk, len(chunks))
 	for _, chunk := range chunks {
@@ -104,14 +113,17 @@ func (s *chunkService) writableChunkIDs(ctx context.Context, ids []string) ([]st
 		}
 	}
 	ordered := make([]*types.Chunk, 0, len(ids))
+	docIDs := make([]string, 0, len(ids))
 	for _, id := range ids {
 		if byID[id] == nil {
-			return nil, apperrors.NewNotFoundError("chunk not found")
+			return nil, nil, apperrors.NewNotFoundError("chunk not found")
 		}
 		ordered = append(ordered, byID[id])
+		docIDs = append(docIDs, byID[id].KnowledgeID)
 	}
 	// Rows were loaded from storage already; only their parent grants remain.
-	return ids, s.validateChunkWrites(ctx, ordered, true)
+	docs, err := loadKnowledgeWriteBatch(ctx, s.knowledgeRepo, s.kbRepository, docIDs)
+	return ordered, docs, err
 }
 
 // Editing a text chunk may also rewrite its parent and image children. Validate

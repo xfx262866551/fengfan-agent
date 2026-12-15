@@ -463,9 +463,6 @@ func (s *SupervisorDirectiveService) advance(
 	}
 	// 已完成/已失败是终态：任何后续推进都拒（含重复完成）。
 	if types.IsTerminalDirectiveStatus(row.Status) {
-		if next == row.Status {
-			return nil // 幂等：重复终态不报错
-		}
 		return types.ErrDirectiveStateConflict
 	}
 	// 只允许向前。delivered→read→replied→completed，也允许跳步
@@ -474,7 +471,15 @@ func (s *SupervisorDirectiveService) advance(
 		return types.ErrDirectiveStateConflict
 	}
 	now := s.now()
-	if err := s.repo.AdvanceStatus(ctx, row.ID, next, now); err != nil {
+	if next == types.DirectiveStatusCompleted {
+		affected, err := s.repo.CASAdvanceStatus(ctx, row.ID, row.Status, next, now)
+		if err != nil {
+			return err
+		}
+		if affected != 1 {
+			return types.ErrDirectiveStateConflict
+		}
+	} else if err := s.repo.AdvanceStatus(ctx, row.ID, next, now); err != nil {
 		return err
 	}
 	previous := row.Status

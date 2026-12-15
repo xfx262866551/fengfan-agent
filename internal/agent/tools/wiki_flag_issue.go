@@ -34,6 +34,7 @@ This will log an issue for human review or automated maintenance.`,
 			json.RawMessage(`{
   "type": "object",
   "properties": {
+    "knowledge_base_id": {"type":"string","description":"Optional writable Wiki KB ID (kb://N)."},
     "slug": {
       "type": "string",
       "description": "The slug of the wiki page that has an issue (e.g. 'entity/hunyuan-damoxing')"
@@ -75,6 +76,7 @@ func (t *wikiFlagIssueTool) WithKnowledgeScope(
 
 func (t *wikiFlagIssueTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
 	var params struct {
+		KnowledgeBaseID       string   `json:"knowledge_base_id"`
 		Slug                  string   `json:"slug"`
 		IssueType             string   `json:"issue_type"`
 		Description           string   `json:"description"`
@@ -91,11 +93,15 @@ func (t *wikiFlagIssueTool) Execute(ctx context.Context, args json.RawMessage) (
 	}
 	slug = normalizedSlug
 
-	if len(t.kbIDs) == 0 {
+	kbIDs, targetErr := wikiWriteTargets(t.kbIDs, params.KnowledgeBaseID)
+	if targetErr != nil {
+		return &types.ToolResult{Error: targetErr.Error()}, nil
+	}
+	if len(kbIDs) == 0 {
 		return &types.ToolResult{Success: false, Error: "No knowledge bases available for issue tracking"}, nil
 	}
 
-	page, kbID, err := resolveUniqueWikiPage(ctx, t.wikiService, slug, t.kbIDs, t.routes)
+	page, kbID, err := resolveUniqueWikiPage(ctx, t.wikiService, slug, kbIDs, t.routes)
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}

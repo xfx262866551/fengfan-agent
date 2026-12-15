@@ -450,21 +450,37 @@ func (s *orgStructureService) ListDepartments(ctx context.Context) ([]*types.Dep
 	}
 	summaries := make([]*types.DepartmentSummary, 0, len(departments))
 	for _, dept := range departments {
-		members, err := s.memberSvc.ListByTenant(ctx, dept.ID)
+		summary, err := s.departmentSummary(ctx, dept)
 		if err != nil {
 			return nil, err
 		}
-		summaries = append(summaries, &types.DepartmentSummary{
-			ID:           dept.ID,
-			Name:         dept.Name,
-			ParentID:     dept.ParentID,
-			Status:       dept.Status,
-			MemberCount:  int64(len(members)),
-			OfficeConfig: sanitizeZoneOfficeConfig(dept.OfficeConfig, int(dept.ID)),
-			CreatedAt:    dept.CreatedAt,
-		})
+		summaries = append(summaries, summary)
 	}
 	return summaries, nil
+}
+
+func (s *orgStructureService) GetDepartmentSummary(
+	ctx context.Context, departmentID uint64,
+) (*types.DepartmentSummary, error) {
+	dept, err := s.GetDepartmentByID(ctx, departmentID)
+	if err != nil {
+		return nil, err
+	}
+	return s.departmentSummary(ctx, dept)
+}
+
+func (s *orgStructureService) departmentSummary(
+	ctx context.Context, dept *types.Tenant,
+) (*types.DepartmentSummary, error) {
+	members, err := s.memberSvc.ListByTenant(ctx, dept.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &types.DepartmentSummary{
+		ID: dept.ID, Name: dept.Name, ParentID: dept.ParentID, Status: dept.Status,
+		MemberCount: int64(len(members)), CreatedAt: dept.CreatedAt,
+		OfficeConfig: sanitizeZoneOfficeConfig(dept.OfficeConfig, int(dept.ID)),
+	}, nil
 }
 
 func sanitizeZoneOfficeConfig(cfg *types.TenantOfficeConfig, fallbackSort int) *types.TenantOfficeConfig {

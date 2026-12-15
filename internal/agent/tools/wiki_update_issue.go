@@ -23,6 +23,7 @@ func NewWikiUpdateIssueTool(wikiService interfaces.WikiPageService, kbIDs []stri
 			json.RawMessage(`{
   "type": "object",
   "properties": {
+    "knowledge_base_id": {"type":"string","description":"Optional writable Wiki KB ID (kb://N)."},
     "issue_id": {
       "type": "string",
       "description": "The short iN issue ID from wiki_read_issue."
@@ -43,8 +44,9 @@ func NewWikiUpdateIssueTool(wikiService interfaces.WikiPageService, kbIDs []stri
 
 func (t *wikiUpdateIssueTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
 	var params struct {
-		IssueID string `json:"issue_id"`
-		Status  string `json:"status"`
+		KnowledgeBaseID string `json:"knowledge_base_id"`
+		IssueID         string `json:"issue_id"`
+		Status          string `json:"status"`
 	}
 	if err := json.Unmarshal(args, &params); err != nil {
 		return &types.ToolResult{Success: false, Error: "Invalid parameters: " + err.Error()}, nil
@@ -57,10 +59,14 @@ func (t *wikiUpdateIssueTool) Execute(ctx context.Context, args json.RawMessage)
 		return &types.ToolResult{Success: false, Error: "status is required"}, nil
 	}
 
-	if len(t.kbIDs) == 0 {
+	kbIDs, targetErr := wikiWriteTargets(t.kbIDs, params.KnowledgeBaseID)
+	if targetErr != nil {
+		return &types.ToolResult{Error: targetErr.Error()}, nil
+	}
+	if len(kbIDs) == 0 {
 		return &types.ToolResult{Success: false, Error: "No knowledge bases available"}, nil
 	}
-	issue, err := resolveWikiIssue(ctx, t.wikiService, params.IssueID, t.kbIDs)
+	issue, err := resolveWikiIssue(ctx, t.wikiService, params.IssueID, kbIDs)
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}

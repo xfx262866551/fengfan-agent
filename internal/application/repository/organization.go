@@ -281,6 +281,7 @@ func (r *organizationRepository) UpdateInviteCode(ctx context.Context, orgID str
 // ----------------
 
 var ErrJoinRequestNotFound = errors.New("join request not found")
+var ErrUpgradeChanged = errors.New("upgrade request or membership changed")
 
 // CreateJoinRequest creates a new join request
 func (r *organizationRepository) CreateJoinRequest(ctx context.Context, request *types.OrganizationJoinRequest) error {
@@ -365,6 +366,41 @@ func (r *organizationRepository) CountJoinRequests(ctx context.Context, orgID st
 	}
 	err := query.Count(&count).Error
 	return count, err
+}
+
+// ReviewUpgrade claims a pending review and changes the original membership atomically.
+// An intervening role change must never be overwritten by a stale approval.
+func (r *organizationRepository) ReviewUpgrade(
+	ctx context.Context, req *types.OrganizationJoinRequest, status types.JoinRequestStatus,
+	role types.OrgMemberRole, reviewer, message string,
+) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&types.OrganizationJoinRequest{}).
+			Where("id = ? AND organization_id = ? AND tenant_id = ?", req.ID, req.OrganizationID, req.TenantID).
+			Where("request_type = ? AND status = ?", types.JoinRequestTypeUpgrade, types.JoinRequestStatusPending).
+			Updates(map[string]any{
+				"status": status, "reviewed_by": reviewer, "reviewed_at": time.Now().UTC(), "review_message": message,
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrUpgradeChanged
+		}
+		if status == types.JoinRequestStatusRejected {
+			return nil
+		}
+		result = tx.Model(&types.OrganizationTenantMember{}).
+			Where("organization_id = ? AND tenant_id = ? AND role = ?", req.OrganizationID, req.TenantID, req.PrevRole).
+			Update("role", role)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrUpgradeChanged
+		}
+		return nil
+	})
 }
 
 // UpdateJoinRequestStatus updates the status of a join request

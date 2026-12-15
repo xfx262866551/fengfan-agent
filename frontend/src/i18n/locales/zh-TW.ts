@@ -11135,6 +11135,7 @@ export default {
     refreshHealth: '重新整理健康狀態',
     deleteConfirm: '刪除這個模型池？池內成員會一併移除。',
     columnModel: '模型渠道',
+    priorityHint: '數值越大，優先級越高。例如，主力設為 10，備用設為 1。',
     columnPriority: '優先級',
     columnWeight: '權重',
     columnEnabled: '啟用',

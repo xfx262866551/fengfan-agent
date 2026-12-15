@@ -251,3 +251,16 @@ func resolveWikiIssue(
 	}
 	return match, nil
 }
+
+// Explicit targets can only narrow the Wiki scopes already authorized at registration.
+func wikiWriteTargets(allowed []string, target string) ([]string, error) {
+	if target == "" {
+		return allowed, nil
+	}
+	for _, id := range allowed {
+		if id == target {
+			return []string{id}, nil
+		}
+	}
+	return nil, errors.New("knowledge_base_id is not a writable Wiki knowledge base in this turn")
+}

@@ -70,6 +70,7 @@
           }) }}
         </p>
 
+        <p class="pool-hint">{{ t('modelPool.priorityHint') }}</p>
         <!-- 成员表：priority 降序分组（10 主力 / 1 备用），weight 组内加权 -->
         <table class="pool-members">
           <thead>
@@ -162,7 +163,7 @@
             :max="100"
             :step="1"
             size="small"
-            :title="t('modelPool.columnPriority')"
+            :title="t('modelPool.priorityHint')"
             class="pool-add-row__num"
           />
           <t-input-number
@@ -212,6 +213,7 @@
           <label>{{ t('modelPool.formStrategy') }}</label>
           <t-select v-model="createForm.strategy" :options="strategyOptions" />
         </div>
+        <p class="pool-hint">{{ t('modelPool.priorityHint') }}</p>
         <div class="pool-form__row">
           <label>{{ t('modelPool.formDefaultFor') }}</label>
           <t-input v-model="createForm.defaultFor" :placeholder="t('modelPool.formDefaultForPlaceholder')" />
@@ -249,6 +251,7 @@
           <label>{{ t('modelPool.formStrategy') }}</label>
           <t-select v-model="editForm.strategy" :options="editStrategyOptions" />
         </div>
+        <p class="pool-hint">{{ t('modelPool.priorityHint') }}</p>
         <div class="pool-form__row">
           <label>{{ t('modelPool.formDefaultFor') }}</label>
           <t-input v-model="editForm.defaultFor" :placeholder="t('modelPool.formDefaultForPlaceholder')" />

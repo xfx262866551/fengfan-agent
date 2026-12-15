@@ -223,6 +223,37 @@ func TestEnsureCompanyRootBootstrap(t *testing.T) {
 	require.False(t, ok)
 }
 
+func TestR25DepartmentSummaryTracksActiveMemberships(t *testing.T) {
+	svc, _, db := newOrgHarness(t, true)
+	ctx := context.Background()
+	check := func(want int64) {
+		t.Helper()
+		var stored int64
+		require.NoError(t, db.Table("tenant_members").
+			Where("tenant_id = 2 AND status = 'active' AND deleted_at IS NULL").Count(&stored).Error)
+		require.Equal(t, want, stored)
+		detail, err := svc.GetDepartmentSummary(ctx, 2)
+		require.NoError(t, err)
+		list, err := svc.ListDepartments(ctx)
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+		require.Equal(t, stored, detail.MemberCount)
+		require.Equal(t, list[0], detail)
+	}
+	check(1)
+	member := &types.TenantMember{UserID: "newbie", TenantID: 2, Role: types.TenantRoleAdmin,
+		Status: types.TenantMemberStatusActive}
+	require.NoError(t, db.Create(member).Error)
+	check(2)
+	require.NoError(t, db.Model(member).Update("status", types.TenantMemberStatusSuspended).Error)
+	check(1)
+	require.NoError(t, db.Model(member).Update("status", types.TenantMemberStatusActive).Error)
+	require.NoError(t, db.Delete(member).Error)
+	check(1)
+	_, err := svc.GetDepartmentSummary(ctx, 1)
+	require.Error(t, err)
+}
+
 func TestDepartmentCannotBeRenamedOrDeleted(t *testing.T) {
 	_, _, db := newOrgHarness(t, true)
 	ctx := context.Background()

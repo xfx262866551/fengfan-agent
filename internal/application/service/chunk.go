@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -387,11 +388,16 @@ func (s *chunkService) UpdateChunks(ctx context.Context, chunks []*types.Chunk) 
 // Returns:
 //   - error: Any error encountered during deletion
 func (s *chunkService) DeleteChunk(ctx context.Context, id string) error {
-	if _, err := s.writableChunk(ctx, id); err != nil {
+	chunk, doc, err := s.writableChunkWithParent(ctx, id)
+	if err != nil {
 		return err
 	}
 	tenantID := types.MustTenantIDFromContext(ctx)
-	err := s.chunkRepository.DeleteChunk(ctx, tenantID, id)
+	rows := []*types.Chunk{chunk}
+	if err := s.deleteChunkIndices(ctx, rows, []*types.Knowledge{doc}); err != nil {
+		return fmt.Errorf("delete chunk indices: %w", err)
+	}
+	err = s.chunkRepository.DeleteChunk(ctx, tenantID, id)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"tenant_id": tenantID,
@@ -417,15 +423,31 @@ func (s *chunkService) DeleteChunks(ctx context.Context, ids []string) error {
 	logger.Info(ctx, "Start deleting chunks in batch")
 	logger.Infof(ctx, "Deleting %d chunks", len(ids))
 
-	checkedIDs, err := s.writableChunkIDs(ctx, ids)
+	chunks, docs, err := s.writableChunks(ctx, ids)
 	if err != nil {
 		return err
 	}
-	ids = checkedIDs
-	tenantID := types.MustTenantIDFromContext(ctx)
-	logger.Infof(ctx, "Tenant ID: %d", tenantID)
+	return s.deleteCheckedChunks(ctx, chunks, docs)
+}
 
-	err = s.chunkRepository.DeleteChunks(ctx, tenantID, ids)
+// Delete only the snapshot we cleaned. A concurrent reparse may add more
+// rows to the document between the list and delete calls.
+func (s *chunkService) deleteCheckedChunks(
+	ctx context.Context, chunks []*types.Chunk, docs []*types.Knowledge,
+) error {
+	if len(chunks) == 0 {
+		return nil
+	}
+	ids := make([]string, len(chunks))
+	for i, chunk := range chunks {
+		ids[i] = chunk.ID
+	}
+	tenantID := types.MustTenantIDFromContext(ctx)
+	if err := s.deleteChunkIndices(ctx, chunks, docs); err != nil {
+		return fmt.Errorf("delete chunk indices: %w", err)
+	}
+
+	err := s.chunkRepository.DeleteChunks(ctx, tenantID, ids)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"chunk_ids": ids,
@@ -447,48 +469,105 @@ func (s *chunkService) DeleteChunks(ctx context.Context, ids []string) error {
 // Returns:
 //   - error: Any error encountered during bulk deletion
 func (s *chunkService) DeleteChunksByKnowledgeID(ctx context.Context, knowledgeID string) error {
-	if _, err := loadKnowledgeWriteBatch(ctx, s.knowledgeRepo, s.kbRepository, []string{knowledgeID}); err != nil {
-		return err
-	}
-	logger.Info(ctx, "Start deleting all chunks by knowledge ID")
-	logger.Infof(ctx, "Knowledge ID: %s", knowledgeID)
-
-	tenantID := types.MustTenantIDFromContext(ctx)
-	logger.Infof(ctx, "Tenant ID: %d", tenantID)
-
-	err := s.chunkRepository.DeleteChunksByKnowledgeID(ctx, tenantID, knowledgeID)
-	if err != nil {
-		logger.ErrorWithFields(ctx, err, map[string]interface{}{
-			"knowledge_id": knowledgeID,
-			"tenant_id":    tenantID,
-		})
-		return err
-	}
-
-	logger.Info(ctx, "All chunks under knowledge deleted successfully")
-	return nil
+	return s.DeleteByKnowledgeList(ctx, []string{knowledgeID})
 }
 
 func (s *chunkService) DeleteByKnowledgeList(ctx context.Context, ids []string) error {
-	if _, err := loadKnowledgeWriteBatch(ctx, s.knowledgeRepo, s.kbRepository, ids); err != nil {
-		return err
-	}
-	logger.Info(ctx, "Start deleting all chunks by knowledge IDs")
-	logger.Infof(ctx, "Knowledge IDs: %v", ids)
-
-	tenantID := types.MustTenantIDFromContext(ctx)
-	logger.Infof(ctx, "Tenant ID: %d", tenantID)
-
-	err := s.chunkRepository.DeleteByKnowledgeList(ctx, tenantID, ids)
+	docs, err := loadKnowledgeWriteBatch(ctx, s.knowledgeRepo, s.kbRepository, ids)
 	if err != nil {
-		logger.ErrorWithFields(ctx, err, map[string]interface{}{
-			"knowledge_id": ids,
-			"tenant_id":    tenantID,
-		})
 		return err
 	}
+	var chunks []*types.Chunk
+	for _, doc := range docs {
+		rows, err := s.chunkRepository.ListAllChunksByKnowledgeID(ctx, doc.TenantID, doc.ID)
+		if err != nil {
+			return fmt.Errorf("load document %s chunks for index cleanup: %w", doc.ID, err)
+		}
+		for _, row := range rows {
+			if row == nil || row.KnowledgeID != doc.ID {
+				return fmt.Errorf("chunk outside document %q", doc.ID)
+			}
+		}
+		chunks = append(chunks, rows...)
+	}
+	return s.deleteCheckedChunks(ctx, chunks, docs)
+}
 
-	logger.Info(ctx, "All chunks under knowledge deleted successfully")
+// Resolve all targets before mutating any index. Failures leave chunk rows
+// available for retry, including after a partial multi-engine delete.
+func (s *chunkService) deleteChunkIndices(
+	ctx context.Context, chunks []*types.Chunk, docs []*types.Knowledge,
+) error {
+	parents := make(map[string]*types.Knowledge, len(docs))
+	for _, doc := range docs {
+		parents[doc.ID] = doc
+	}
+	// Some stores route by dimension. A document can still be indexed with
+	// its original model after the KB switches to another model or wiki-only.
+	type target struct{ kbID, modelID string }
+	groups := make(map[target][]string)
+	for _, chunk := range chunks {
+		doc := parents[chunk.KnowledgeID]
+		if chunk.ID == "" || doc == nil || doc.TenantID != chunk.TenantID ||
+			doc.KnowledgeBaseID != chunk.KnowledgeBaseID {
+			return errors.New("chunk does not belong to its authorized document")
+		}
+		key := target{doc.KnowledgeBaseID, doc.EmbeddingModelID}
+		groups[key] = append(groups[key], chunk.ID)
+	}
+	type indexDelete struct {
+		engine    *retriever.CompositeRetrieveEngine
+		ids       []string
+		dimension int
+		kbType    string
+	}
+	deletes := make([]indexDelete, 0, len(groups))
+	for key, ids := range groups {
+		kbID := key.kbID
+		kb, err := s.kbRepository.GetKnowledgeBaseByIDTrusted(ctx, kbID, "chunk.go: chunk index cleanup")
+		if err != nil {
+			return fmt.Errorf("load knowledge base %q for index cleanup: %w", kbID, err)
+		}
+		if kb == nil || kb.ID != kbID || kb.TenantID != types.MustTenantIDFromContext(ctx) {
+			return fmt.Errorf("invalid knowledge base %q for index cleanup", kbID)
+		}
+		modelID := key.modelID
+		if modelID == "" {
+			if !kb.NeedsEmbeddingModel() {
+				continue
+			}
+			modelID = kb.EmbeddingModelID
+		}
+		if !kb.HasVectorStore() {
+			if tenant, ok := types.TenantInfoFromContext(ctx); !ok || tenant == nil || tenant.ID != kb.TenantID {
+				return fmt.Errorf("index tenant does not match knowledge base %q", kbID)
+			}
+		}
+		if s.modelService == nil || s.retrieveEngine == nil || (kb.HasVectorStore() && s.ownership == nil) {
+			return fmt.Errorf("index cleanup dependencies unavailable for knowledge base %q", kbID)
+		}
+		embedder, err := s.modelService.GetEmbeddingModel(ctx, modelID)
+		if err != nil {
+			return fmt.Errorf("load embedding model for knowledge base %q: %w", kbID, err)
+		}
+		engine, err := retriever.CreateRetrieveEngineForKB(
+			ctx, s.retrieveEngine, s.ownership, kb.TenantID, kb.VectorStoreID)
+		if err != nil {
+			return fmt.Errorf("resolve index for knowledge base %q: %w", kbID, err)
+		}
+		if !engine.SupportRetriever(types.VectorRetrieverType) &&
+			!engine.SupportRetriever(types.KeywordsRetrieverType) {
+			return fmt.Errorf("no index engine for knowledge base %q", kbID)
+		}
+		deletes = append(deletes, indexDelete{engine, ids, embedder.GetDimensions(), kb.Type})
+	}
+	for _, d := range deletes {
+		for batch := range slices.Chunk(d.ids, 500) {
+			if err := d.engine.DeleteByChunkIDList(ctx, batch, d.dimension, d.kbType); err != nil {
+				return fmt.Errorf("delete indices for %d chunks: %w", len(batch), err)
+			}
+		}
+	}
 	return nil
 }
 

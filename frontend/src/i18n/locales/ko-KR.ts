@@ -11140,6 +11140,7 @@ export default {
     refreshHealth: '상태 새로고침',
     deleteConfirm: '이 풀을 삭제할까요? 멤버도 함께 삭제됩니다.',
     columnModel: '채널',
+    priorityHint: '숫자가 클수록 우선순위가 높습니다. 예를 들어 기본 모델은 10, 예비 모델은 1로 설정합니다.',
     columnPriority: '우선순위',
     columnWeight: '가중치',
     columnEnabled: '활성',

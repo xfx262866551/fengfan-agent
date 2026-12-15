@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
+	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/models/pool"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -213,4 +215,63 @@ func TestValidPoolModelTypeCoversImageGen(t *testing.T) {
 		assert.True(t, validPoolModelType(mt), "%s 应可建池", mt)
 	}
 	assert.False(t, validPoolModelType("Bogus"))
+}
+
+type poolModelLookup struct {
+	interfaces.ModelRepository
+	loaded []string
+}
+
+func (r *poolModelLookup) GetByID(_ context.Context, tenantID uint64, id string) (*types.Model, error) {
+	r.loaded = append(r.loaded, id)
+	return &types.Model{
+		ID: id, TenantID: tenantID, Name: id, Type: types.ModelTypeKnowledgeQA, Source: types.ModelSourceLocal,
+	}, nil
+}
+
+func TestDefaultPoolMemberToggle(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	conn, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	require.NoError(t, db.AutoMigrate(&types.Model{}, &types.ModelPool{}, &types.ModelPoolMember{}))
+	repo := repository.NewModelPoolRepository(db)
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	p := &types.ModelPool{TenantID: 1, Name: "default", ModelType: types.ModelTypeKnowledgeQA, Enabled: true, IsDefault: true}
+	require.NoError(t, repo.Create(ctx, p))
+	models := &poolModelLookup{}
+	svc := service.NewModelServiceWithHealth(models, nil, nil, nil, nil, nil, nil, nil, nil, repo)
+	_, err = svc.GetChatModel(ctx, "primary")
+	require.ErrorIs(t, err, service.ErrModelPoolNotFound)
+	var primary *types.ModelPoolMember
+	for id, priority := range map[string]int{"primary": 10, "backup": 1} {
+		model, err := models.GetByID(ctx, 1, id)
+		require.NoError(t, err)
+		require.NoError(t, db.Create(model).Error)
+		m := &types.ModelPoolMember{PoolID: p.ID, ModelID: id, Priority: priority, Weight: 1, Enabled: true}
+		require.NoError(t, repo.AddMember(ctx, p, m))
+		if id == "primary" {
+			primary = m
+		}
+	}
+	h := NewModelPoolHandler(repo, nil, pool.NewMemoryHealth(), nil, nil)
+	for _, enabled := range []bool{false, true} {
+		c := poolCallerContext(t, &types.Tenant{ID: 1}, types.TenantRoleAdmin)
+		body, err := json.Marshal(map[string]bool{"enabled": enabled})
+		require.NoError(t, err)
+		c.Request = httptest.NewRequest(http.MethodPatch, "/", bytes.NewReader(body)).WithContext(c.Request.Context())
+		c.Params = gin.Params{{Key: "id", Value: p.ID}, {Key: "member_id", Value: primary.ID}}
+		h.UpdateMember(c)
+		require.Empty(t, c.Errors)
+		models.loaded = nil
+		pooled, err := svc.GetChatModel(ctx, "primary")
+		require.NoError(t, err)
+		require.Equal(t, types.PoolRefPrefix+p.ID, pooled.GetModelID())
+		want := []string{"backup"}
+		if enabled {
+			want = append(want, "primary")
+		}
+		require.ElementsMatch(t, want, models.loaded)
+	}
 }

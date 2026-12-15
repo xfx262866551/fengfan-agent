@@ -1610,6 +1610,94 @@ func validateRegistryEntry(key string, rawValue any) error {
 			return err
 		}
 		return utils.ValidateSSRFWhitelistEntries(entries)
+	case "gallery.policy":
+		return validateGalleryPolicy(rawValue)
+	}
+	return nil
+}
+
+// Only the empty string resets the policy. Decode each object explicitly:
+// encoding/json otherwise accepts null for bool, case-folds struct keys and
+// silently merges duplicate keys.
+func validateGalleryPolicy(rawValue any) error {
+	raw, ok := rawValue.(string)
+	if !ok {
+		return fmt.Errorf("expected JSON string, got %T", rawValue)
+	}
+	if raw == "" {
+		return nil
+	}
+	if !json.Valid([]byte(raw)) {
+		return errors.New("invalid gallery policy JSON")
+	}
+	sources := make(map[string]bool)
+	for _, id := range types.GalleryAttrSourceIDs() {
+		sources[id] = true
+	}
+	attrs := make(map[string]bool)
+	for _, source := range types.GalleryAttrSources("") {
+		for _, attr := range source.Attrs {
+			attrs[types.GalleryAttrID(source.ID, attr.Name)] = true
+		}
+	}
+	return checkGalleryObject([]byte(raw), func(key string, value json.RawMessage) error {
+		switch key {
+		case "sources":
+			return checkGalleryObject(value, func(id string, enabled json.RawMessage) error {
+				if !sources[id] {
+					return fmt.Errorf("unknown gallery source %q", id)
+				}
+				return checkGalleryBool(id, enabled)
+			})
+		case "overrides":
+			return checkGalleryObject(value, func(id string, fields json.RawMessage) error {
+				if !attrs[id] {
+					return fmt.Errorf("unknown gallery attribute %q", id)
+				}
+				return checkGalleryObject(fields, func(field string, flag json.RawMessage) error {
+					switch field {
+					case "in_filter", "in_searchfield", "in_sortfield":
+						return checkGalleryBool(field, flag)
+					}
+					return fmt.Errorf("unknown gallery usage %q", field)
+				})
+			})
+		}
+		return fmt.Errorf("unknown gallery policy field %q", key)
+	})
+}
+
+func checkGalleryBool(key string, value json.RawMessage) error {
+	if string(value) != "true" && string(value) != "false" {
+		return fmt.Errorf("gallery field %q must be boolean", key)
+	}
+	return nil
+}
+
+// raw is a complete, syntactically valid JSON value (checked at the root).
+func checkGalleryObject(raw json.RawMessage, check func(string, json.RawMessage) error) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
+		return errors.New("expected gallery policy object")
+	}
+	seen := make(map[string]bool)
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		name := key.(string)
+		if seen[name] {
+			return fmt.Errorf("duplicate gallery field %q", name)
+		}
+		seen[name] = true
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return err
+		}
+		if err := check(name, value); err != nil {
+			return err
+		}
 	}
 	return nil
 }

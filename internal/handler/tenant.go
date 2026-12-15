@@ -220,6 +220,9 @@ func (h *TenantHandler) resolveMaxOwnedTenantsPerUser(ctx context.Context) int {
 	if h.config != nil && h.config.Tenant != nil && h.config.Tenant.MaxOwnedPerUser != 0 {
 		fallback = int64(h.config.Tenant.MaxOwnedPerUser)
 	}
+	if h.systemSettingSvc == nil {
+		return int(fallback)
+	}
 	return int(h.systemSettingSvc.GetInt(
 		ctx,
 		"tenant.max_owned_per_user",
@@ -326,7 +329,7 @@ func (h *TenantHandler) CreateTenant(c *gin.Context) {
 					"User %s reached self-service tenant quota (%d/%d)",
 					caller.ID, ownedCount, cap,
 				)
-				c.Error(errors.NewTooManyRequestsError(
+				c.Error(errors.NewValidationError(
 					"reached self-service workspace quota; contact an administrator to raise the limit",
 				))
 				return
@@ -414,7 +417,7 @@ func (h *TenantHandler) CreateTenant(c *gin.Context) {
 							createdTenant.ID, delErr,
 						)
 					}
-					c.Error(errors.NewTooManyRequestsError(
+					c.Error(errors.NewValidationError(
 						"reached self-service workspace quota; contact an administrator to raise the limit",
 					))
 					return

@@ -20,6 +20,93 @@ func requireGrantCounts(t *testing.T, db *gorm.DB, grants, notifications int64) 
 	require.Equal(t, notifications, count)
 }
 
+func TestR26BorrowInboxAndExpiry(t *testing.T) {
+	api, db, _ := kbGrantHarness(t)
+	svc := api.(*kbBorrowService)
+	ctx := context.Background()
+	manager := types.Caller{TenantID: 3, UserID: "mgr3"}
+	emp := types.Caller{TenantID: 2, UserID: "emp"}
+	for _, approve := range []bool{false, true} {
+		reqs, err := api.CreateBorrowRequest(ctx, emp, []string{"kb-dept3", "kb-dept3"}, intPtr(1), "")
+		require.NoError(t, err)
+		require.Len(t, reqs, 1)
+		id := reqs[0].ID
+		var rows []types.Notification
+		require.NoError(t, db.Where("source_id = ?", id).Find(&rows).Error)
+		require.Len(t, rows, 1)
+		require.Equal(t, "mgr3", rows[0].UserID)
+		require.EqualValues(t, 3, rows[0].TenantID)
+		require.Equal(t, "kb_borrow_request", rows[0].SourceType)
+		inbox := NewNotificationService(db)
+		managerCtx := context.WithValue(ctx, types.CallerContextKey, manager)
+		var unread int64
+		require.NoError(t, inbox.history(managerCtx).
+			Where("source_id = ? AND read_at IS NULL", id).Count(&unread).Error)
+		require.EqualValues(t, 1, unread)
+		reviewed, err := api.ReviewBorrowRequest(ctx, manager, id, approve, "", nil, "")
+		require.NoError(t, err)
+		var result types.Notification
+		require.NoError(t, db.Where("tenant_id = 2 AND user_id = 'emp' AND source_id = ?", id).First(&result).Error)
+		if !approve {
+			require.Equal(t, types.KBBorrowStatusRejected, reviewed.Status)
+			require.Contains(t, result.Title, "拒绝")
+			continue
+		}
+		require.Equal(t, types.KBBorrowStatusApproved, reviewed.Status)
+		require.Contains(t, result.Title, "批准")
+		require.NotNil(t, reviewed.GrantID)
+		past := time.Now().UTC().Add(-time.Hour)
+		require.NoError(t, db.Model(&types.KBBorrowGrant{}).Where("id = ?", *reviewed.GrantID).
+			Update("expires_at", past).Error)
+		dept := uint64(2)
+		require.NoError(t, db.Create(&types.KBBorrowGrant{
+			ID: "due-dept", KBID: "kb-dept3", GrantKind: types.KBGrantKindBorrow,
+			GranteeTenantID: &dept, ExpiresAt: &past, GrantedBy: "mgr3", Status: types.KBGrantStatusActive,
+		}).Error)
+		for _, want := range []int{2, 0} {
+			n, err := svc.SettleExpiredGrants(ctx)
+			require.NoError(t, err)
+			require.Equal(t, want, n)
+		}
+		var notices []types.Notification
+		require.NoError(t, db.Where("kind = 'kb_grant'").Order("user_id").Find(&notices).Error)
+		require.Len(t, notices, 2)
+		require.Equal(t, "emp", notices[0].UserID)
+		require.Equal(t, *reviewed.GrantID, notices[0].SourceID)
+		require.Equal(t, "mgr", notices[1].UserID)
+		require.Equal(t, "due-dept", notices[1].SourceID)
+		require.EqualValues(t, 2, notices[1].TenantID)
+	}
+}
+
+func TestR26InboxFailureRollsBack(t *testing.T) {
+	svc, db, _ := kbGrantHarness(t)
+	ctx := context.Background()
+	create := func() ([]*types.KBBorrowRequest, error) {
+		return svc.CreateBorrowRequest(ctx, types.Caller{TenantID: 2, UserID: "emp"}, []string{"kb-dept3"}, nil, "")
+	}
+	block := func() {
+		require.NoError(t, db.Exec(`CREATE TRIGGER block_notice BEFORE INSERT ON notifications
+			BEGIN SELECT RAISE(ABORT, 'inbox unavailable'); END`).Error)
+	}
+	block()
+	_, err := create()
+	require.ErrorContains(t, err, "inbox unavailable")
+	require.NoError(t, db.Exec("DROP TRIGGER block_notice").Error)
+	reqs, err := create()
+	require.NoError(t, err)
+	block()
+	for _, approve := range []bool{false, true} {
+		reviewer := types.Caller{TenantID: 3, UserID: "mgr3"}
+		_, err = svc.ReviewBorrowRequest(ctx, reviewer, reqs[0].ID, approve, "", nil, "")
+		require.ErrorContains(t, err, "inbox unavailable")
+		row, err := repository.NewKBBorrowRequestRepository(db).GetByID(ctx, reqs[0].ID)
+		require.NoError(t, err)
+		require.Equal(t, types.KBBorrowStatusPending, row.Status)
+		requireGrantCounts(t, db, 0, 1)
+	}
+}
+
 func TestKBGrantCompanyBoundary(t *testing.T) {
 	svc, db, audit := kbGrantHarness(t)
 	ctx := context.Background()
@@ -70,7 +157,7 @@ func TestKBGrantApprovalRechecksMembership(t *testing.T) {
 	req, err := repository.NewKBBorrowRequestRepository(db).GetByID(ctx, reqs[0].ID)
 	require.NoError(t, err)
 	require.Equal(t, types.KBBorrowStatusPending, req.Status)
-	requireGrantCounts(t, db, 0, 0)
+	requireGrantCounts(t, db, 0, 1) // Only the original manager notice.
 	require.Len(t, audit.entries, 1)
 }
 
@@ -80,16 +167,16 @@ func TestKBGrantBatchRejectsExternalBeforeAssignment(t *testing.T) {
 	borrower := types.Caller{UserID: "mgr", TenantID: 2}
 	owner := types.Caller{UserID: "mgr3", TenantID: 3}
 	reqs, err := svc.(*kbBorrowService).CreateBorrowRequestWithTarget(
-  ctx, borrower, []string{"kb-dept3"}, intPtr(1), "", types.KBBorrowTargetDepartment,
- )
+		ctx, borrower, []string{"kb-dept3"}, intPtr(1), "", types.KBBorrowTargetDepartment,
+	)
 	require.NoError(t, err)
 	req, err := svc.ReviewBorrowRequest(ctx, owner, reqs[0].ID, true, "", nil, "")
 	require.NoError(t, err)
 	require.NotNil(t, req.GrantID)
-	requireGrantCounts(t, db, 1, 1)
+	requireGrantCounts(t, db, 1, 2)
 	_, err = svc.AssignDepartmentGrant(ctx, borrower, *req.GrantID, []string{"emp", "outsider"})
 	require.Error(t, err)
-	requireGrantCounts(t, db, 1, 1)
+	requireGrantCounts(t, db, 1, 2)
 }
 
 func TestKBGrantRevocationAndExpiryAudit(t *testing.T) {

@@ -37,6 +37,7 @@ func NewWikiWritePageTool(
 			json.RawMessage(`{
 				"type": "object",
 				"properties": {
+					"knowledge_base_id": {"type":"string","description":"Optional writable Wiki KB ID (kb://N)."},
 					"slug": {
 						"type": "string",
 						"description": "The slug of the Wiki page (e.g. 'entity/hunyuan-damoxing')"
@@ -94,20 +95,25 @@ func (t *wikiWritePageTool) Execute(ctx context.Context, args json.RawMessage) (
 	// revision history distinguishes agent edits from pipeline/user ones.
 	ctx = types.WithWikiEditSource(ctx, types.WikiEditSourceAgent)
 	var params struct {
-		Slug       string    `json:"slug"`
-		Title      string    `json:"title"`
-		Summary    string    `json:"summary"`
-		Content    string    `json:"content"`
-		PageType   string    `json:"page_type"`
-		Aliases    *[]string `json:"aliases"`
-		SourceRefs *[]string `json:"source_refs"`
+		KnowledgeBaseID string    `json:"knowledge_base_id"`
+		Slug            string    `json:"slug"`
+		Title           string    `json:"title"`
+		Summary         string    `json:"summary"`
+		Content         string    `json:"content"`
+		PageType        string    `json:"page_type"`
+		Aliases         *[]string `json:"aliases"`
+		SourceRefs      *[]string `json:"source_refs"`
 	}
 
 	if err := json.Unmarshal(args, &params); err != nil {
 		return &types.ToolResult{Success: false, Error: "Failed to parse arguments: " + err.Error()}, nil
 	}
 
-	if len(t.kbIDs) == 0 {
+	kbIDs, targetErr := wikiWriteTargets(t.kbIDs, params.KnowledgeBaseID)
+	if targetErr != nil {
+		return &types.ToolResult{Error: targetErr.Error()}, nil
+	}
+	if len(kbIDs) == 0 {
 		return &types.ToolResult{Success: false, Error: "No knowledge bases available for editing"}, nil
 	}
 	if params.Title == "" || params.PageType == "" || params.Content == "" || params.Summary == "" {
@@ -125,7 +131,7 @@ func (t *wikiWritePageTool) Execute(ctx context.Context, args json.RawMessage) (
 
 	// Resolve and authorize provenance before choosing a creation target. In a
 	// multi-Wiki Agent, source documents provide a server-owned KB hint and
-	// remove the need for a model-visible knowledge_base_id argument.
+	// may disambiguate an omitted target.
 	var sourceDocs []wikiSourceDocument
 	var resolvedRefs []string
 	var err error
@@ -141,14 +147,14 @@ func (t *wikiWritePageTool) Execute(ctx context.Context, args json.RawMessage) (
 	// Resolve existing pages across every legal Wiki KB. Cached provenance only
 	// influences lookup order; ambiguous slugs are never silently written to
 	// the first KB. New pages require one unambiguous creation target.
-	existingPage, kbID, err := resolveUniqueWikiPage(ctx, t.wikiPageService, params.Slug, t.kbIDs, t.routes)
+	existingPage, kbID, err := resolveUniqueWikiPage(ctx, t.wikiPageService, params.Slug, kbIDs, t.routes)
 	if errors.Is(err, errWikiPageNotFoundInScope) {
 		existingPage = nil
-		sourceKBHints, sourceErr := wikiKnowledgeBasesForSourceDocuments(sourceDocs, t.kbIDs)
+		sourceKBHints, sourceErr := wikiKnowledgeBasesForSourceDocuments(sourceDocs, kbIDs)
 		if sourceErr != nil {
 			return &types.ToolResult{Success: false, Error: "Failed to resolve source_refs routing: " + sourceErr.Error()}, nil
 		}
-		kbID, err = resolveWikiCreateKB(params.Slug, t.kbIDs, t.routes, sourceKBHints...)
+		kbID, err = resolveWikiCreateKB(params.Slug, kbIDs, t.routes, sourceKBHints...)
 	}
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: "Failed to resolve wiki target: " + err.Error()}, nil
@@ -197,8 +203,16 @@ func (t *wikiWritePageTool) Execute(ctx context.Context, args json.RawMessage) (
 		}
 		action = "updated"
 	} else {
-		// Create
+		// Shared libraries belong to the target workspace, not necessarily the caller.
+		tenantID := t.searchTargets.GetTenantIDForKB(kbID)
+		if tenantID == 0 {
+			tenantID, _ = types.TenantIDFromContext(ctx)
+		}
+		if tenantID == 0 {
+			return &types.ToolResult{Error: "Cannot determine the tenant for the target Wiki knowledge base"}, nil
+		}
 		newPage := &types.WikiPage{
+			TenantID:        tenantID,
 			KnowledgeBaseID: kbID,
 			Slug:            params.Slug,
 			Title:           params.Title,

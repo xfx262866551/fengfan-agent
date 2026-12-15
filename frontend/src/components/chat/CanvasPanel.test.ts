@@ -10,6 +10,7 @@ import {
 } from '../../utils/canvasGate'
 import { extractCanvasPayloadsFromMessages } from '../../utils/canvasHistoryRestore'
 import { buildCanvasImageTarget, createCanvasImageLoader } from '../../utils/protectedImageLoader'
+import { downloadCanvasImage } from '../../utils/canvasDownload'
 
 /**
  * 任务126/A69：右侧画布的人审门禁与 <kb> 标签剥离（纯函数级断言）。
@@ -247,6 +248,54 @@ test('CanvasPanel template wires createCanvasImageLoader, error fallback, and @e
     'loading spinner must stop when imageLoadFailed is true',
   )
   assert.ok(vueSrc.includes('canvas-image-error'), 'must render explicit error placeholder')
+})
+
+test('canvas image download uses blob URLs directly and fetches network URLs as blobs', async () => {
+  const fetched: string[] = []
+  const savedUrls: Array<[string, string]> = []
+  const savedBlobs: Array<[Blob, string]> = []
+  const deps = {
+    origin: 'http://127.0.0.1:8081',
+    fetchImage: async (url: string) => {
+      fetched.push(url)
+      return { ok: true, status: 200, blob: async () => new Blob(['image-bytes']) }
+    },
+    saveUrl: (url: string, filename: string) => savedUrls.push([url, filename]),
+    saveBlob: (blob: Blob, filename: string) => savedBlobs.push([blob, filename]),
+  }
+
+  await downloadCanvasImage('blob:http://127.0.0.1:8081/image-token', 'poster.png', deps)
+  assert.deepEqual(savedUrls, [['blob:http://127.0.0.1:8081/image-token', 'poster.png']])
+  await downloadCanvasImage('data:image/png;base64,AA==', 'inline.png', deps)
+  assert.deepEqual(savedUrls[1], ['data:image/png;base64,AA==', 'inline.png'])
+  for (const bad of ['data:text/html,foo', 'javascript:void(0)', 'http://other.test/a', 'blob:https://other.test/id']) {
+    await assert.rejects(downloadCanvasImage(bad, 'bad.png', deps))
+  }
+  assert.equal(savedUrls.length, 2)
+  assert.deepEqual(fetched, [], 'local and disallowed URLs must never reach fetch')
+
+  await downloadCanvasImage('/api/v1/artifacts/image', 'poster-2.png', deps)
+  assert.deepEqual(fetched, ['/api/v1/artifacts/image'])
+  assert.equal(savedBlobs.length, 1)
+  assert.equal(await savedBlobs[0][0].text(), 'image-bytes')
+  assert.equal(savedBlobs[0][1], 'poster-2.png')
+  await downloadCanvasImage('https://cdn.test/image', 'external.png', deps)
+  assert.equal(fetched[1], 'https://cdn.test/image')
+})
+
+test('canvas CSP permits local images without granting blob/data fetch access', () => {
+  const frontendNginx = readFileSync(join(import.meta.dirname, '../../../nginx.conf'), 'utf8')
+  const deployNginx = readFileSync(join(import.meta.dirname, '../../../../deploy/nginx-ssl.conf.example'), 'utf8')
+  const caddy = readFileSync(join(import.meta.dirname, '../../../../deploy/Caddyfile.example'), 'utf8')
+  const goRouter = readFileSync(join(import.meta.dirname, '../../../../internal/router/static.go'), 'utf8')
+  for (const [name, source] of Object.entries({ frontendNginx, deployNginx, caddy, goRouter })) {
+    const policies = [...source.matchAll(/"default-src [^"]+"/g)]
+    assert.ok(policies.length > 0, name + ' must define a SPA policy')
+    for (const [policy] of policies) {
+      assert.match(policy, /; connect-src 'self' ws: wss: https:;/, name)
+      assert.match(policy, /; img-src 'self' data: blob: https:;/, name)
+    }
+  }
 })
 
 test('buildCanvasImageTarget suppresses protected image fetch when canvas is hidden and fetches once visible', async () => {

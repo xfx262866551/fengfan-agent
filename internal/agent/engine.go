@@ -622,53 +622,11 @@ type loopGuards struct {
 	// consecutiveLength counts rounds in a row that the provider cut off at
 	// the completion-token cap.
 	consecutiveLength int
-	// failedToolCallSignature and consecutiveFailedToolCalls track identical
-	// failed calls across rounds. A single guidance message is sent per streak.
-	failedToolCallSignature    string
-	consecutiveFailedToolCalls int
-	failedToolCallNudged       bool
 	// consecutiveAllFailedRounds counts rounds in a row where every tool call
 	// failed (including cyclic A->B->C->D retry-ledger refusals), forcing a
 	// clean text synthesis instead of spinning forever on UnlimitedIterations.
 	consecutiveAllFailedRounds int
 	forceTextSynthesis         bool
-}
-
-// recordFailedToolCall tracks consecutive failures of the same model-facing
-// tool name and arguments. A successful or different call breaks the streak.
-func (g *loopGuards) recordFailedToolCall(call types.ToolCall) (string, int, bool) {
-	if call.Result != nil && call.Result.Success {
-		g.resetFailedToolCallStreak()
-		return "", 0, false
-	}
-	if call.Name == "" {
-		g.resetFailedToolCallStreak()
-		return "", 0, false
-	}
-	args, err := json.Marshal(call.Args)
-	if err != nil {
-		g.resetFailedToolCallStreak()
-		return "", 0, false
-	}
-	signature := call.Name + "\x00" + string(args)
-	if signature != g.failedToolCallSignature {
-		g.failedToolCallSignature = signature
-		g.consecutiveFailedToolCalls = 1
-		g.failedToolCallNudged = false
-	} else {
-		g.consecutiveFailedToolCalls++
-	}
-	if g.consecutiveFailedToolCalls >= maxConsecutiveFailedToolCalls && !g.failedToolCallNudged {
-		g.failedToolCallNudged = true
-		return call.Name, g.consecutiveFailedToolCalls, true
-	}
-	return "", g.consecutiveFailedToolCalls, false
-}
-
-func (g *loopGuards) resetFailedToolCallStreak() {
-	g.failedToolCallSignature = ""
-	g.consecutiveFailedToolCalls = 0
-	g.failedToolCallNudged = false
 }
 
 // closeAnswerStream emits the Done:true marker for an answer that is actually
@@ -765,6 +723,9 @@ func (e *AgentEngine) executeLoop(
 	sessionID string,
 	messageID string,
 ) (*types.AgentState, error) {
+	if state.CurrentRound == 0 && len(state.RoundSteps) == 0 {
+		e.toolRetryLedger = newToolRetryLedger()
+	}
 	if e.collaboration != nil {
 		var stop func()
 		ctx, stop = e.collaboration.Start(ctx)
@@ -1135,7 +1096,7 @@ func (e *AgentEngine) runReActIteration(
 	// round, which used to land in the else branch and reset the counter, so
 	// the guard could never fire on the one shape that needs it most (#3446).
 	if len(response.ToolCalls) == 0 {
-		guards.resetFailedToolCallStreak()
+
 		if guards.sawPlainRound && response.Content == guards.lastResponseContent {
 			guards.consecutiveSameContent++
 		} else {
@@ -1446,18 +1407,11 @@ func (e *AgentEngine) runReActIteration(
 	toolCallCount = len(step.ToolCalls)
 
 	// 4. Observe: Add tool results to messages and write to context
-	var (
-		failedToolName     string
-		failedToolAttempts int
-		anySucceeded       bool
-	)
-	for _, toolCall := range step.ToolCalls {
-		if toolCall.Result != nil && toolCall.Result.Success {
+	anySucceeded := false
+	for _, call := range step.ToolCalls {
+		if call.Result != nil && call.Result.Success {
 			anySucceeded = true
-		}
-		if name, attempts, shouldNudge := guards.recordFailedToolCall(toolCall); shouldNudge {
-			failedToolName = name
-			failedToolAttempts = attempts
+			break
 		}
 	}
 	if len(step.ToolCalls) > 0 {
@@ -1471,16 +1425,9 @@ func (e *AgentEngine) runReActIteration(
 	state.RoundSteps = append(state.RoundSteps, step)
 	*messagesPtr = e.appendToolResults(*messagesPtr, step)
 	*messagesPtr = e.appendToolImages(ctx, *messagesPtr, step)
-	if failedToolName != "" {
-		logger.Warnf(ctx, "[Agent][Round-%d] Repeated failed call to %q (%d attempts); "+
-			"asking the model to change strategy", round, failedToolName, failedToolAttempts)
-		guidance := fmt.Sprintf(
-			"The tool %q has failed %d consecutive times with identical arguments. "+
-				"Do not call it again with those arguments. Switch to a different tool "+
-				"or use another approach to complete the task.",
-			failedToolName, failedToolAttempts,
-		)
-		*messagesPtr = append(*messagesPtr, chat.Message{Role: "user", Content: guidance})
+	if reason := e.toolRetryLedger.terminalError(); reason != "" {
+		e.finishStalledTurn(ctx, state, sessionID, &types.ChatResponse{Content: reason}, false)
+		return iterOutcomeBreak, nil
 	}
 	if guards.consecutiveAllFailedRounds >= 5 {
 		guards.forceTextSynthesis = true

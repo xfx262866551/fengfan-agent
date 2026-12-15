@@ -11142,6 +11142,7 @@ export default {
     refreshHealth: '刷新健康状态',
     deleteConfirm: '删除这个模型池？池内成员会一并移除。',
     columnModel: '模型渠道',
+    priorityHint: '数值越大，优先级越高。例如，主力设为 10，备用设为 1。',
     columnPriority: '优先级',
     columnWeight: '权重',
     columnEnabled: '启用',

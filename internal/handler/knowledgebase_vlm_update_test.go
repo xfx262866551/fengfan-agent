@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -26,9 +27,10 @@ func (s *vlmUpdateKBService) GetKnowledgeBaseByIDTrusted(context.Context, string
 }
 
 func (s *vlmUpdateKBService) UpdateKnowledgeBase(
-	_ context.Context, _, _, _ string, _ *types.KnowledgeBaseConfig, _ *types.VLMConfig,
+	_ context.Context, _ string, name, _ string, _ *types.KnowledgeBaseConfig, _ *types.VLMConfig,
 ) (*types.KnowledgeBase, error) {
 	s.updated = true
+	s.kb.Name = name
 	return s.kb, nil
 }
 
@@ -89,5 +91,49 @@ func TestUpdateKnowledgeBaseVLMConfigRequiresSettingsAccess(t *testing.T) {
 			require.Equal(t, tc.wantStatus, w.Code, w.Body.String())
 			require.Equal(t, tc.wantStatus == http.StatusOK, svc.updated)
 		})
+	}
+}
+
+func TestKnowledgeBaseNameLength(t *testing.T) {
+	for _, method := range []string{"POST", "PUT", "PATCH"} {
+		for _, n := range []int{255, 256} {
+			t.Run(method+"/"+strconv.Itoa(n), func(t *testing.T) {
+				svc := &vlmUpdateKBService{kb: &types.KnowledgeBase{ID: "kb-1", TenantID: 1, Name: "original"}}
+				shares := &vlmUpdateShareStub{}
+				h := &KnowledgeBaseHandler{service: svc, kbShareService: shares}
+				enabled := true
+				r := newCreateKBRouter(&stubKBCreateService{})
+				r.Use(func(c *gin.Context) {
+					ctx := context.WithValue(c.Request.Context(), types.TenantIDContextKey, uint64(1))
+					ctx = context.WithValue(ctx, types.TenantRoleContextKey, types.TenantRoleAdmin)
+					c.Request = c.Request.WithContext(ctx)
+				})
+				access := middleware.RequireKBAccess(
+					middleware.KBIDFromParam("id"), types.OrgRoleEditor, svc, shares, nil,
+					&config.Config{Tenant: &config.TenantConfig{EnableRBAC: &enabled}}, nil)
+				r.PUT("/:id", access, h.UpdateKnowledgeBase)
+				r.PATCH("/:id", access, h.PatchKnowledgeBase)
+				path := "/kb-1"
+				status := 200
+				if method == "POST" {
+					path = "/knowledge-bases"
+					status = 201
+				}
+				name := strings.Repeat("界", n)
+				w := httptest.NewRecorder()
+				req := httptest.NewRequest(method, path, strings.NewReader(`{"name":"`+name+`"}`))
+				req.Header.Set("Content-Type", "application/json")
+				r.ServeHTTP(w, req)
+				if n > 255 {
+					require.Equal(t, 400, w.Code)
+					require.Contains(t, w.Body.String(), "255")
+					require.False(t, svc.updated)
+					require.Equal(t, "original", svc.kb.Name)
+					return
+				}
+				require.Equal(t, status, w.Code, w.Body.String())
+				require.Contains(t, w.Body.String(), name)
+			})
+		}
 	}
 }

@@ -387,6 +387,122 @@ func TestAgentWorkflow_HumanApprovalPauseResumeAndReject(t *testing.T) {
 	require.Contains(t, rejected.ErrorMessage, "风险过高不予通过")
 }
 
+func TestAgentWorkflow_CancelRunPropagatesToUnfinishedNodesAndIsIdempotent(t *testing.T) {
+	svc, repo := newTestWorkflowService(t)
+	ctx := context.Background()
+	graph := types.WorkflowGraph{
+		Nodes: []types.WorkflowNode{
+			{ID: "approval", Type: types.WorkflowNodeHumanApproval, Label: "Approval"},
+			{ID: "running", Type: types.WorkflowNodeLLM, Label: "Running"},
+			{ID: "pending", Type: types.WorkflowNodeOutput},
+			{ID: "future", Type: types.WorkflowNodeOutput},
+			{ID: "done", Type: types.WorkflowNodeTrigger},
+		},
+	}
+	run := &types.WorkflowRun{
+		ID: "cancel-run-1", WorkflowID: "wf-1", WorkflowVersion: 1,
+		GraphSnapshot: graph, TenantID: 10, TriggerType: types.WorkflowTriggerManual,
+		Status: types.WorkflowRunWaitingApproval, CreatedBy: "owner",
+	}
+	require.NoError(t, repo.CreateRun(ctx, run))
+	for _, exec := range []types.WorkflowNodeExecution{
+		{
+			NodeID: "approval", Status: types.WorkflowNodeStatusWaitingApproval,
+			ApprovalStatus: types.WorkflowApprovalPending,
+		},
+		{NodeID: "running", Status: types.WorkflowNodeStatusRunning},
+		{NodeID: "pending", Status: types.WorkflowNodeStatusPending},
+		{NodeID: "done", Status: types.WorkflowNodeStatusCompleted},
+	} {
+		exec.RunID, exec.TenantID = run.ID, 10
+		require.NoError(t, repo.UpsertNodeExecution(ctx, &exec))
+	}
+
+	events, unsubscribe := svc.SubscribeRunEvents(run.ID)
+	defer unsubscribe()
+	cancelCtx := types.WithCaller(ctx, types.Caller{TenantID: 10, UserID: "owner"})
+	require.NoError(t, svc.CancelRun(cancelCtx, 10, run.ID))
+	require.NoError(t, svc.CancelRun(cancelCtx, 10, run.ID))
+	require.Len(t, events, 1)
+	require.Equal(t, "run_cancelled", (<-events).Type)
+
+	_, err := repo.ResolveApproval(ctx, 10, run.ID, "approval", "approver",
+		types.WorkflowApprovalApproved, "late decision", nil)
+	require.ErrorIs(t, err, repository.ErrWorkflowRunTerminal)
+	require.ErrorIs(t, err, repository.ErrWorkflowApprovalState)
+	require.ErrorIs(t, repo.UpdateRun(ctx, run), repository.ErrWorkflowRunTerminal)
+	late := &types.WorkflowNodeExecution{
+		RunID: run.ID, TenantID: 10, NodeID: "pending", Status: types.WorkflowNodeStatusCompleted,
+	}
+	require.ErrorIs(t, repo.UpsertNodeExecution(ctx, late), repository.ErrWorkflowRunTerminal)
+	got, err := repo.GetRun(ctx, 10, run.ID)
+	require.NoError(t, err)
+	require.Equal(t, types.WorkflowRunCancelled, got.Status)
+	require.NotNil(t, got.CompletedAt)
+	require.Len(t, got.Nodes, len(graph.Nodes))
+	for _, node := range got.Nodes {
+		if node.NodeID == "done" {
+			require.Equal(t, types.WorkflowNodeStatusCompleted, node.Status)
+			continue
+		}
+		require.Equal(t, types.WorkflowNodeStatusCancelled, node.Status, node.NodeID)
+		require.Empty(t, node.ApprovalStatus)
+		require.Equal(t, got.CompletedAt, node.CompletedAt)
+	}
+}
+
+func TestAgentWorkflow_CancelRunStopsLateNodeWritesAndScheduling(t *testing.T) {
+	svc, repo := newTestWorkflowService(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	model := &blockingWorkflowChat{started: make(chan struct{})}
+	svc.modelService = &stubWorkflowModelService{chat: model}
+	graph := types.WorkflowGraph{
+		Nodes: []types.WorkflowNode{
+			{ID: "llm", Type: types.WorkflowNodeLLM, Config: map[string]any{"prompt": "wait"}},
+			{ID: "pending", Type: types.WorkflowNodeOutput},
+		},
+		Edges: []types.WorkflowEdge{{ID: "edge", Source: "llm", Target: "pending"}},
+	}
+	run := &types.WorkflowRun{
+		ID: "cancel-run-2", WorkflowID: "wf-2", WorkflowVersion: 1,
+		GraphSnapshot: graph, TenantID: 10, TriggerType: types.WorkflowTriggerManual,
+		Status: types.WorkflowRunPending, CreatedBy: "owner",
+	}
+	require.NoError(t, repo.CreateRun(ctx, run))
+	events, unsubscribe := svc.SubscribeRunEvents(run.ID)
+	defer unsubscribe()
+	done := make(chan error, 1)
+	go func() { done <- svc.executeRun(ctx, 10, "owner", run.ID) }()
+	select {
+	case <-model.started:
+	case err := <-done:
+		t.Fatalf("run exited before LLM started: %v", err)
+	case <-ctx.Done():
+		t.Fatal("LLM did not start")
+	}
+	cancelCtx := types.WithCaller(ctx, types.Caller{TenantID: 10, UserID: "owner"})
+	require.NoError(t, svc.CancelRun(cancelCtx, 10, run.ID))
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("executor did not stop")
+	}
+	var emitted []string
+	for len(events) > 0 {
+		emitted = append(emitted, (<-events).Type)
+	}
+	require.Equal(t, []string{"run_started", "node_started", "run_cancelled"}, emitted)
+	got, err := repo.GetRun(ctx, 10, run.ID)
+	require.NoError(t, err)
+	require.Equal(t, types.WorkflowRunCancelled, got.Status)
+	require.Len(t, got.Nodes, len(graph.Nodes))
+	for _, node := range got.Nodes {
+		require.Equal(t, types.WorkflowNodeStatusCancelled, node.Status, node.NodeID)
+	}
+}
+
 func TestAgentWorkflow_SecurityGuards_SSRF_Sandbox_KB_SubAgent_Webhook_Tool_Cron(t *testing.T) {
 	svc, repo := newTestWorkflowService(t)
 	ctx := context.Background()

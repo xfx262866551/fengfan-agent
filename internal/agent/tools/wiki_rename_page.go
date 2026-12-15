@@ -30,6 +30,7 @@ func NewWikiRenamePageTool(
 			json.RawMessage(`{
 				"type": "object",
 				"properties": {
+					"knowledge_base_id": {"type":"string","description":"Optional writable Wiki KB ID (kb://N)."},
 					"slug": {
 						"type": "string",
 						"description": "The current slug of the Wiki page"
@@ -53,15 +54,20 @@ func (t *wikiRenamePageTool) Execute(ctx context.Context, args json.RawMessage) 
 	// revision history distinguishes agent edits from pipeline/user ones.
 	ctx = types.WithWikiEditSource(ctx, types.WikiEditSourceAgent)
 	var params struct {
-		Slug    string `json:"slug"`
-		NewSlug string `json:"new_slug"`
+		KnowledgeBaseID string `json:"knowledge_base_id"`
+		Slug            string `json:"slug"`
+		NewSlug         string `json:"new_slug"`
 	}
 
 	if err := json.Unmarshal(args, &params); err != nil {
 		return &types.ToolResult{Success: false, Error: "Failed to parse arguments: " + err.Error()}, nil
 	}
 
-	if len(t.kbIDs) == 0 {
+	kbIDs, targetErr := wikiWriteTargets(t.kbIDs, params.KnowledgeBaseID)
+	if targetErr != nil {
+		return &types.ToolResult{Error: targetErr.Error()}, nil
+	}
+	if len(kbIDs) == 0 {
 		return &types.ToolResult{Success: false, Error: "No knowledge bases available for editing"}, nil
 	}
 	if params.NewSlug == "" {
@@ -82,7 +88,7 @@ func (t *wikiRenamePageTool) Execute(ctx context.Context, args json.RawMessage) 
 	}
 
 	// Get existing page
-	existingPage, kbID, err := resolveUniqueWikiPage(ctx, t.wikiPageService, params.Slug, t.kbIDs, t.routes)
+	existingPage, kbID, err := resolveUniqueWikiPage(ctx, t.wikiPageService, params.Slug, kbIDs, t.routes)
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: "Failed to resolve page to rename: " + err.Error()}, nil
 	}

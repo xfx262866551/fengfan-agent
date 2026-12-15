@@ -249,6 +249,7 @@ import {
 import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides'
 import { shouldShowWorkflowGate } from '@/utils/canvasGate'
 import { buildCanvasImageTarget, createCanvasImageLoader, isDirectDisplayImageUrl, resolveCanvasImageUrl } from '@/utils/protectedImageLoader'
+import { downloadCanvasImage } from '@/utils/canvasDownload'
 import { normalizeSafeExternalHttpUrl } from '@/utils/canvasSafeUrl'
 import { diffWikiLines } from '@/utils/wikiLineDiff'
 
@@ -668,13 +669,20 @@ function safeFileName(title: string, ext?: string): string {
 
 function saveBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob)
+  try {
+    saveUrl(url, filename)
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 0)
+  }
+}
+
+function saveUrl(url: string, filename: string) {
   const a = document.createElement('a')
   a.href = url
   a.download = filename
   document.body.appendChild(a)
   a.click()
   a.remove()
-  URL.revokeObjectURL(url)
 }
 
 async function download() {
@@ -719,9 +727,12 @@ async function download() {
           artifactIndex: payload.artifactRef?.artifactIndex,
         }))
       if (!targetUrl) throw new Error('image unavailable')
-      const resp = await fetch(targetUrl, { mode: 'cors' })
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-      saveBlob(await resp.blob(), filename)
+      await downloadCanvasImage(targetUrl, filename, {
+        origin: window.location.origin,
+        fetchImage: (url) => fetch(url, { mode: 'cors' }),
+        saveUrl,
+        saveBlob,
+      })
       return
     }
     // 网页产物跨域无法抓取正文，仅对严格绝对 http(s) URL 存一个可回放的 .url 快捷方式（阻断相对路径、// 与 UNC NTLM 泄露）。
