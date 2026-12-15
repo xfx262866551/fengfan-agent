@@ -181,7 +181,7 @@ var versionedSQLiteColumns = map[string][]string{
 // 生产上线审计 新增 000097_prod_audit_schema_fixes、P2 扩容新增 000098_p2_scale_log_indexes、P2-05 新增 000099_p2_log_monthly_partitions → 升到 99。
 // P3-03 新增 000100_p3_transactional_outbox → 升到 100。
 // P3-04 新增 000101_p3_tenant_rls_metadata → 升到 101。
-const expectedSQLiteMigrationVersion = 101
+const expectedSQLiteMigrationVersion = 103
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
@@ -692,7 +692,7 @@ func TestSQLiteSessionKindBackfillAndRollback(t *testing.T) {
 		_, err := db.Exec("INSERT INTO sessions (id, tenant_id, agent_config) VALUES (?, 1, ?)", fmt.Sprint(i), config)
 		require.NoError(t, err)
 	}
-	chdirAndRestore(t, repoRoot)
+	chdirAndRestore(t, copySQLiteMigrationsThrough(t, repoRoot, 39))
 	require.NoError(t, RunMigrationsWithOptions("sqlite3://unused", MigrationOptions{SQLiteDBPath: dbPath}))
 	for i := range configs {
 		var kind string

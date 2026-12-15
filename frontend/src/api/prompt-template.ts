@@ -28,6 +28,7 @@ export interface PromptTemplate {
   sort_order: number
   enabled: boolean
   editable?: boolean
+  current_version?: number
   created_by_user_id: string
   created_at: string
   updated_at: string
@@ -49,6 +50,39 @@ export interface PromptTemplateInput {
   body: string
   sort_order?: number
   enabled?: boolean
+}
+
+export interface UpdatePromptTemplatePayload extends Partial<PromptTemplateInput> {
+  expected_version?: number
+}
+
+export interface PromptTemplateVersion {
+  id: string
+  template_id: string
+  version: number
+  title: string
+  group_name: string
+  body: string
+  variables: string[]
+  sort_order: number
+  enabled: boolean
+  actor_user_id: string
+  actor_name: string
+  created_at: string
+  operation: 'baseline' | 'create' | 'update' | 'rollback'
+  restored_from_version?: number | null
+}
+
+export interface PromptTemplateVersionListResponse {
+  success: boolean
+  data: {
+    template_id: string
+    current_version: number
+    can_rollback: boolean
+    has_more: boolean
+    next_before_version: number | null
+    versions: PromptTemplateVersion[]
+  }
 }
 
 export interface ScenarioCard {
@@ -108,11 +142,34 @@ export function createPromptTemplate(tenantId: number | string, input: PromptTem
 export function updatePromptTemplate(
   tenantId: number | string,
   id: string,
-  input: Partial<PromptTemplateInput>,
+  input: UpdatePromptTemplatePayload,
 ) {
   return put<{ success: boolean; data: PromptTemplate }>(
     `/api/v1/tenants/${tenantId}/prompt-templates/${id}`,
     input,
+  )
+}
+
+export function listPromptTemplateVersions(
+  tenantId: number | string,
+  templateId: string,
+  params?: { before_version?: number; limit?: number },
+) {
+  return get<PromptTemplateVersionListResponse>(
+    `/api/v1/tenants/${tenantId}/prompt-templates/${templateId}/versions`,
+    { params },
+  )
+}
+
+export function rollbackPromptTemplateVersion(
+  tenantId: number | string,
+  templateId: string,
+  version: number,
+  expectedVersion: number,
+) {
+  return post<{ success: boolean; data: PromptTemplate }>(
+    `/api/v1/tenants/${tenantId}/prompt-templates/${templateId}/versions/${version}/rollback`,
+    { expected_version: expectedVersion },
   )
 }
 

@@ -125,6 +125,8 @@ func TestPromptTemplateRoutePathTenantMatch(t *testing.T) {
 		path       string
 		wantStatus int
 	}{
+		{"cross-tenant template versions forbidden", "/api/v1/tenants/12/prompt-templates/tpl/versions", http.StatusForbidden},
+		{"invalid versions limit", "/api/v1/tenants/11/prompt-templates/tpl/versions?limit=abc", http.StatusBadRequest},
 		{"cross-tenant prompt-templates forbidden", "/api/v1/tenants/12/prompt-templates", http.StatusForbidden},
 		{"cross-tenant scenario-cards forbidden", "/api/v1/tenants/12/scenario-cards", http.StatusForbidden},
 		{"non-numeric tenant prompt-templates", "/api/v1/tenants/abc/prompt-templates", http.StatusBadRequest},
@@ -152,5 +154,18 @@ func TestPromptTemplateRoutePathTenantMatch(t *testing.T) {
 			require.NotNil(t, body.Error)
 			require.NotEmpty(t, body.Error.Message)
 		})
+	}
+
+	// Exercise production POST registration as well as GET; neither may bypass the tenant guard.
+	for _, tc := range []struct {
+		path   string
+		status int
+	}{
+		{"/api/v1/tenants/12/prompt-templates/tpl/versions/1/rollback", http.StatusForbidden},
+		{"/api/v1/tenants/11/prompt-templates/tpl/versions/invalid/rollback", http.StatusBadRequest},
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, tc.path, nil))
+		require.Equal(t, tc.status, w.Code, "body=%s", w.Body.String())
 	}
 }

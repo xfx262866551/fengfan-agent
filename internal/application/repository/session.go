@@ -35,6 +35,7 @@ func NewSessionRepository(db *gorm.DB) interfaces.SessionRepository {
 // insert cannot land between account deletion's session list and the user
 // row's soft-delete. A deleted owner returns errWebUserDeleted.
 func (r *sessionRepository) Create(ctx context.Context, session *types.Session) (*types.Session, error) {
+	session.ArchivedAt = nil
 	session.CreatedAt = time.Now().UTC()
 	session.UpdatedAt = time.Now().UTC()
 	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -120,11 +121,20 @@ func (r *sessionRepository) GetIMPlatform(
 
 // GetByTenantID retrieves normal sessions for a tenant
 func (r *sessionRepository) GetByTenantID(ctx context.Context, tenantID uint64, userID string) ([]*types.Session, error) {
+	return r.listByTenantID(ctx, tenantID, userID, false)
+}
+
+func (r *sessionRepository) GetAllByTenantID(ctx context.Context, tenantID uint64, userID string) ([]*types.Session, error) {
+	return r.listByTenantID(ctx, tenantID, userID, true)
+}
+
+func (r *sessionRepository) listByTenantID(ctx context.Context, tenantID uint64, userID string, lifecycle bool) ([]*types.Session, error) {
 	var sessions []*types.Session
-	err := applySessionUserScope(
-		r.db.WithContext(ctx).Where("tenant_id = ? AND kind = ''", tenantID),
-		userID,
-	).Order("updated_at DESC").Limit(500).Find(&sessions).Error
+	q := applySessionUserScope(r.db.WithContext(ctx).Where("tenant_id = ? AND kind = ''", tenantID), userID)
+	if !lifecycle {
+		q = q.Where("archived_at IS NULL").Limit(500)
+	}
+	err := q.Order("updated_at DESC").Find(&sessions).Error
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +150,7 @@ func (r *sessionRepository) GetPagedByTenantID(
 
 	// First query the total count
 	baseQ := applySessionUserScope(
-		r.db.WithContext(ctx).Model(&types.Session{}).Where("tenant_id = ? AND kind = ''", tenantID),
+		r.db.WithContext(ctx).Model(&types.Session{}).Where("tenant_id = ? AND kind = '' AND archived_at IS NULL", tenantID),
 		userID,
 	)
 	err := baseQ.Count(&total).Error
@@ -150,7 +160,7 @@ func (r *sessionRepository) GetPagedByTenantID(
 
 	// Then query the paginated data
 	err = applySessionUserScope(
-		r.db.WithContext(ctx).Where("tenant_id = ? AND kind = ''", tenantID),
+		r.db.WithContext(ctx).Where("tenant_id = ? AND kind = '' AND archived_at IS NULL", tenantID),
 		userID,
 	).
 		Order("updated_at DESC").
@@ -191,9 +201,23 @@ func (r *sessionRepository) QueryPaged(
 		orderClause = "s.updated_at DESC"
 	}
 
+	if !types.IsValidSessionArchiveFilter(q.Archived) {
+		return nil, 0, apperrors.NewBadRequestError("invalid archived filter")
+	}
+	if q.Archived == "true" {
+		orderClause = "s.archived_at DESC, s.updated_at DESC"
+	}
+
 	// Base filter shared by count and list queries.
 	applyBase := func(db *gorm.DB) *gorm.DB {
 		db = db.Where("s.tenant_id = ? AND s.deleted_at IS NULL", q.TenantID)
+		switch q.Archived {
+		case "true":
+			db = db.Where("s.archived_at IS NOT NULL")
+		case "all":
+		default:
+			db = db.Where("s.archived_at IS NULL")
+		}
 		switch q.Kind {
 		case types.SessionKindAll:
 			// Unified history for the office shell / assistant panel / personal

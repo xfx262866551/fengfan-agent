@@ -580,7 +580,7 @@
                 <AnswerFeedbackButton v-if="!embeddedMode" :question="userQuery"
                   :message-id="answerFeedbackMessageId" :session-id="sessionId" />
                 <!-- 任务79/A69⑤：画布入口，画布关闭时即重开入口。 -->
-                <t-button size="small" variant="outline" shape="round" @click.stop="handleViewInCanvas(event)"
+                <t-button v-if="!embeddedMode" size="small" variant="outline" shape="round" @click.stop="handleViewInCanvas(event)"
                   :title="$t('chat.canvas.viewInCanvas')" :aria-label="$t('chat.canvas.viewInCanvas')">
                   <ChatActionIcon name="view-column" />
                 </t-button>

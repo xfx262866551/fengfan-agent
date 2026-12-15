@@ -26,6 +26,12 @@ func (s *sessionService) KnowledgeQA(
 	req *types.QARequest,
 	eventBus *event.EventBus,
 ) error {
+	archiveCtx, releaseArchive, archiveErr := s.holdArchiveSend(ctx, req)
+	if archiveErr != nil {
+		return archiveErr
+	}
+	defer releaseArchive()
+	ctx = archiveCtx
 	webSearchEnabled := resolveWebSearchEnabled(req)
 	// PROD-P0-03: Enforce Stage 1c input/output guardrails centrally on normal KnowledgeQA
 	// (protects Web normal chat, public Embed widgets, IM KnowledgeQA, and MCP KnowledgeQA).
@@ -43,26 +49,6 @@ func (s *sessionService) KnowledgeQA(
 		req.Query,
 		webSearchEnabled,
 	)
-	// IM/MCP call KnowledgeQA without executeQA's send-side lease, so hold one
-	// for the pipeline. HTTP send already took it before persisting the turn
-	// and says so on the request; taking a second would double every rewind
-	// check and lease round trip on the hot send path.
-	if !req.TurnLeaseHeld {
-		if err := s.RejectSendIfRewinding(ctx, req.Session.ID); err != nil {
-			return err
-		}
-		configID := ""
-		if req.CustomAgent != nil {
-			configID = req.CustomAgent.Config.SandboxConfigID
-		}
-		turnCtx, releaseTurn, holdErr := s.holdSandboxTurn(ctx, req.Session.ID, configID)
-		if holdErr != nil {
-			return holdErr
-		}
-		defer releaseTurn()
-		ctx = turnCtx
-	}
-
 	if answer := fengfanReply(req); answer != "" {
 		return emitFengfanReply(ctx, eventBus, req, answer, false)
 	}

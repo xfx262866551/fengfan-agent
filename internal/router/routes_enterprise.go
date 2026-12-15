@@ -288,6 +288,8 @@ func RegisterEnterpriseRoutes(
 		// 与父组的 :id 撞名，gin 取值时拿到的是租户号（实测 DeleteCard 收到 id="1"）。
 		templates.PUT("/:template_id", g.Viewer(), h.PromptTemplates.UpdatePromptTemplate)
 		templates.DELETE("/:template_id", g.Viewer(), h.PromptTemplates.DeletePromptTemplate)
+		templates.GET("/:template_id/versions", g.Viewer(), h.PromptTemplates.ListPromptTemplateVersions)
+		templates.POST("/:template_id/versions/:version/rollback", g.Viewer(), h.PromptTemplates.RollbackPromptTemplate)
 
 		cards := tenants.Group("/scenario-cards", g.PathTenantMatch())
 		// 首页读：任何登录员工都要能拿到自己生效的那套卡（含 default 回退信号）。

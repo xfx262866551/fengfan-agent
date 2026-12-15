@@ -527,6 +527,10 @@ func (h *Handler) SteerMessage(c *gin.Context) {
 		return
 	}
 
+	if session.ArchivedAt != nil {
+		_ = c.Error(errors.ErrSessionArchived)
+		return
+	}
 	if session.Kind == types.SessionKindAutomation {
 		_ = c.Error(errors.NewForbiddenError("automation conversations do not accept manual messages"))
 		return
@@ -666,6 +670,11 @@ func (h *Handler) PromoteSteerMessage(c *gin.Context) {
 
 	if session.Kind == types.SessionKindAutomation {
 		_ = c.Error(errors.NewForbiddenError("automation conversations do not accept manual messages"))
+		return
+	}
+
+	if session.ArchivedAt != nil {
+		_ = c.Error(errors.ErrSessionArchived)
 		return
 	}
 

@@ -46,6 +46,9 @@
       v-if="!titleEditing && workspaceLabel"
       class="chat-header__workspace"
     >{{ workspaceLabel }}</span>
+    <span v-if="isArchived" class="chat-header__automation" :title="t('menu.archivedBannerDesc')">
+      {{ t('menu.archivedBannerTitle') }}
+    </span>
     <t-popup
       v-if="!titleEditing"
       v-model:visible="menuVisible"
@@ -84,6 +87,10 @@
             <button type="button" class="card-menu-item" @click="onMenuAction('copyMarkdown')">
               <t-icon class="icon" name="file-copy" />
               <span>{{ t('chatHeader.copyMarkdown') }}</span>
+            </button>
+            <button type="button" class="card-menu-item" @click="toggleArchive">
+              <t-icon class="icon" name="folder" />
+              <span>{{ t(isArchived ? 'menu.unarchive' : 'menu.archive') }}</span>
             </button>
             <button type="button" class="card-menu-item danger" @click="enterConfirmMode('delete')">
               <t-icon class="icon" name="delete" />
@@ -149,6 +156,9 @@ import { getAutomationBySession } from '@/api/automation'
 import { listAgentGrants, revokeAgentGrant, type AgentGrant } from '@/api/mcp-service'
 import {
   removeSession,
+  setSessionArchived,
+  isSessionArchiveBusy,
+  useSessionArchiveState,
   renameSession,
 } from './sessionMutations'
 import { normalizeSessionTitleDraft, SESSION_TITLE_MAX_LENGTH } from './sessionTitleEdit'
@@ -164,6 +174,7 @@ interface ChatHeaderSession {
   kind?: string
   tenant_id?: number | string
   is_pinned?: boolean
+  archived_at?: string | null
   host_workspace_dir?: string
 }
 
@@ -174,6 +185,22 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+const { isArchived } = useSessionArchiveState(() => props.session?.id, () => props.session?.archived_at)
+async function toggleArchive(): Promise<void> {
+  if (!props.session || busyAction.value) return
+  const archived = !isArchived.value
+  busyAction.value = 'archive'
+  try {
+    await setSessionArchived(props.session.id, archived)
+    menuVisible.value = false
+    MessagePlugin.success(t(archived ? 'menu.archiveSuccess' : 'menu.unarchiveSuccess'))
+  } catch (error) {
+    MessagePlugin.error(t(archived && isSessionArchiveBusy(error)
+      ? 'menu.archiveBusy' : archived ? 'menu.archiveFailed' : 'menu.unarchiveFailed'))
+  } finally {
+    busyAction.value = ''
+  }
+}
 const deploymentCapabilities = useDeploymentCapabilitiesStore()
 const busyAction = ref('')
 const menuVisible = ref(false)

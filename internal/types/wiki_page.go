@@ -196,8 +196,8 @@ type WikiPage struct {
 	// Knowledge base this page belongs to
 	KnowledgeBaseID string `json:"knowledge_base_id" gorm:"type:varchar(36);index"`
 	// URL-friendly slug for addressing, e.g. "entity/acme-corp", "concept/rag"
-	// Unique within a knowledge base
-	Slug string `json:"slug" gorm:"type:varchar(255);uniqueIndex:idx_kb_slug" extensions:"x-agent"`
+	// Active slugs are unique per KB; the partial index is managed by migrations.
+	Slug string `json:"slug" gorm:"type:varchar(255)" extensions:"x-agent"`
 	// Human-readable title
 	Title string `json:"title" gorm:"type:varchar(512)" extensions:"x-agent"`
 	// Page type: summary, entity, concept, index, synthesis, comparison

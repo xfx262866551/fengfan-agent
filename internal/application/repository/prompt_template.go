@@ -62,40 +62,20 @@ func (r *PromptTemplateRepository) Create(ctx context.Context, row *types.Prompt
 	now := time.Now().UTC()
 	row.CreatedAt = now
 	row.UpdatedAt = now
-	if err := r.db.WithContext(ctx).Create(row).Error; err != nil {
-		if isUniqueViolation(err) {
-			return ErrPromptTemplateDuplicateTitle
+	row.CurrentVersion = 1
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(row).Error; err != nil {
+			return err
 		}
-		return err
-	}
-	return nil
+		return tx.Create(promptTemplateSnapshot(row, row.CreatedByUserID, "create", nil)).Error
+	})
+	return mapPromptTemplateWriteError(err)
 }
 
 // Update 更新可变字段（标题/分组/正文/变量/排序/启用）。作用域与归属不在此处改：
 // 把公司模板改成个人模板会让全公司可见性瞬间改变，必须走「删了重建」。
 func (r *PromptTemplateRepository) Update(ctx context.Context, row *types.PromptTemplateEntity) error {
-	row.UpdatedAt = time.Now().UTC()
-	res := r.db.WithContext(ctx).Model(&types.PromptTemplateEntity{}).
-		Where("id = ? AND deleted_at IS NULL", row.ID).
-		Updates(map[string]interface{}{
-			"title":      row.Title,
-			"group_name": row.GroupName,
-			"body":       row.Body,
-			"variables":  row.Variables,
-			"sort_order": row.SortOrder,
-			"enabled":    row.Enabled,
-			"updated_at": row.UpdatedAt,
-		})
-	if res.Error != nil {
-		if isUniqueViolation(res.Error) {
-			return ErrPromptTemplateDuplicateTitle
-		}
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrPromptTemplateNotFound
-	}
-	return nil
+	return r.UpdateVersion(ctx, row, row.CurrentVersion, "", "update", nil)
 }
 
 // SoftDelete 软删一条模板。

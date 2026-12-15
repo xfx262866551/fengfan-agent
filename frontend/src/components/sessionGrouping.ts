@@ -19,6 +19,7 @@ export interface SessionForGrouping {
   kind?: '' | 'assistant'
   title?: string
   is_pinned?: boolean
+  archived_at?: string | null
   created_at?: string
   updated_at?: string
   im_platform?: string

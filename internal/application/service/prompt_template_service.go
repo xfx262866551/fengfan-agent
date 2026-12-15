@@ -29,6 +29,10 @@ const (
 type promptTemplateStore interface {
 	Create(ctx context.Context, row *types.PromptTemplateEntity) error
 	Update(ctx context.Context, row *types.PromptTemplateEntity) error
+	UpdateVersion(ctx context.Context, row *types.PromptTemplateEntity, expected int,
+		actor, operation string, restored *int) error
+	GetVersion(ctx context.Context, templateID string, version int) (*types.PromptTemplateVersionEntity, error)
+	ListVersions(ctx context.Context, templateID string, before, limit int) ([]*types.PromptTemplateVersionEntity, error)
 	SoftDelete(ctx context.Context, id string) error
 	GetByID(ctx context.Context, id string) (*types.PromptTemplateEntity, error)
 	ListVisible(
@@ -148,11 +152,12 @@ type PromptTemplateInput struct {
 // PromptTemplateUpdateInput 是更新模板的入参：指针字段区分「未传」与「显式置空/置零」，
 // 从而支持清空 group_name 或将 sort_order 重置为 0。
 type PromptTemplateUpdateInput struct {
-	Title     *string `json:"title"`
-	GroupName *string `json:"group_name"`
-	Body      *string `json:"body"`
-	SortOrder *int    `json:"sort_order"`
-	Enabled   *bool   `json:"enabled"`
+	ExpectedVersion *int    `json:"expected_version"`
+	Title           *string `json:"title"`
+	GroupName       *string `json:"group_name"`
+	Body            *string `json:"body"`
+	SortOrder       *int    `json:"sort_order"`
+	Enabled         *bool   `json:"enabled"`
 }
 
 // ScenarioCardInput 是创建场景卡的入参。
@@ -193,6 +198,9 @@ type PromptTemplateManageResult struct {
 }
 
 func mapPromptTemplateRepoErr(err error) error {
+	if errors.Is(err, repository.ErrPromptTemplateVersionConflict) {
+		return werrors.NewConflictError("模板版本已更新，请刷新后重试")
+	}
 	if errors.Is(err, repository.ErrPromptTemplateDuplicateTitle) {
 		return werrors.NewConflictError("同级下已存在同名模板")
 	}
@@ -307,6 +315,7 @@ func (s *PromptTemplateService) Create(
 		GroupName:       groupName,
 		Body:            body,
 		Variables:       EncodePromptTemplateVariables(ExtractPromptTemplateVariables(body)),
+		CurrentVersion:  1,
 		SortOrder:       sortOrder,
 		Enabled:         true,
 		CreatedByUserID: caller.UserID,
@@ -372,6 +381,17 @@ func (s *PromptTemplateService) Update(
 	if err != nil {
 		return nil, err
 	}
+	copyRow := *row
+	row = &copyRow
+	expected := row.CurrentVersion
+	if in.ExpectedVersion != nil {
+		if *in.ExpectedVersion <= 0 {
+			return nil, werrors.NewBadRequestError("expected_version 必须是正整数")
+		}
+		if *in.ExpectedVersion != expected {
+			return nil, mapPromptTemplateRepoErr(repository.ErrPromptTemplateVersionConflict)
+		}
+	}
 	if in.Title != nil {
 		title := strings.TrimSpace(*in.Title)
 		if title == "" {
@@ -406,7 +426,8 @@ func (s *PromptTemplateService) Update(
 	if in.Enabled != nil {
 		row.Enabled = *in.Enabled
 	}
-	if err := s.repo.Update(ctx, row); err != nil {
+	row.Variables = EncodePromptTemplateVariables(ExtractPromptTemplateVariables(row.Body))
+	if err := s.repo.UpdateVersion(ctx, row, expected, caller.UserID, "update", nil); err != nil {
 		return nil, mapPromptTemplateRepoErr(err)
 	}
 	return row, nil

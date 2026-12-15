@@ -371,6 +371,7 @@ func parseWikiCategoryPath(raw string) []string {
 // @Param        page   body  types.WikiPage  true  "Wiki page data"
 // @Success      201  {object}  types.WikiPage
 // @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure      409  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @Router       /knowledgebase/{kb_id}/wiki/pages [post]
 func (h *WikiPageHandler) CreatePage(c *gin.Context) {
@@ -402,7 +403,11 @@ func (h *WikiPageHandler) CreatePage(c *gin.Context) {
 	ctx := types.WithWikiEditSource(c.Request.Context(), types.WikiEditSourceUser)
 	created, err := h.wikiService.CreatePage(ctx, &page)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		if stderrors.Is(err, repository.ErrWikiPageSlugConflict) {
+			c.JSON(http.StatusConflict, gin.H{"error": "Wiki page slug already exists"})
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		}
 		return
 	}
 

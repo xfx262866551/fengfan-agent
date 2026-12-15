@@ -1,11 +1,47 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { createI18n } from 'vue-i18n'
 
 import {
   EMBED_MESSAGES,
   normalizeEmbedLocale,
   SUPPORTED_LOCALES,
 } from './embed.ts'
+import { LOCALE_BUNDLES, getLocaleValueAtPath } from './localeKeyAudit.ts'
+
+/**
+ * E13: keys rendered by shared chat components (AgentStreamDisplay, SearchResults)
+ * inside the embed page. Each embed locale must carry its own translation, identical
+ * to the main-app authoritative wording (ko-KR / ru-RU are patched over en-US, so a
+ * missing patch would silently fall back to English).
+ */
+const EMBED_SHARED_KEYS = [
+  'chat.canvas.viewInCanvas',
+  'chat.canvas.defaultTitle',
+  'agent.contextCompacted',
+  'agent.contextCompactedSummary',
+  'agent.contextCompactedDegraded',
+  'agentStream.pageAccess.viewed',
+  'agentStream.collaboration.waiting',
+  'agentStream.collaboration.status.waiting',
+  'agentStream.attachmentTarget.list',
+  'agentStream.attachmentTarget.file',
+  'agentStream.attachmentTarget.images',
+  'agentStream.attachmentTarget.imagesUnnamed',
+  'agentStream.attachmentTarget.image',
+  'agentStream.attachmentTarget.imageUnnamed',
+  'agenticRag.correctiveHopBadge',
+] as const
+
+const SAMPLE_PARAMS = { before: 1200, after: 300, location: '/docs', name: 'a.pdf', n: 2 }
+
+function placeholders(value: string): string[] {
+  return [...value.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort()
+}
 
 const EXPECTED_CONVERSATION_TIME_KEYS = [
   'today',
@@ -168,4 +204,92 @@ test('normalizeEmbedLocale maps tags accurately with fallback to zh-CN', () => {
   assert.equal(normalizeEmbedLocale('ru'), 'ru-RU')
   assert.equal(normalizeEmbedLocale('unknown-locale'), 'zh-CN')
   assert.equal(normalizeEmbedLocale('   '), 'zh-CN')
+})
+
+test('E13: embed shared keys exist in every locale and match main-app authoritative wording', () => {
+  const failures: string[] = []
+  for (const locale of SUPPORTED_LOCALES) {
+    const embedBundle = EMBED_MESSAGES[locale]
+    const mainBundle = LOCALE_BUNDLES[locale]
+    for (const key of EMBED_SHARED_KEYS) {
+      const embedValue = getLocaleValueAtPath(embedBundle, key)
+      const mainValue = getLocaleValueAtPath(mainBundle, key)
+      if (typeof mainValue !== 'string' || !mainValue.trim()) {
+        failures.push(`${locale}: main-app locale lacks authoritative ${key}`)
+        continue
+      }
+      if (typeof embedValue !== 'string' || !embedValue.trim()) {
+        failures.push(`${locale}: embed missing ${key}`)
+        continue
+      }
+      if (embedValue !== mainValue) {
+        failures.push(`${locale}: embed ${key}=${JSON.stringify(embedValue)} differs from main ${JSON.stringify(mainValue)}`)
+      }
+      if (placeholders(embedValue).join(',') !== placeholders(mainValue).join(',')) {
+        failures.push(`${locale}: placeholder mismatch for ${key}`)
+      }
+    }
+  }
+  assert.deepEqual(failures, [], failures.join('\n'))
+})
+
+test('E13: non-English embed locales do not fall back to English for shared keys', () => {
+  const en = EMBED_MESSAGES['en-US']
+  const failures: string[] = []
+  for (const locale of SUPPORTED_LOCALES) {
+    if (locale === 'en-US') continue
+    for (const key of EMBED_SHARED_KEYS) {
+      const value = getLocaleValueAtPath(EMBED_MESSAGES[locale], key)
+      const enValue = getLocaleValueAtPath(en, key)
+      // Pure-placeholder strings like "{before} → {after} tokens" may legitimately coincide;
+      // compare against the main app to tell real localisation from English leakage.
+      const mainEn = getLocaleValueAtPath(LOCALE_BUNDLES['en-US'], key)
+      const mainLocal = getLocaleValueAtPath(LOCALE_BUNDLES[locale], key)
+      if (value === enValue && mainLocal !== mainEn) {
+        failures.push(`${locale}: ${key} falls back to English ${JSON.stringify(value)}`)
+      }
+    }
+  }
+  assert.deepEqual(failures, [], failures.join('\n'))
+})
+
+test('E13: vue-i18n t() resolves shared keys in every embed locale without returning the raw key', () => {
+  const missingWarnings: string[] = []
+  const i18n = createI18n({
+    legacy: false,
+    locale: 'zh-CN',
+    // No fallback: a key missing from the active locale must surface as the raw key.
+    fallbackLocale: false,
+    warnHtmlMessage: false,
+    missingWarn: false,
+    fallbackWarn: false,
+    missing: (locale, key) => {
+      missingWarnings.push(`${locale}: ${key}`)
+    },
+    messages: EMBED_MESSAGES,
+  })
+  const failures: string[] = []
+  for (const locale of SUPPORTED_LOCALES) {
+    i18n.global.locale.value = locale
+    for (const key of EMBED_SHARED_KEYS) {
+      const rendered = i18n.global.t(key, SAMPLE_PARAMS)
+      if (!rendered || rendered === key || !rendered.trim()) {
+        failures.push(`${locale}: t('${key}') returned ${JSON.stringify(rendered)}`)
+      } else if (/\{\w+\}/.test(rendered)) {
+        failures.push(`${locale}: t('${key}') left unresolved placeholder ${JSON.stringify(rendered)}`)
+      }
+    }
+  }
+  assert.deepEqual(failures, [], failures.join('\n'))
+  assert.deepEqual(missingWarnings, [], missingWarnings.join('\n'))
+})
+
+test('E13: embed page hides the host-less canvas button in AgentStreamDisplay', () => {
+  const srcRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const vue = readFileSync(join(srcRoot, 'views/chat/components/AgentStreamDisplay.vue'), 'utf8')
+  const buttons = [...vue.matchAll(/<t-button\b[^>]*handleViewInCanvas\(event\)[^>]*>/g)].map((m) => m[0])
+  assert.ok(buttons.length > 0, 'canvas button with handleViewInCanvas(event) not found')
+  for (const tag of buttons) {
+    assert.ok(tag.includes('v-if="!embeddedMode"'), `canvas button must be hidden in embedded mode: ${tag}`)
+  }
 })

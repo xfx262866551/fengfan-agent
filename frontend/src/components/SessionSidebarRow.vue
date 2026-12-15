@@ -92,7 +92,7 @@ interface SessionMenuOption {
 type MenuMode = 'menu' | 'clear' | 'delete'
 
 const props = defineProps<{
-  item: { id: string; path: string; title: string; is_pinned?: boolean; user_id?: string; parent_session_id?: string }
+  item: { id: string; path: string; title: string; archived_at?: string | null; is_pinned?: boolean; user_id?: string; parent_session_id?: string }
   batchMode: boolean
   activePath: string
   selectedIds: string[]

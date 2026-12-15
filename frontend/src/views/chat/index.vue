@@ -10,7 +10,7 @@
         '--references-panel-width': `${referencesPanelWidth}px`,
     }">
         <div v-if="!embeddedMode" class="chat-topbar">
-            <ChatHeader :session="currentSession" />
+            <ChatHeader :session="headerSession" />
             <!-- 任务79/A69①②⑤：画布开关（关闭时显示）。打开画布同时收起
                  沙箱面板——两者都贴右侧，避免互相遮挡。 -->
             <div class="chat-header-toggles">
@@ -210,7 +210,7 @@
                         @stop-generation="handleStopGeneration"
                         @stop-confirmed="handleStopConfirmed"
                         @stop-failed="handleStopFailed" :isReplying="isReplying" :composer-locked="composerLocked" :sessionId="session_id"
-                        :assistantMessageId="currentAssistantMessageId" :embeddedMode="embeddedMode"
+                        :assistantMessageId="currentAssistantMessageId" :embeddedMode="embeddedMode" :archived-at="archivedAt"
                         :default-model-id="defaultModelId"
                         :queuedSteers="steerQueue.filter(item => item.delivery === 'after')" :canSteer="isAgentStreamSession()">
                         <template v-if="$slots['composer-chips']" #chips>
@@ -307,6 +307,7 @@ import { historyHasMoreAfterAttempt } from '@/utils/historyPagination';
 import ChatHeader from '@/components/ChatHeader.vue';
 import {
     notifySessionMutation,
+    useSessionArchiveState,
     SESSION_MUTATION_EVENT,
 } from '@/components/sessionMutations';
 import {
@@ -419,6 +420,16 @@ const router = useRouter();
 const session_id = ref(props.session_id || route.params.chatid);
 watch(session_id, () => childTabs.reset(), { flush: 'sync' });
 const currentSession = ref(null);
+const { archivedAt, isArchived, loading: archiveLoading, waitUntilReady: waitForArchiveState } =
+    useSessionArchiveState(() => String(session_id.value || ''));
+// Derive the header state rather than reloading/hydrating LastRequestState on mutations.
+const headerSession = computed(() => currentSession.value
+    ? { ...currentSession.value, archived_at: archivedAt.value } : null);
+function blockArchivedSend() {
+    if (!isArchived.value) return false;
+    MessagePlugin.warning(t('menu.archivedSendBlocked'));
+    return true;
+}
 // A session ID can be revisited while requests from its previous visit are still pending.
 let chatLoadVersion = 0;
 const isAutomationSession = computed(() => currentSession.value?.kind === 'automation');
@@ -639,7 +650,8 @@ const composerApprovals = computed(() =>
 )
 
 const composerLocked = computed(() =>
-    isAutomationSession.value || (rewindInFlight.value && String(session_id.value || '') === rewindLockSessionId.value)
+    isArchived.value || archiveLoading.value || isAutomationSession.value
+        || (rewindInFlight.value && String(session_id.value || '') === rewindLockSessionId.value)
 )
 
 function stashForkLanding(sessionId, text) {
@@ -1431,6 +1443,7 @@ const findSteerQueueItem = (steerId) =>
 
 // Enter queues a follow-up; an explicit inject appears in the transcript immediately.
 const handleSteerMsg = async (value, mentionedItems = [], delivery = 'after', retryId = '') => {
+    if (blockArchivedSend()) return;
     if (composerLocked.value) return
     if (!session_id.value || !value?.trim()) return;
     if (!isReplying.value && !retryId) {
@@ -1520,6 +1533,7 @@ const handleRetrySteer = async (steerId) => {
 };
 
 const handlePromoteSteer = async (steerId) => {
+    if (blockArchivedSend() || composerLocked.value) return;
     if (!session_id.value || !steerId) return;
     const item = findSteerQueueItem(steerId) || steerQueue.value.find((entry) => entry.client_id === steerId);
     if (!item || item.delivery === 'inject') return;
@@ -1705,6 +1719,9 @@ const attachSteerFollowUp = async (completedAssistantId) => {
 };
 
 const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = [], attachmentFiles = [], options = {}) => {
+    const archiveSessionId = session_id.value;
+    await waitForArchiveState();
+    if (archiveSessionId !== session_id.value || blockArchivedSend()) return;
     if (!props.embeddedMode && !currentSession.value) {
         const version = chatLoadVersion;
         await loadSessionAndHydrate(session_id.value);

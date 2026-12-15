@@ -65,6 +65,16 @@
 
     <div class="assistant-panel__body">
       <div v-if="showHistory" class="assistant-history">
+        <div class="assistant-history__archive-tabs" role="tablist">
+          <t-button role="tab" :aria-selected="!historyArchived" size="small"
+            :variant="historyArchived ? 'text' : 'outline'" @click="switchHistoryArchive(false)">
+            {{ t('menu.activeTab') }}
+          </t-button>
+          <t-button role="tab" :aria-selected="historyArchived" size="small"
+            :variant="historyArchived ? 'outline' : 'text'" @click="switchHistoryArchive(true)">
+            {{ t('menu.archivedTab') }}
+          </t-button>
+        </div>
         <!-- 任务191/A102（决策 3）：会话历史搜索。 -->
         <t-input
           v-model="historyKeyword"
@@ -116,6 +126,13 @@
                 <t-icon name="download" size="16px" />
               </button>
             </t-dropdown>
+            <t-tooltip :content="t(historyArchived ? 'menu.unarchive' : 'menu.archive')">
+              <button type="button" class="assistant-panel__action"
+                :aria-label="t(historyArchived ? 'menu.unarchive' : 'menu.archive')"
+                :disabled="Boolean(archiving)" @click="toggleHistoryArchive(session)">
+                <t-icon name="folder" size="16px" />
+              </button>
+            </t-tooltip>
             <t-tooltip :content="t('common.delete')">
               <button type="button" class="assistant-panel__action" :aria-label="t('common.delete')"
                 :disabled="deleting === session.id" @click="confirmDelete(session.id)">
@@ -126,7 +143,7 @@
         </div>
         <p v-if="historyError" role="alert">{{ t('assistant.historyFailed') }}</p>
         <p v-else-if="!historyLoading && !history.length" class="assistant-history__empty">
-          {{ t('assistant.historyEmpty') }}
+          {{ t(historyArchived ? 'menu.noArchivedSessions' : 'assistant.historyEmpty') }}
         </p>
         <p v-else-if="historySearching && !historyGroups.length" class="assistant-history__empty">
           {{ t('assistant.searchEmpty') }}
@@ -321,7 +338,11 @@ import {
   useAssistantStore,
   type AssistantOpenRequest,
 } from '@/stores/assistant'
-import { removeSession, SESSION_MUTATION_EVENT, type SessionMutationDetail } from '@/components/sessionMutations'
+import {
+  removeSession, SESSION_MUTATION_EVENT, type SessionMutationDetail,
+  SESSION_ARCHIVE_CHANGED_EVENT, type SessionArchiveChangedDetail,
+  setSessionArchived, isSessionArchiveBusy,
+} from '@/components/sessionMutations'
 import type { PageContextPayload } from '@/api/chat/streame'
 
 const { t, te, locale } = useI18n()
@@ -728,6 +749,27 @@ watch(() => [assistant.visible, assistant.pendingRequest] as const, ([visible, r
 const showHistory = ref(false)
 const selectConversationTab = (id: string) => { showHistory.value = false; childTabs.select(id) }
 const history = ref<SessionSummary[]>([])
+const historyArchived = ref(false)
+const archiving = ref('')
+function switchHistoryArchive(archived: boolean) {
+  if (historyArchived.value === archived) return
+  historyArchived.value = archived
+  void loadHistory(true)
+}
+async function toggleHistoryArchive(session: { id: string }) {
+  if (archiving.value) return
+  const archived = !historyArchived.value
+  archiving.value = session.id
+  try {
+    await setSessionArchived(session.id, archived)
+    MessagePlugin.success(t(archived ? 'menu.archiveSuccess' : 'menu.unarchiveSuccess'))
+  } catch (error) {
+    MessagePlugin.error(t(archived && isSessionArchiveBusy(error)
+      ? 'menu.archiveBusy' : archived ? 'menu.archiveFailed' : 'menu.unarchiveFailed'))
+  } finally {
+    archiving.value = ''
+  }
+}
 const historyPage = ref(0)
 const historyTotal = ref(0)
 const historyLoading = ref(false)
@@ -889,7 +931,9 @@ async function loadHistory(reset = false, keyword?: string) {
   historyError.value = false
   try {
     const res: any = await getSessionsList(
-      historyPage.value + 1, 20, undefined, 'all', { keyword: activeKeyword },
+      historyPage.value + 1, 20, undefined, 'all', {
+        keyword: activeKeyword, archived: historyArchived.value ? 'true' : 'false',
+      },
     )
     if (generation !== historyGeneration || owner !== conversationOwner.value) return
     if (!res?.success) throw new Error('session list failed')
@@ -1029,17 +1073,27 @@ watch(conversationOwner, () => {
   completedOnboardingStepKeys.value = []
 })
 
+const handleSessionArchiveChanged = (event: Event) => {
+  const detail = (event as CustomEvent<SessionArchiveChangedDetail>).detail
+  if (!detail?.sessionId) return
+  // The open ChatView stays mounted; InputField consumes the same archive event.
+  history.value = history.value.filter(session => session.id !== detail.sessionId)
+  if (showHistory.value) void loadHistory(true)
+  else ++historyGeneration
+}
 const handleSessionMutation = (event: Event) => {
   const detail = (event as CustomEvent<SessionMutationDetail>).detail
   if (detail?.removed && detail.sessionId === assistant.sessionId) startNewConversation()
 }
 onMounted(() => {
   window.addEventListener(SESSION_MUTATION_EVENT, handleSessionMutation)
+  window.addEventListener(SESSION_ARCHIVE_CHANGED_EVENT, handleSessionArchiveChanged)
   window.addEventListener(OPEN_ONBOARDING_EVENT, handleOpenOnboardingDialogue)
   window.addEventListener('resize', onViewportResize)
 })
 onUnmounted(() => {
   window.removeEventListener(SESSION_MUTATION_EVENT, handleSessionMutation)
+  window.removeEventListener(SESSION_ARCHIVE_CHANGED_EVENT, handleSessionArchiveChanged)
   window.removeEventListener(OPEN_ONBOARDING_EVENT, handleOpenOnboardingDialogue)
   window.removeEventListener('resize', onViewportResize)
   if (typeof document !== 'undefined') {

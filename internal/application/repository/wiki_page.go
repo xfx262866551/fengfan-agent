@@ -13,6 +13,8 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/lib/pq"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -25,6 +27,10 @@ var ErrWikiIssueNotFound = errors.New("wiki issue not found")
 
 // ErrWikiPageConflict is returned when an optimistic lock conflict is detected
 var ErrWikiPageConflict = errors.New("wiki page version conflict")
+
+// ErrWikiPageSlugConflict means an active page already occupies the slug in this KB.
+// It is deliberately distinct from optimistic version conflicts.
+var ErrWikiPageSlugConflict = errors.New("wiki page slug conflict")
 
 // wikiPageRepository implements the WikiPageRepository interface
 type wikiPageRepository struct {
@@ -120,8 +126,64 @@ func (r *wikiPageRepository) Create(ctx context.Context, page *types.WikiPage) e
 		if err != nil {
 			return err
 		}
-		return tx.Create(page).Error
+		return classifyWikiPageCreateError(tx.Create(page).Error)
 	})
+}
+
+// classifyWikiPageCreateError only translates unique violations that identify
+// the slug key. In particular, duplicate IDs, locks and transport errors retain
+// their original identity. Preserve the database error as well as the sentinel.
+func classifyWikiPageCreateError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var pgErr *pgconn.PgError
+	var pqErr *pq.Error
+	slugConflict := false
+	switch {
+	case errors.As(err, &pgErr):
+		slugConflict = pgErr.Code == "23505" && wikiPageSlugKey(pgErr.TableName, pgErr.ConstraintName, pgErr.ColumnName, pgErr.Detail)
+	case errors.As(err, &pqErr):
+		slugConflict = pqErr.Code == "23505" && wikiPageSlugKey(pqErr.Table, pqErr.Constraint, pqErr.Column, pqErr.Detail)
+	default:
+		// SQLite reports the exact qualified columns, not the index name.
+		// Match the entire key, never an arbitrary mention of "slug".
+		for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+			message := strings.ToLower(cause.Error())
+			const prefix = "unique constraint failed: "
+			if !strings.HasPrefix(message, prefix) {
+				continue
+			}
+			key := strings.ReplaceAll(strings.TrimPrefix(message, prefix), " ", "")
+			slugConflict = key == "wiki_pages.slug" || key == "wiki_pages.knowledge_base_id,wiki_pages.slug"
+			break
+		}
+	}
+	if slugConflict {
+		return fmt.Errorf("%w: %w", ErrWikiPageSlugConflict, err)
+	}
+	return err
+}
+
+var wikiSlugConstraintPattern = regexp.MustCompile(`(^|_)slug(_|$)`)
+var wikiPGKeyColumnsPattern = regexp.MustCompile(`(?i)key\s*\(([^)]+)\)\s*=`)
+
+func wikiPageSlugKey(table, constraint, column, detail string) bool {
+	if table != "" && table != "wiki_pages" {
+		return false
+	}
+	if column == "slug" || constraint == "idx_wiki_pages_kb_slug" || constraint == "idx_kb_slug" ||
+		wikiSlugConstraintPattern.MatchString(constraint) {
+		return true
+	}
+	if match := wikiPGKeyColumnsPattern.FindStringSubmatch(detail); len(match) == 2 {
+		for _, col := range strings.Split(match[1], ",") {
+			if strings.Trim(strings.TrimSpace(col), `"`) == "slug" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Update updates an existing wiki page record with optimistic locking.

@@ -300,6 +300,9 @@ func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestCo
 		logger.Errorf(ctx, "Failed to get session, session ID: %s, error: %v", sessionID, err)
 		return nil, nil, errors.NewNotFoundError("Session not found")
 	}
+	if session.ArchivedAt != nil {
+		return nil, nil, errors.ErrSessionArchived
+	}
 	if session.Kind == types.SessionKindAutomation {
 		return nil, nil, errors.NewForbiddenError("automation conversations do not accept manual messages")
 	}
@@ -1531,7 +1534,9 @@ func (h *Handler) holdQATurn(ctx context.Context, reqCtx *qaRequestContext) (con
 	}
 	if err != nil {
 		if reqCtx.c != nil && !reqCtx.skipSSE {
-			if stderrors.Is(err, sandbox.ErrSessionRewindLocked) || stderrors.Is(err, sandbox.ErrSessionTurnActive) {
+			if stderrors.Is(err, errors.ErrSessionArchived) {
+				_ = reqCtx.c.Error(errors.ErrSessionArchived)
+			} else if stderrors.Is(err, sandbox.ErrSessionRewindLocked) || stderrors.Is(err, sandbox.ErrSessionTurnActive) {
 				_ = reqCtx.c.Error(errors.NewConflictError("session rewind is in progress"))
 			} else {
 				_ = reqCtx.c.Error(errors.NewInternalServerError(err.Error()))
@@ -1617,15 +1622,6 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 		}
 	}()
 
-	// Persist the input-bar state used for this request so reopening the
-	// session can rehydrate agent / model / KB / web-search / MCP selections.
-	// This is a pure UI memo (no behavioural effect) and runs in a goroutine
-	// to avoid adding a DB round-trip to TTFB. Use WithoutCancel so a fast
-	// client disconnect doesn't drop the write.
-	if reqCtx.resume == nil {
-		go h.persistLastRequestState(ctx, reqCtx, mode)
-	}
-
 	if mode == qaModeAgent {
 		if err := h.rejectIfOtherAgentRunLive(ctx, reqCtx); err != nil {
 			if reqCtx.c != nil && !reqCtx.skipSSE {
@@ -1657,6 +1653,15 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 	// setupSSEStream clones reqCtx.ctx. The turn's admission members have to
 	// be on that context or a detached tool call waits on its own hold.
 	reqCtx.ctx = ctx
+
+	// Persist the input-bar state used for this request so reopening the
+	// session can rehydrate agent / model / KB / web-search / MCP selections.
+	// This is a pure UI memo (no behavioural effect) and runs in a goroutine
+	// to avoid adding a DB round-trip to TTFB. Use WithoutCancel so a fast
+	// client disconnect doesn't drop the write.
+	if reqCtx.resume == nil {
+		go h.persistLastRequestState(ctx, reqCtx, mode)
+	}
 
 	// Agent mode: emit agent query event before message creation
 	if mode == qaModeAgent {

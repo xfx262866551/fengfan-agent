@@ -160,3 +160,19 @@ type SessionRepository interface {
 	// ListStaleForkSnapshotLeases returns leases older than olderThan.
 	ListStaleForkSnapshotLeases(ctx context.Context, olderThan time.Time) ([]*types.ForkSnapshotLease, error)
 }
+
+// SessionArchiveService is the owner-scoped archive/restore mutation capability.
+type SessionArchiveService interface {
+	SetSessionArchived(ctx context.Context, id string, archived bool) (*types.Session, error)
+}
+
+// SessionArchiveRepository changes archive state without touching conversation resources.
+type SessionArchiveRepository interface {
+	SetArchived(ctx context.Context, tenantID uint64, userID, id string, archived bool) (*types.Session, error)
+}
+
+// SessionLifecycleRepository enumerates all ordinary sessions, including archives,
+// without the display list's cap. It is only for lifecycle cleanup.
+type SessionLifecycleRepository interface {
+	GetAllByTenantID(ctx context.Context, tenantID uint64, userID string) ([]*types.Session, error)
+}

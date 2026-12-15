@@ -177,8 +177,9 @@ type sessionService struct {
 	// forkSnapshots retires provider snapshots when a forked session is deleted
 	// before its sandbox is provisioned. Nil uses NewResolverForkSnapshotDeleter
 	// from sandboxResolver/sandboxMgr.
-	forkSnapshots ForkSnapshotDeleter
-	busyGate      *SessionBusyGate
+	forkSnapshots   ForkSnapshotDeleter
+	busyGate        *SessionBusyGate
+	archiveLiveRuns rewindLiveRunReader
 	// deletedSessionsHook releases collaboration state of deleted conversations.
 	deletedSessionsHook func(context.Context, uint64, string, []string)
 	// workspaceCleaner retires sessions on delete and removes a user-mode
@@ -255,6 +256,9 @@ func newSessionService(cfg *config.Config,
 	busyGate *SessionBusyGate,
 	backgroundWork *BackgroundWork,
 ) *sessionService {
+	if busyGate == nil {
+		busyGate = NewSessionBusyGate()
+	}
 	return &sessionService{
 		cfg:                   cfg,
 		sessionRepo:           sessionRepo,
@@ -350,6 +354,7 @@ func (s *sessionService) CreateSession(ctx context.Context, session *types.Sessi
 
 	// Owner type and source are server facts, never client input.
 	types.StampSessionOwnerSource(ctx, session)
+	session.ArchivedAt = nil
 
 	// Create session in repository
 	createdSession, err := s.sessionRepo.Create(ctx, session)
@@ -490,6 +495,9 @@ func (s *sessionService) ListSessions(
 ) (*types.PageResult, error) {
 	if query == nil {
 		query = &types.SessionListQuery{}
+	}
+	if !types.IsValidSessionArchiveFilter(query.Archived) {
+		return nil, apperrors.NewBadRequestError("invalid archived filter")
 	}
 	if !types.IsValidSessionKindFilter(query.Kind) {
 		return nil, apperrors.NewBadRequestError("invalid session kind")
@@ -847,7 +855,13 @@ func (s *sessionService) DeleteAllSessions(ctx context.Context) (deleteErr error
 	userID := sessionUserIDFromContext(ctx)
 	logger.Infof(ctx, "Deleting all sessions for tenant %d", tenantID)
 
-	sessions, err := s.sessionRepo.GetByTenantID(ctx, tenantID, userID)
+	var sessions []*types.Session
+	var err error
+	if lifecycle, ok := s.sessionRepo.(interfaces.SessionLifecycleRepository); ok {
+		sessions, err = lifecycle.GetAllByTenantID(ctx, tenantID, userID)
+	} else {
+		sessions, err = s.sessionRepo.GetByTenantID(ctx, tenantID, userID)
+	}
 	if err != nil {
 		// A failed list is not an empty list; do not delete any rows.
 		logger.Warnf(ctx, "Failed to list sessions for cleanup: %v", err)
@@ -1350,7 +1364,7 @@ func (s *sessionService) GenerateTitleAsync(
 // existed — a Redis blip on the lease script must not reject the user's
 // message, and rewind reads the same Redis to decide it is busy, so it
 // cannot silently proceed while this store is unreachable either.
-func (s *sessionService) holdSandboxTurn(
+func (s *sessionService) holdSandboxTurnLease(
 	ctx context.Context, sessionID, configID string,
 ) (context.Context, func(), error) {
 	noop := func() {}

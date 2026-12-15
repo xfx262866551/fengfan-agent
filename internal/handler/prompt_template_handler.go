@@ -60,6 +60,7 @@ func mapPromptTemplateError(c *gin.Context, err error) bool {
 // 前端拿到一个字符串还得再 JSON.parse 一次。这里解成真正的数组，
 // 让 / 面板的填空小窗可以直接 v-for。
 type promptTemplateResponse struct {
+	CurrentVersion     int      `json:"current_version"`
 	ID                 string   `json:"id"`
 	TenantID           uint64   `json:"tenant_id"`
 	Scope              string   `json:"scope"`
@@ -84,6 +85,7 @@ func toPromptTemplateResponse(row *types.PromptTemplateEntity) promptTemplateRes
 		vars = []string{}
 	}
 	return promptTemplateResponse{
+		CurrentVersion:     row.CurrentVersion,
 		ID:                 row.ID,
 		TenantID:           row.TenantID,
 		Scope:              row.Scope,

@@ -97,6 +97,8 @@ func RegisterSessionRoutes(
 		// per HTTP verb, and the existing trees use different wildcard names
 		// (POST uses :session_id, DELETE uses :id). Use whatever matches each
 		// tree to avoid "wildcard conflicts" panic at route registration.
+		sessions.POST("/:session_id/archive", handler.ArchiveSession)
+		sessions.POST("/:session_id/unarchive", handler.UnarchiveSession)
 		sessions.POST("/:session_id/pin", handler.PinSession)
 		sessions.DELETE("/:id/pin", handler.UnpinSession)
 		// 继续接收活跃流

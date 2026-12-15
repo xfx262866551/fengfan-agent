@@ -15,6 +15,7 @@ import (
 // fakePromptTemplateRepo 是内存版模板仓库，只为让 service 的权限判定可测。
 type fakePromptTemplateRepo struct {
 	rows     map[string]*types.PromptTemplateEntity
+	versions map[string][]*types.PromptTemplateVersionEntity
 	seq      int
 	lastList struct {
 		companyID    uint64
@@ -57,6 +58,8 @@ func (f *fakePromptTemplateRepo) Create(_ context.Context, row *types.PromptTemp
 	}
 	f.seq++
 	row.ID = "tpl-" + string(rune('a'+f.seq))
+	row.CurrentVersion = 1
+	f.appendVersion(row, row.CreatedByUserID, "create", nil)
 	copyRow := *row
 	f.rows[row.ID] = &copyRow
 	return nil

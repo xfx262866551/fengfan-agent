@@ -29,6 +29,7 @@ function fixture(
     queue?: (id: string) => Promise<any>
     embedded?: boolean
     stream?: () => Promise<void>
+    archived?: boolean
   } = {},
 ) {
   let change!: (value: { chatid: string }[]) => Promise<void>
@@ -43,8 +44,15 @@ function fixture(
     sent: any[] = []
   const context: Record<string, any> = {
     ref,
+    MessagePlugin: { warning: (...args: any[]) => errors.push(args) },
+    t: (key: string) => key,
     computed,
     historyHasMoreAfterAttempt,
+    useSessionArchiveState: () => ({
+      archivedAt: ref(options.archived ? '2026-12-15T10:00:00Z' : null),
+      isArchived: ref(Boolean(options.archived)), loading: ref(false),
+      waitUntilReady: async () => {},
+    }),
     session_id: ref('A'),
     route: {},
     props: { embeddedMode: options.embedded ?? false },
@@ -164,6 +172,20 @@ function fixture(
     update: () => update({}, {}, () => {}),
   }
 }
+
+test('archived main and embedded sessions block programmatic send before changing history or LastRequestState', async () => {
+  for (const embedded of [false, true]) {
+    const f = fixture({ archived: true, embedded })
+    await f.page.loadSessionAndHydrate('A')
+    const beforeHydrated = [...f.hydrated]
+    f.rows.push({ id: 'history-message', content: 'readable' })
+    await f.page.sendMsg('must not send')
+    assert.deepEqual(f.sent, [])
+    assert.deepEqual(f.rows, [{ id: 'history-message', content: 'readable' }])
+    assert.deepEqual(f.hydrated, beforeHydrated)
+    assert.deepEqual(f.errors, [['menu.archivedSendBlocked']])
+  }
+})
 
 test('returning to A ignores detail and composer settings from its previous visit', async () => {
   const held = deferred()

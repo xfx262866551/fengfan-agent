@@ -198,6 +198,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useAssistantStore } from '@/stores/assistant'
 import { getMyTodos, type MyTodoItem } from '@/api/myTodos'
 import { getSessionsList, type SessionSummary } from '@/api/chat'
+import { SESSION_ARCHIVE_CHANGED_EVENT, type SessionArchiveChangedDetail } from '@/components/sessionMutations'
 // 任务191/A102 复核返工（P1-3）：用量必须来自真实接口。
 import { getMyBudgetStatus } from '@/api/budget-quota'
 import { toHistoryItems, topSessionHistory } from '@/utils/sessionHistory'
@@ -345,19 +346,23 @@ async function loadTodos() {
  * 会话（"凭空消失"）。`'all'` = 本人的普通 + 助手会话一条时间线，置顶优先。
  * 点击后仍由统一助手 `getSession` 校验归属并加载历史消息。
  */
+let sessionsGeneration = 0
 async function loadSessions() {
+  const generation = ++sessionsGeneration
   if (!hasTenant.value) {
     sessions.value = []
     return
   }
   sessionsLoading.value = true
   try {
-    const res: any = await getSessionsList(1, 20, undefined, 'all')
+    const res: any = await getSessionsList(1, 20, undefined, 'all', { archived: 'false' })
+    if (generation !== sessionsGeneration) return
+    if (!res?.success) throw new Error('session list failed')
     sessions.value = Array.isArray(res?.data) ? res.data : []
   } catch {
-    sessions.value = []
+    // Keep the confirmed list on failure instead of dropping the current state.
   } finally {
-    sessionsLoading.value = false
+    if (generation === sessionsGeneration) sessionsLoading.value = false
   }
 }
 
@@ -459,10 +464,20 @@ watch(
   },
 )
 
+const handleSessionArchiveChanged = (event: Event) => {
+  const detail = (event as CustomEvent<SessionArchiveChangedDetail>).detail
+  if (!detail?.sessionId) return
+  ++sessionsGeneration
+  if (detail.archived_at) sessions.value = sessions.value.filter(session => session.id !== detail.sessionId)
+  // Restored sessions may be outside the loaded page; re-query using the same active-only contract.
+  void loadSessions()
+}
+
 onMounted(() => {
   if (typeof window !== 'undefined') {
     viewportWidth.value = window.innerWidth
     window.addEventListener('resize', onWindowResize)
+    window.addEventListener(SESSION_ARCHIVE_CHANGED_EVENT, handleSessionArchiveChanged)
   }
   if (props.visible) {
     void loadTodos()
@@ -473,7 +488,9 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (typeof window !== 'undefined') {
+    ++sessionsGeneration
     window.removeEventListener('resize', onWindowResize)
+    window.removeEventListener(SESSION_ARCHIVE_CHANGED_EVENT, handleSessionArchiveChanged)
   }
 })
 </script>

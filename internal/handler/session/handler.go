@@ -204,6 +204,11 @@ func NewHandler(
 			modelService,
 		),
 	}
+	if setter, ok := sessionService.(interface {
+		SetArchiveLiveRuns(interfaces.StreamManager)
+	}); ok {
+		setter.SetArchiveLiveRuns(streamManager)
+	}
 	if h.attachmentProcessor != nil && tenantService != nil {
 		h.attachmentProcessor.SetTenantService(tenantService)
 	}
@@ -373,6 +378,11 @@ func (h *Handler) GetSession(c *gin.Context) {
 func (h *Handler) GetSessionsByTenant(c *gin.Context) {
 	ctx := c.Request.Context()
 	kind := c.Query("kind")
+	archived := c.DefaultQuery("archived", "false")
+	if !types.IsValidSessionArchiveFilter(archived) || archived == "" {
+		_ = c.Error(errors.NewBadRequestError("archived must be false, true or all"))
+		return
+	}
 	// kind=all is a *listing* filter (the caller's own ordinary + assistant
 	// history in one stream). Creation still goes through IsValidSessionKind
 	// and therefore cannot persist it.
@@ -394,6 +404,7 @@ func (h *Handler) GetSessionsByTenant(c *gin.Context) {
 	// second roundtrip. An omitted kind selects normal conversations.
 	result, err := h.sessionService.ListSessions(ctx, &types.SessionListQuery{
 		Kind:     kind,
+		Archived: archived,
 		Keyword:  c.Query("keyword"),
 		Source:   c.Query("source"),
 		AgentID:  c.Query("agent_id"),
@@ -402,7 +413,7 @@ func (h *Handler) GetSessionsByTenant(c *gin.Context) {
 	})
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, nil)
-		c.Error(errors.NewInternalServerError(err.Error()))
+		reportSessionArchiveError(c, err)
 		return
 	}
 

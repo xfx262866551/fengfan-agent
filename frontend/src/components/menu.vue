@@ -127,6 +127,14 @@
 
             <!-- 历史会话：按来源筛选后统一按日期分组展示 -->
             <div class="submenu" v-if="!uiStore.sidebarCollapsed">
+                <div v-if="!batchMode" class="session-archive-tabs" role="tablist">
+                    <button type="button" role="tab" :aria-selected="!archivedView"
+                        @click="switchArchiveView(false)">{{ t('menu.activeTab') }}</button>
+                    <button type="button" role="tab" :aria-selected="archivedView"
+                        @click="switchArchiveView(true)">{{ t('menu.archivedTab') }}</button>
+                </div>
+                <t-input v-if="!batchMode" v-model="sessionKeyword" size="small" clearable
+                    :placeholder="t('assistant.searchConversations')" :aria-label="t('menu.search')" />
                 <!-- Stable, always-mounted source filter: reserving its row here
                      (instead of embedding it in the first date group, which
                      appears/disappears while a bucket loads) prevents the
@@ -155,7 +163,7 @@
                         </div>
                     </template>
                     <template v-else-if="activeBucket?.loaded && filteredGroupedSessions.length === 0">
-                        <div class="submenu_empty">{{ t('menu.noSessions') }}</div>
+                        <div class="submenu_empty">{{ t(archivedView ? 'menu.noArchivedSessions' : 'menu.noSessions') }}</div>
                     </template>
                     <template v-else>
                         <template v-for="group in filteredGroupedSessions" :key="group.key">
@@ -239,6 +247,10 @@ import {
     removeSession,
     renameSession,
     SESSION_MUTATION_EVENT,
+    SESSION_ARCHIVE_CHANGED_EVENT,
+    setSessionArchived,
+    isSessionArchiveBusy,
+    type SessionArchiveChangedDetail,
     setSessionPinned,
     type SessionMutationDetail,
 } from './sessionMutations';
@@ -367,6 +379,12 @@ const total = ref(0);
 const sessionBuckets = ref<Record<string, SidebarSessionBucket>>({});
 const bucketOrder = ref<string[]>([]);
 let bucketRequestToken = 0;
+const archivedView = ref(false);
+const sessionKeyword = ref('');
+const sessionListOptions = () => ({
+    archived: archivedView.value ? 'true' as const : 'false' as const,
+    keyword: sessionKeyword.value,
+});
 const sessionListBooting = ref(false);
 const currentSecondpath = ref('');
 const scrollContainer = ref<HTMLElement | null>(null);
@@ -732,6 +750,8 @@ const handleSessionMenuClick = (data: { value: string }, item: any) => {
         clearMessages(item);
     } else if (data?.value === 'batchManage') {
         enterBatchMode()
+    } else if (data?.value === 'archive' || data?.value === 'unarchive') {
+        void toggleSessionArchive(item, data.value === 'archive');
     } else if (data?.value === 'pin' || data?.value === 'unpin') {
         togglePin(item, data.value === 'pin');
     }
@@ -740,7 +760,11 @@ const handleSessionMenuClick = (data: { value: string }, item: any) => {
 // 基于会话来源推导展示用的短标签已经被 platformLogo(<img>) 取代，Web 会话没有图标。
 
 const buildSessionMenuOptions = (item: any) => {
-    const options: any[] = [];
+    const options: any[] = [{
+        content: t(item.archived_at ? 'menu.unarchive' : 'menu.archive'),
+        value: item.archived_at ? 'unarchive' : 'archive',
+        prefixIcon: () => h(TIcon, { name: 'folder' }),
+    }];
     if (item.is_pinned) {
         options.push({
             content: t('menu.unpin'),
@@ -761,6 +785,21 @@ const buildSessionMenuOptions = (item: any) => {
         { content: t('upload.deleteRecord'), value: 'delete', theme: 'error', prefixIcon: () => h(TIcon, { name: 'delete' }) },
     );
     return options;
+};
+
+const archivingIds = new Set<string>();
+const toggleSessionArchive = async (item: any, archived: boolean) => {
+    if (archivingIds.has(item.id)) return;
+    archivingIds.add(item.id);
+    try {
+        await setSessionArchived(item.id, archived);
+        MessagePlugin.success(t(archived ? 'menu.archiveSuccess' : 'menu.unarchiveSuccess'));
+    } catch (error) {
+        MessagePlugin.error(t(archived && isSessionArchiveBusy(error)
+            ? 'menu.archiveBusy' : archived ? 'menu.archiveFailed' : 'menu.unarchiveFailed'));
+    } finally {
+        archivingIds.delete(item.id);
+    }
 };
 
 const updateSessionInBuckets = (
@@ -828,6 +867,7 @@ const mapSessionRow = (item: any) => ({
     updated_at: item.updated_at,
     is_pinned: !!item.is_pinned,
     pinned_at: item.pinned_at || null,
+    archived_at: item.archived_at || null,
     im_platform: item.im_platform || '',
     description: item.description || '',
     user_id: item.user_id || '',
@@ -848,6 +888,7 @@ const menuChildToSessionRow = (item: Record<string, unknown>): SessionForGroupin
         path: typeof item.path === 'string' ? item.path : `chat/${id}`,
         title: typeof item.title === 'string' ? item.title : undefined,
         is_pinned: !!item.is_pinned,
+        archived_at: typeof item.archived_at === 'string' ? item.archived_at : null,
         created_at: typeof item.created_at === 'string' ? item.created_at : undefined,
         updated_at: typeof item.updated_at === 'string' ? item.updated_at : undefined,
         im_platform: typeof item.im_platform === 'string' ? item.im_platform : '',
@@ -861,22 +902,24 @@ const sessionExistsInBuckets = (sessionId: string) =>
     Object.values(sessionBuckets.value).some((bucket) => bucket.items.some((row) => row.id === sessionId));
 
 /** 创建会话后 menuStore 已乐观写入，但列表实际渲染自 sessionBuckets，需补齐。 */
-const ensureSessionInSidebar = (sessionId: string) => {
-    if (!sessionId || sessionExistsInBuckets(sessionId)) return;
-
-    const web = sessionBuckets.value.web;
-    if (!web) return;
-
-    const chatMenu = (menuArr.value as unknown as MenuItem[]).find((item) => item.path === 'creatChat');
-    const fromStore = (chatMenu?.children as Record<string, unknown>[] | undefined)
-        ?.find((item) => item.id === sessionId);
-    if (!fromStore) return;
-
-    sessionBuckets.value = {
-        ...sessionBuckets.value,
-        web: prependSessionToWebBucket(web, menuChildToSessionRow(fromStore)),
-    };
-    total.value = flattenBucketItems(sessionBuckets.value, bucketOrder.value).length;
+const ensureSessionInSidebar = async (sessionId: string) => {
+    if (!sessionId || archivedView.value || sessionExistsInBuckets(sessionId) || sessionKeyword.value.trim()) return;
+    const token = bucketRequestToken;
+    try {
+        // Menu-store rows created by older callers omit archived_at. Detail is authoritative.
+        const response: any = await getSession(sessionId);
+        if (token !== bucketRequestToken || response?.data?.archived_at || !response?.data) return;
+        if (resolveSessionOrigin(response.data).kind !== 'web') return;
+        const web = sessionBuckets.value.web;
+        if (!web) return;
+        sessionBuckets.value = {
+            ...sessionBuckets.value,
+            web: prependSessionToWebBucket(web, mapSessionRow(response.data)),
+        };
+        syncMenuStoreFromBuckets();
+    } catch {
+        // Preserve the current list if detail cannot be read.
+    }
 };
 
 const rebuildBucketDefinitions = () => buildBucketDefinitions(
@@ -899,17 +942,17 @@ const probeChannelBucketCounts = async (keys: string[], token: number) => {
             const bucket = sessionBuckets.value[key];
             if (!bucket) return;
             try {
-                const res: any = await getSessionsList(1, 1, bucket.apiSource);
+                const res: any = await getSessionsList(1, 1, bucket.apiSource, 'all', sessionListOptions());
                 if (token !== bucketRequestToken) return;
                 sessionBuckets.value = {
                     ...sessionBuckets.value,
-                    [key]: applyBucketCountProbe(bucket, res?.total ?? 0),
+                    [key]: applyBucketCountProbe(sessionBuckets.value[key], res?.total ?? 0),
                 };
             } catch {
                 if (token !== bucketRequestToken) return;
                 sessionBuckets.value = {
                     ...sessionBuckets.value,
-                    [key]: applyBucketCountProbe(bucket, 0),
+                    [key]: applyBucketCountProbe(sessionBuckets.value[key], 0),
                 };
             }
         }),
@@ -928,7 +971,7 @@ const loadBucketPage = async (key: string, page?: number, token?: number) => {
     };
 
     try {
-        const res: any = await getSessionsList(nextPage, SIDEBAR_BUCKET_PAGE_SIZE, bucket.apiSource);
+        const res: any = await getSessionsList(nextPage, SIDEBAR_BUCKET_PAGE_SIZE, bucket.apiSource, 'all', sessionListOptions());
         if (activeToken !== bucketRequestToken) return;
         const rows = (res?.data || []).map((item: any) => mapSessionRow(item));
         const current = sessionBuckets.value[key];
@@ -962,37 +1005,24 @@ const switchSessionBucket = async (key: string) => {
 const syncActiveBucketFromChat = async (sessionId: string | undefined) => {
     if (!sessionId) return;
 
+    const token = bucketRequestToken;
     let bucketKey = findSessionBucketKey(sessionBuckets.value, sessionId);
-    if (!bucketKey) {
-        const chatMenu = (menuArr.value as unknown as MenuItem[]).find((item) => item.path === 'creatChat');
-        const fromStore = (chatMenu?.children as Record<string, unknown>[] | undefined)
-            ?.find((item) => item.id === sessionId);
-        if (fromStore) {
-            bucketKey = originGroupKey(resolveSessionOrigin(menuChildToSessionRow(fromStore)));
-        }
-    }
-    // On a hard refresh only the web bucket is loaded, so a session opened from
-    // any other folder (IM, embed, or the admin-only API folder) isn't in any
-    // bucket or the menu store. Fetch its detail and classify its origin folder
-    // so the sidebar stays in sync with the chat pane instead of snapping back
-    // to "my chats". Only switch when that folder is actually present.
     if (!bucketKey) {
         try {
             const res: any = await getSession(sessionId);
-            const candidate = originGroupKey(resolveSessionOrigin({
-                id: sessionId,
-                im_platform: res?.data?.im_platform || '',
-                description: res?.data?.description || '',
-                user_id: res?.data?.user_id || '',
-            }));
-            if (sessionBuckets.value[candidate]) {
-                bucketKey = candidate;
+            if (token !== bucketRequestToken || String(route.params.chatid || '') !== sessionId) return;
+            if (!res?.data) return;
+            const candidate = originGroupKey(resolveSessionOrigin(res.data));
+            if (sessionBuckets.value[candidate]) activeSessionBucketKey.value = candidate;
+            if (Boolean(res.data.archived_at) !== archivedView.value) {
+                await switchArchiveView(Boolean(res.data.archived_at));
             }
+            bucketKey = candidate;
         } catch {
-            // Fall through: leave the default bucket active on lookup failure.
+            // Leave the user's current view unchanged on lookup failure.
         }
     }
-    if (!bucketKey || bucketKey === activeSessionBucketKey.value) return;
+    if (!bucketKey || !sessionBuckets.value[bucketKey]) return;
 
     activeSessionBucketKey.value = bucketKey;
     const bucket = sessionBuckets.value[bucketKey];
@@ -1015,18 +1045,34 @@ const initSessionBuckets = async () => {
 
     // 首屏：拉 web 会话 + 轻量探测各渠道 count（不拉完整列表）；有会话的渠道才展示文件夹
     const channelKeys = defs.map((def) => def.key).filter((key) => isChannelBucketKey(key));
+    const sourceKey = sessionBuckets.value[activeSessionBucketKey.value] ? activeSessionBucketKey.value : 'web';
     await Promise.all([
-        loadBucketPage('web', 1, token),
+        loadBucketPage(sourceKey, 1, token),
         probeChannelBucketCounts(channelKeys, token),
     ]);
 
     if (token === bucketRequestToken) {
         sessionListBooting.value = false;
         syncMenuStoreFromBuckets();
-        await ensureBucketFillsViewport('web');
+        await ensureBucketFillsViewport(sourceKey);
         await refreshSessionListScrollability();
     }
 };
+
+const switchArchiveView = async (archived: boolean) => {
+    if (archivedView.value === archived) return;
+    archivedView.value = archived;
+    exitBatchMode();
+    // init increments the token synchronously before its first request, discarding stale pages/counts.
+    await initSessionBuckets();
+};
+let sessionSearchTimer: ReturnType<typeof setTimeout> | undefined;
+watch(sessionKeyword, () => {
+    // Invalidate immediately, not after debounce: an old page must not enter a new search.
+    ++bucketRequestToken;
+    clearTimeout(sessionSearchTimer);
+    sessionSearchTimer = setTimeout(() => { void initSessionBuckets(); }, 300);
+});
 
 const getMessageList = async () => {
     await initSessionBuckets();
@@ -1088,6 +1134,14 @@ const loadSessionOriginMeta = async () => {
     }
 };
 
+const handleSessionArchiveChanged = (event: Event) => {
+    const detail = (event as CustomEvent<SessionArchiveChangedDetail>).detail;
+    if (!detail?.sessionId) return;
+    // Do not navigate, clear messages, dismiss activity, or reset LastRequestState.
+    // Reload under the same source/keyword/archive filters and invalidate pre-mutation responses.
+    void initSessionBuckets();
+};
+
 const handleSessionMutation = (event: Event) => {
     const detail = (event as CustomEvent<SessionMutationDetail>).detail;
     if (!detail?.sessionId) return;
@@ -1118,6 +1172,7 @@ onMounted(async () => {
     }
 
     window.addEventListener(SESSION_MUTATION_EVENT, handleSessionMutation);
+    window.addEventListener(SESSION_ARCHIVE_CHANGED_EVENT, handleSessionArchiveChanged);
 
     isLiteEdition.value = authStore.isLiteMode
     editorResources.ensureSystemInfo().then(() => {
@@ -1147,6 +1202,8 @@ onUnmounted(() => {
     clearTimeout(forkRevealTimer);
     sessionActivity.clear();
     window.removeEventListener(SESSION_MUTATION_EVENT, handleSessionMutation);
+    window.removeEventListener(SESSION_ARCHIVE_CHANGED_EVENT, handleSessionArchiveChanged);
+    clearTimeout(sessionSearchTimer);
 });
 
 watch([() => route.name, () => route.params], (newvalue, oldvalue) => {
@@ -1321,6 +1378,26 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
 
 </script>
 <style lang="less" scoped>
+.session-archive-tabs {
+    display: flex;
+    gap: 4px;
+    margin: 4px 0 8px;
+    button {
+        flex: 1;
+        padding: 6px;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--td-text-color-secondary);
+        cursor: pointer;
+        &[aria-selected='true'] {
+            background: var(--td-bg-color-secondarycontainer);
+            color: var(--td-text-color-primary);
+            border-color: var(--td-component-stroke);
+        }
+    }
+}
+
 .aside_box {
     // 侧栏水平栅格：图标列与文案列统一对齐（Logo / 菜单 / 会话分组 / 会话行）
     --sidebar-inset-x: 10px;

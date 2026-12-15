@@ -13,6 +13,7 @@ import { useMenuStore } from '@/stores/menu';
 import { listKnowledgeBases, searchKnowledge, batchQueryKnowledge, listKnowledgeTags } from '@/api/knowledge-base';
 import { listMCPServices, type MCPService } from '@/api/mcp-service';
 import { stopSession, transcribeVoice } from '@/api/chat';
+import { useSessionArchiveState, setSessionArchived } from './sessionMutations';
 import type { SteerQueueItem } from '@/api/chat/steer';
 import { chatSubmitShortcut } from '@/utils/chatSubmitShortcut';
 import { safeRemoveItem, userKey } from '@/composables/preferenceStorage';
@@ -746,6 +747,10 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  archivedAt: {
+    type: String as PropType<string | null>,
+    default: undefined
+  },
   sessionId: {
     type: String,
     required: false
@@ -792,6 +797,21 @@ const props = defineProps({
     default: 'top-right'
   }
 });
+
+const { isArchived, loading: archiveLoading } = useSessionArchiveState(() => props.sessionId, () => props.archivedAt);
+const restoringArchive = ref(false);
+async function restoreArchivedSession() {
+  if (!props.sessionId || restoringArchive.value) return;
+  restoringArchive.value = true;
+  try {
+    await setSessionArchived(props.sessionId, false);
+    MessagePlugin.success(t('menu.unarchiveSuccess'));
+  } catch {
+    MessagePlugin.error(t('menu.unarchiveFailed'));
+  } finally {
+    restoringArchive.value = false;
+  }
+}
 
 const hostApprovalModeVisible = computed(() =>
   !props.embeddedMode && !!props.sessionId && deploymentCapabilities.isSupported('settings.sandbox.host'),
@@ -2571,6 +2591,11 @@ const createSession = async (
   options: SendMessageOptions = {},
 ) => {
   closeSlash();
+  if (isArchived.value) {
+    MessagePlugin.warning(t('menu.archivedSendBlocked'));
+    return;
+  }
+  if (archiveLoading.value) return;
   if (props.composerLocked) {
     return;
   }
@@ -2703,6 +2728,10 @@ const createSession = async (
   // 任务147/A73②（设计 D1）：对话使用端全员去选模，发送时模型恒传空串。
   // selectedModelId 只作内部「能力来源」（思考档位 / 视觉判断），不是发送目标；
   // 权威模型由服务端 sessionService.resolveChatModelID 按默认链解析。
+  if (isArchived.value || archiveLoading.value) {
+    MessagePlugin.warning(t('menu.archivedSendBlocked'));
+    return;
+  }
   emit('send-msg', val, '', mentionedItems, imageFiles, attachmentFiles, options);
 
   // Clean up image previews
@@ -2951,6 +2980,7 @@ const firstQueuedSteer = computed(() => props.queuedSteers.find(item =>
 const injectCurrentInput = () => {
   if (props.composerLocked) return;
   if (!props.isReplying || !props.canSteer) return;
+  if (isArchived.value || archiveLoading.value) return;
   if (query.value.trim()) void createSession(query.value, 'inject');
   else if (firstQueuedSteer.value) emit('promote-steer', firstQueuedSteer.value.steer_id);
 };
@@ -3301,6 +3331,12 @@ defineExpose({
 </script>
 <template>
   <div class="answers-input" :class="{ 'is-embedded': embeddedMode, 'is-compact': compact }" @drop="onDrop" @dragover="onDragOver">
+    <section v-if="isArchived" class="session-archive-banner" role="status">
+      <div><strong>{{ t('menu.archivedBannerTitle') }}</strong><p>{{ t('menu.archivedBannerDesc') }}</p></div>
+      <t-button size="small" :loading="restoringArchive" @click="restoreArchivedSession">
+        {{ t('menu.unarchive') }}
+      </t-button>
+    </section>
     <!-- Hidden file input for image upload -->
     <input ref="imageInputRef" type="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple
       style="display:none" @change="handleImageSelect" />
@@ -3313,17 +3349,17 @@ defineExpose({
         <span class="steer-queue-text" :title="item.content">{{ item.content }}</span>
         <div class="steer-queue-actions">
           <t-tooltip v-if="item.failed" :content="$t('input.steerRetry')">
-            <button type="button" class="steer-queue-action" :aria-label="$t('input.steerRetry')" @click="emit('retry-steer', item.steer_id)"><t-icon name="refresh" /></button>
+            <button type="button" class="steer-queue-action" :aria-label="$t('input.steerRetry')" :disabled="isArchived || archiveLoading" @click="emit('retry-steer', item.steer_id)"><t-icon name="refresh" /></button>
           </t-tooltip>
           <t-icon v-else-if="item.pending" name="loading" class="steer-sending" :aria-label="$t('common.loading')" />
           <t-tooltip v-else :content="`${$t('input.steerQueueSendNow')}${item.steer_id === firstQueuedSteer?.steer_id ? ` · ${steerShortcutLabel}` : ''}`">
             <button type="button" class="steer-queue-action"
-              :aria-label="$t('input.steerQueueSendNow')" :disabled="item.promoting || item.pending"
+              :aria-label="$t('input.steerQueueSendNow')" :disabled="item.promoting || item.pending || isArchived || archiveLoading"
               @click="emit('promote-steer', item.steer_id)"><t-icon name="arrow-up" /></button>
           </t-tooltip>
           <t-tooltip :content="$t('common.remove')">
             <button type="button" class="steer-queue-action steer-queue-remove"
-              :aria-label="$t('common.remove')" :disabled="item.promoting || item.pending"
+              :aria-label="$t('common.remove')" :disabled="item.promoting || item.pending || isArchived || archiveLoading"
               @click="emit('remove-steer', item.steer_id)"><t-icon name="close" /></button>
           </t-tooltip>
         </div>
@@ -3368,7 +3404,7 @@ defineExpose({
       </div>
 
       <!-- 实际输入框 -->
-      <t-textarea ref="textareaRef" v-model="query" :placeholder="t('input.placeholder')" name="description" :autosize="true"
+      <t-textarea ref="textareaRef" v-model="query" :placeholder="isArchived ? t('menu.archivedInputPlaceholder') : t('input.placeholder')" :disabled="isArchived || archiveLoading" name="description" :autosize="true"
         @keydown="onKeydown" @input="onInput" @compositionstart="onCompositionStart" @compositionend="onCompositionEnd"
         @paste="onPaste" />
 
@@ -3616,7 +3652,7 @@ defineExpose({
           </t-tooltip>
           <t-tooltip v-else :content="`${isReplying && canSteer ? $t('input.steerAfter') : $t('input.send')} · Enter`">
             <button type="button" @click="createSession(query)" class="control-btn send-btn" data-guide="chat-send"
-              :disabled="!query.trim() || composerLocked" :class="{ 'disabled': !query.trim() || composerLocked }"
+              :disabled="!query.trim() || composerLocked || isArchived || archiveLoading" :class="{ 'disabled': !query.trim() || composerLocked || isArchived || archiveLoading }"
               :aria-label="isReplying && canSteer ? $t('input.steerAfter') : $t('input.send')">
               <t-icon name="arrow-up" />
             </button>
@@ -3674,6 +3710,21 @@ const ORG_ICONS: Record<string, string> = {
 const getImgSrc = (url: string) => ORG_ICONS[url] || '';
 </script>
 <style scoped lang="less">
+.session-archive-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  padding: 12px;
+  border: 1px solid var(--td-warning-color);
+  border-radius: 8px;
+  background: var(--td-warning-color-light);
+  color: var(--td-text-color-primary);
+  p { margin: 4px 0 0; font-size: 12px; }
+  button { flex-shrink: 0; }
+}
+
 @import './css/chat-resource-chips.less';
 
 .answers-input {

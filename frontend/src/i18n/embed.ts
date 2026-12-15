@@ -2,6 +2,9 @@ import { createI18n } from 'vue-i18n'
 
 const messages = {
   "zh-CN": {
+      "agenticRag": {
+        "correctiveHopBadge": "1-Hop 纠偏检索"
+      },
     "embedPublish": {
       history: "对话历史",
       historyHint: "最近 30 个对话，仅保存在此浏览器。清除记录不会删除服务端消息。",
@@ -83,6 +86,10 @@ const messages = {
       "tokenRequiredForPreview": "需要发布 Token 才能预览。请先创建渠道，或点击「轮换 Token」获取新 Token。"
     },
     "chat": {
+        "canvas": {
+          "viewInCanvas": "在画布中查看",
+          "defaultTitle": "对话产物"
+        },
       "title": "对话",
       "newChat": "新对话",
       "suggestedQuestions": "你可以这样问我",
@@ -282,6 +289,9 @@ const messages = {
       "streamFailed": "流式连接失败"
     },
     "agent": {
+        "contextCompacted": "压缩上下文",
+        "contextCompactedSummary": "{before} → {after} tokens",
+        "contextCompactedDegraded": "摘要不可用，已保留原始记录",
       "taskLabel": "任务:",
       "think": "思考",
       "copy": "复制",
@@ -313,6 +323,23 @@ const messages = {
       "stepSummarySeparator": " · "
     },
     "agentStream": {
+        "pageAccess": {
+          "viewed": "已查看当前页面：{location}"
+        },
+        "collaboration": {
+          "waiting": "等待子任务更新…",
+          "status": {
+            "waiting": "等待你处理"
+          }
+        },
+        "attachmentTarget": {
+          "list": "全部附件",
+          "file": "附件",
+          "images": "{name} 中的图片",
+          "imagesUnnamed": "附件中的图片",
+          "image": "{name} 第 {n} 张图片",
+          "imageUnnamed": "附件第 {n} 张图片"
+        },
       "toolApproval": {
         "banner": "该 MCP 工具已标记为「需人工审核」，确认参数后再执行",
         "waiting": "等待审核 · {target}",
@@ -600,6 +627,9 @@ const messages = {
     }
   },
   "zh-TW": {
+      "agenticRag": {
+        "correctiveHopBadge": "1-Hop 糾偏檢索"
+      },
     "embedPublish": {
       history: "對話歷史",
       historyHint: "最近 30 個對話，僅儲存在此瀏覽器。清除紀錄不會刪除伺服器訊息。",
@@ -681,6 +711,10 @@ const messages = {
       "tokenRequiredForPreview": "需要發布 Token 才能預覽。請先建立通路，或點擊「輪換 Token」獲取新 Token。"
     },
     "chat": {
+        "canvas": {
+          "viewInCanvas": "在畫布中查看",
+          "defaultTitle": "對話產物"
+        },
       "title": "對話",
       "newChat": "新對話",
       "suggestedQuestions": "你可以這樣問我",
@@ -880,6 +914,9 @@ const messages = {
       "streamFailed": "流式連結失敗"
     },
     "agent": {
+        "contextCompacted": "壓縮脈絡",
+        "contextCompactedSummary": "{before} → {after} tokens",
+        "contextCompactedDegraded": "摘要不可用，已保留原始記錄",
       "taskLabel": "任務:",
       "think": "思考",
       "copy": "複製",
@@ -911,6 +948,23 @@ const messages = {
       "stepSummarySeparator": " · "
     },
     "agentStream": {
+        "pageAccess": {
+          "viewed": "已查看目前頁面：{location}"
+        },
+        "collaboration": {
+          "waiting": "等待子任務更新…",
+          "status": {
+            "waiting": "等待你處理"
+          }
+        },
+        "attachmentTarget": {
+          "list": "全部附件",
+          "file": "附件",
+          "images": "{name} 中的圖片",
+          "imagesUnnamed": "附件中的圖片",
+          "image": "{name} 第 {n} 張圖片",
+          "imageUnnamed": "附件第 {n} 張圖片"
+        },
       "toolApproval": {
         "banner": "該 MCP 工具已標記為「需人工審核」，確認參數後再執行",
         "waiting": "等待審核 · {target}",
@@ -1198,6 +1252,9 @@ const messages = {
     }
   },
   "ja-JP": {
+      "agenticRag": {
+        "correctiveHopBadge": "1-Hop 補正検索"
+      },
     "embedPublish": {
       history: "チャット履歴",
       historyHint: "最新 30 件をこのブラウザーに保存します。履歴を消去してもサーバーのメッセージは削除されません。",
@@ -1279,6 +1336,10 @@ const messages = {
       "tokenRequiredForPreview": "プレビューには公開トークンが必要です。先にチャネルを作成するか、トークンをローテーションしてください。"
     },
     "chat": {
+        "canvas": {
+          "viewInCanvas": "キャンバスで表示",
+          "defaultTitle": "会話の成果物"
+        },
       "title": "チャット",
       "newChat": "新しいチャット",
       "suggestedQuestions": "こんな質問ができます",
@@ -1478,6 +1539,9 @@ const messages = {
       "streamFailed": "ストリーム接続に失敗しました"
     },
     "agent": {
+        "contextCompacted": "コンテキストを圧縮しました",
+        "contextCompactedSummary": "{before} → {after}トークン",
+        "contextCompactedDegraded": "要約を利用できないため、元の記録を保持しました",
       "taskLabel": "タスク:",
       "think": "思考",
       "copy": "コピー",
@@ -1509,6 +1573,23 @@ const messages = {
       "stepSummarySeparator": " · "
     },
     "agentStream": {
+        "pageAccess": {
+          "viewed": "現在のページを確認しました：{location}"
+        },
+        "collaboration": {
+          "waiting": "タスクの更新を待機中…",
+          "status": {
+            "waiting": "入力待ち"
+          }
+        },
+        "attachmentTarget": {
+          "list": "すべての添付ファイル",
+          "file": "添付ファイル",
+          "images": "{name} の画像",
+          "imagesUnnamed": "添付ファイルの画像",
+          "image": "{name} の画像 {n}",
+          "imageUnnamed": "添付ファイルの画像 {n}"
+        },
       "toolApproval": {
         "banner": "このMCPツールは人による承認が必要です。実行前にパラメータを確認してください。",
         "waiting": "承認待ち · {target}",
@@ -1796,6 +1877,9 @@ const messages = {
     }
   },
   "en-US": {
+      "agenticRag": {
+        "correctiveHopBadge": "1-Hop Corrective Search"
+      },
     "embedPublish": {
       history: "Chat history",
       historyHint: "The latest 30 chats are saved in this browser only. Clearing history does not delete server messages.",
@@ -1877,6 +1961,10 @@ const messages = {
       "tokenRequiredForPreview": "A publish token is required to preview. Create a channel or rotate the token first."
     },
     "chat": {
+        "canvas": {
+          "viewInCanvas": "View in canvas",
+          "defaultTitle": "Conversation artifact"
+        },
       "title": "Chat",
       "newChat": "New Chat",
       "suggestedQuestions": "You can ask me",
@@ -2076,6 +2164,9 @@ const messages = {
       "streamFailed": "Stream connection failed"
     },
     "agent": {
+        "contextCompacted": "Compacted context",
+        "contextCompactedSummary": "{before} → {after} tokens",
+        "contextCompactedDegraded": "Summary unavailable, raw transcript kept",
       "taskLabel": "Task:",
       "think": "Thinking",
       "copy": "Copy",
@@ -2107,6 +2198,23 @@ const messages = {
       "stepSummarySeparator": " · "
     },
     "agentStream": {
+        "pageAccess": {
+          "viewed": "Viewed the current page: {location}"
+        },
+        "collaboration": {
+          "waiting": "Waiting for task updates…",
+          "status": {
+            "waiting": "Waiting for your input"
+          }
+        },
+        "attachmentTarget": {
+          "list": "all attachments",
+          "file": "attachment",
+          "images": "images in {name}",
+          "imagesUnnamed": "attachment images",
+          "image": "image {n} of {name}",
+          "imageUnnamed": "attachment image {n}"
+        },
       "toolApproval": {
         "banner": "This MCP tool requires human approval. Review parameters before execution.",
         "waiting": "Awaiting review · {target}",
@@ -2419,6 +2527,9 @@ function deepMerge<T extends MessageTree>(base: T, patch: MessageTree): T {
 }
 
 const koEmbedPublish = {
+    "agenticRag": {
+      "correctiveHopBadge": "1-Hop 보정 검색"
+    },
   embedPublish: {
     history: "대화 기록",
     historyHint: "최근 대화 30개가 이 브라우저에만 저장됩니다. 기록을 지워도 서버 메시지는 삭제되지 않습니다.",
@@ -2514,6 +2625,10 @@ const koEmbedPublish = {
     streamFailed: '스트림 연결 실패',
   },
   chat: {
+      "canvas": {
+        "viewInCanvas": "캔버스에서 보기",
+        "defaultTitle": "대화 결과물"
+      },
     title: '채팅',
     newChat: '새 대화',
     inputPlaceholder: '메시지를 입력하세요...',
@@ -2739,6 +2854,9 @@ const koEmbedPublish = {
     },
   },
   agent: {
+      "contextCompacted": "컨텍스트 압축",
+      "contextCompactedSummary": "{before} → {after} 토큰",
+      "contextCompactedDegraded": "요약을 사용할 수 없어 원본 기록을 유지했습니다",
     addToKnowledgeBase: '지식베이스에 추가',
     argumentsLabel: '인수',
     copy: '복사',
@@ -2770,6 +2888,23 @@ const koEmbedPublish = {
     stepSummarySeparator: ' · ',
   },
   agentStream: {
+      "pageAccess": {
+        "viewed": "현재 페이지를 확인했습니다: {location}"
+      },
+      "collaboration": {
+        "waiting": "작업 업데이트 기다리는 중…",
+        "status": {
+          "waiting": "입력 대기 중"
+        }
+      },
+      "attachmentTarget": {
+        "list": "모든 첨부 파일",
+        "file": "첨부 파일",
+        "images": "{name}의 이미지",
+        "imagesUnnamed": "첨부 파일 이미지",
+        "image": "{name}의 이미지 {n}",
+        "imageUnnamed": "첨부 파일 이미지 {n}"
+      },
     toolApproval: {
       banner: '이 MCP 도구는 사용자 승인이 필요합니다. 실행 전 매개변수를 확인하세요.',
       waiting: '승인 대기 · {target}',
@@ -3018,6 +3153,9 @@ const koEmbedPublish = {
 } as const
 
 const ruEmbedPublish = {
+    "agenticRag": {
+      "correctiveHopBadge": "1-Hop корректирующий поиск"
+    },
   embedPublish: {
     history: "История чатов",
     historyHint: "Последние 30 чатов сохраняются только в этом браузере. Очистка истории не удаляет сообщения на сервере.",
@@ -3113,6 +3251,10 @@ const ruEmbedPublish = {
     streamFailed: 'Ошибка потокового соединения',
   },
   chat: {
+      "canvas": {
+        "viewInCanvas": "Показать на холсте",
+        "defaultTitle": "Результат диалога"
+      },
     title: 'Чат',
     newChat: 'Новый чат',
     inputPlaceholder: 'Введите сообщение...',
@@ -3338,6 +3480,9 @@ const ruEmbedPublish = {
     },
   },
   agent: {
+      "contextCompacted": "Контекст сжат",
+      "contextCompactedSummary": "{before} → {after} токенов",
+      "contextCompactedDegraded": "Сводка недоступна, сохранена исходная запись",
     addToKnowledgeBase: 'Добавить в базу знаний',
     argumentsLabel: 'Аргументы',
     copy: 'Копировать',
@@ -3369,6 +3514,23 @@ const ruEmbedPublish = {
     stepSummarySeparator: ' · ',
   },
   agentStream: {
+      "pageAccess": {
+        "viewed": "Просмотрена текущая страница: {location}"
+      },
+      "collaboration": {
+        "waiting": "Ожидание обновлений задач…",
+        "status": {
+          "waiting": "Ожидает вашего ввода"
+        }
+      },
+      "attachmentTarget": {
+        "list": "все вложения",
+        "file": "вложение",
+        "images": "изображения в {name}",
+        "imagesUnnamed": "изображения вложения",
+        "image": "изображение {n} в {name}",
+        "imageUnnamed": "изображение вложения {n}"
+      },
     toolApproval: {
       banner: 'Этот инструмент MCP требует подтверждения пользователя. Проверьте параметры перед выполнением.',
       waiting: 'Ожидание проверки · {target}',

@@ -13,6 +13,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // TagHandler handles knowledge base tag operations.
@@ -57,7 +58,10 @@ func (h *TagHandler) resolveTagIDWithCtx(c *gin.Context, ctx context.Context) (s
 		tenantID := types.MustTenantIDFromContext(ctx)
 		tag, err := h.tagRepo.GetBySeqID(ctx, tenantID, seqID)
 		if err != nil {
-			return "", errors.NewNotFoundError("标签不存在")
+			if stderrors.Is(err, gorm.ErrRecordNotFound) {
+				return "", errors.NewNotFoundError("标签不存在")
+			}
+			return "", err
 		}
 		return tag.ID, nil
 	}
@@ -180,6 +184,8 @@ type UpdateTagRequest struct {
 // @Param        tag_id   path      string                   true  "标签ID (UUID或seq_id)"  extensions(x-agent=tag_id)
 // @Param        request  body      handler.UpdateTagRequest true  "标签更新信息"
 // @Success      200      {object}  handler.DataResponse{data=types.KnowledgeTag}  "更新后的标签"
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "标签不存在"
+// @Failure      500      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "服务器内部错误"
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge_base.update_tag","risk":"write","target":"knowledge_base.get","label":"name"}
@@ -229,6 +235,8 @@ func (h *TagHandler) UpdateTag(c *gin.Context) {
 // @Param        content_only  query     bool                false  "仅删除内容，保留标签"
 // @Param        body          body      DeleteTagRequest    false  "删除选项"
 // @Success      200           {object}  handler.SuccessResponse  "删除成功"
+// @Failure      404           {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "标签不存在或已删除"
+// @Failure      500           {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "服务器内部错误"
 // @Failure      400           {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge_base.delete_tag","risk":"destructive","target":"knowledge_base.get","label":"name"}

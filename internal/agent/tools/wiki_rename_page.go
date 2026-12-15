@@ -3,9 +3,11 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -117,6 +119,9 @@ func (t *wikiRenamePageTool) Execute(ctx context.Context, args json.RawMessage) 
 	}
 	_, err = t.wikiPageService.CreatePage(ctx, newPage)
 	if err != nil {
+		if errors.Is(err, repository.ErrWikiPageSlugConflict) {
+			return &types.ToolResult{Success: false, Error: fmt.Sprintf("Cannot rename page: target slug %q already exists; original page and incoming links were not changed", params.NewSlug)}, nil
+		}
 		return &types.ToolResult{Success: false, Error: "Failed to create renamed page: " + err.Error()}, nil
 	}
 

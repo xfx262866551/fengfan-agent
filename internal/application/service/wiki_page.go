@@ -213,6 +213,13 @@ func (s *wikiPageService) CreatePage(ctx context.Context, page *types.WikiPage) 
 	if page.KnowledgeBaseID == "" {
 		return nil, errors.New("knowledge_base_id is required")
 	}
+	// Friendly sequential conflict check; the unique index remains the arbiter
+	// when another writer wins after this read. Only NotFound permits a write.
+	if _, err := s.repo.GetBySlug(ctx, page.KnowledgeBaseID, page.Slug); err == nil {
+		return nil, fmt.Errorf("wiki page slug %q already exists: %w", page.Slug, repository.ErrWikiPageSlugConflict)
+	} else if !errors.Is(err, repository.ErrWikiPageNotFound) {
+		return nil, fmt.Errorf("check wiki page slug: %w", err)
+	}
 	if page.Status == "" {
 		page.Status = types.WikiPageStatusPublished
 	}

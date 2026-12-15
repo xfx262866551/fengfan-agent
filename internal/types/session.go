@@ -145,6 +145,9 @@ type Session struct {
 	// PinnedAt records when the session was pinned; nil when not pinned.
 	PinnedAt *time.Time `json:"pinned_at,omitempty"`
 
+	// ArchivedAt is server-managed; archived conversations remain readable.
+	ArchivedAt *time.Time `json:"archived_at"`
+
 	// LastRequestState records the input-bar state used the last time this
 	// session sent a question (agent, model, KB scope, web search, MCPs).
 	// Persisted on every successful POST to /knowledge-chat or /agent-chat so
@@ -319,7 +322,13 @@ func SanitizeClientSessionDescription(incoming, existing string) string {
 // "api" (all API-key sessions, Admin+ only), or an IM platform name
 // (e.g. "feishu", "wechat"). IM and embed sources are also Admin+ only.
 // AgentID currently only filters sessions that have an IM channel mapping.
+// IsValidSessionArchiveFilter accepts the default (active only) and explicit filters.
+func IsValidSessionArchiveFilter(value string) bool {
+	return value == "" || value == "false" || value == "true" || value == "all"
+}
+
 type SessionListQuery struct {
+	Archived string // empty/false: active; true: archived; all: both
 	Kind     string
 	TenantID uint64
 	UserID   string

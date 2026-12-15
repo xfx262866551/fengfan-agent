@@ -58,6 +58,9 @@
           </div>
           <span v-else class="tpl-muted">—</span>
         </template>
+        <template #current_version="{ row }">
+          <t-tag size="small" variant="light">v{{ row.current_version ?? 1 }}</t-tag>
+        </template>
         <template #enabled="{ row }">
           <t-tag :theme="row.enabled ? 'success' : 'default'" size="small" variant="light">
             {{ row.enabled ? t('promptTemplateSettings.enabled') : t('promptTemplateSettings.disabled') }}
@@ -65,6 +68,9 @@
         </template>
         <template #actions="{ row }">
           <t-space v-if="row.editable" size="6px">
+            <t-button variant="text" size="small" @click="openHistory(row)">
+              {{ t('promptTemplateSettings.historyBtn') }}
+            </t-button>
             <t-button variant="text" size="small" @click="openEditDialog(row)">
               {{ t('promptTemplateSettings.editBtn') }}
             </t-button>
@@ -90,6 +96,13 @@
         {{ emptyText }}
       </div>
     </div>
+
+    <PromptTemplateHistoryDrawer
+      v-model:visible="historyVisible"
+      :tenant-id="activeTenantId"
+      :template="historyTemplate"
+      @rolled-back="handleRolledBack"
+    />
 
     <t-dialog
       v-model:visible="dialogVisible"
@@ -163,7 +176,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import PromptTemplateHistoryDrawer from '@/components/PromptTemplateHistoryDrawer.vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@/stores/auth'
@@ -230,16 +244,41 @@ const columns = computed(() => {
     { colKey: 'group_name', title: t('promptTemplateSettings.colGroup'), width: 120 },
     { colKey: 'variables', title: t('promptTemplateSettings.colVars'), minWidth: 140 },
     { colKey: 'sort_order', title: t('promptTemplateSettings.colSort'), width: 72 },
+    { colKey: 'current_version', title: t('promptTemplateSettings.versionCol'), width: 80 },
     { colKey: 'enabled', title: t('promptTemplateSettings.colStatus'), width: 92 },
   ]
   if (canCreateInTab.value || hasEditableRows.value) {
-    base.push({ colKey: 'actions', title: t('promptTemplateSettings.colActions'), width: 190 })
+    base.push({ colKey: 'actions', title: t('promptTemplateSettings.colActions'), width: 250 })
   }
   return base
 })
 
+const historyVisible = ref(false)
+const historyTemplate = ref<PromptTemplate | null>(null)
+
+function openHistory(row: PromptTemplate) {
+  if (!row.editable) return
+  historyTemplate.value = row
+  historyVisible.value = true
+}
+
+function closeHistory() {
+  historyVisible.value = false
+  historyTemplate.value = null
+}
+
+async function handleRolledBack() {
+  notifyPromptTemplatesChanged()
+  await loadTemplates()
+}
+
+function isVersionConflict(err: any): boolean {
+  return (err?.$httpStatus ?? err?.status ?? err?.response?.status) === 409
+}
+
 const dialogVisible = ref(false)
 const editingId = ref('')
+const editingVersion = ref(1)
 const form = reactive({
   title: '',
   group_name: '',
@@ -255,20 +294,29 @@ function previewBody(body: string): string {
   return flat.length > 72 ? `${flat.slice(0, 72)}…` : flat
 }
 
+let listRequest = 0
 async function loadTemplates() {
+  const request = ++listRequest
   const tid = activeTenantId.value
-  if (!tid) return
+  if (!tid) {
+    items.value = []
+    loading.value = false
+    return
+  }
   loading.value = true
   try {
     const resp = await listPromptTemplatesForManage(tid)
+    if (request !== listRequest || tid !== activeTenantId.value) return
     items.value = resp?.data ?? []
     if (resp?.permissions) {
       permissions.value = resp.permissions
     }
   } catch (err: any) {
-    MessagePlugin.error(err?.message || t('promptTemplateSettings.loadFailed'))
+    if (request === listRequest && tid === activeTenantId.value) {
+      MessagePlugin.error(err?.message || t('promptTemplateSettings.loadFailed'))
+    }
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
@@ -284,6 +332,7 @@ function openCreateDialog() {
 
 function openEditDialog(row: PromptTemplate) {
   editingId.value = row.id
+  editingVersion.value = row.current_version ?? 1
   form.title = row.title
   form.group_name = row.group_name ?? ''
   form.body = row.body
@@ -294,7 +343,7 @@ function openEditDialog(row: PromptTemplate) {
 
 async function handleSubmit() {
   const tid = activeTenantId.value
-  if (!tid) return
+  if (!tid || saving.value) return
   const title = form.title.trim()
   const body = form.body.trim()
   if (!title) {
@@ -310,6 +359,7 @@ async function handleSubmit() {
   try {
     if (editingId.value) {
       await updatePromptTemplate(tid, editingId.value, {
+        expected_version: editingVersion.value,
         title: form.title,
         group_name: form.group_name,
         body: form.body,
@@ -333,7 +383,13 @@ async function handleSubmit() {
     notifyPromptTemplatesChanged()
     await loadTemplates()
   } catch (err: any) {
-    MessagePlugin.error(err?.message || t('promptTemplateSettings.saveFailed'))
+    if (isVersionConflict(err)) {
+      MessagePlugin.warning(t('promptTemplateSettings.versionConflict'))
+      dialogVisible.value = false
+      await loadTemplates()
+    } else {
+      MessagePlugin.error(err?.message || t('promptTemplateSettings.saveFailed'))
+    }
   } finally {
     saving.value = false
   }
@@ -343,12 +399,17 @@ async function toggleEnabled(row: PromptTemplate) {
   const tid = activeTenantId.value
   if (!tid) return
   try {
-    await updatePromptTemplate(tid, row.id, { enabled: !row.enabled })
+    await updatePromptTemplate(tid, row.id, { enabled: !row.enabled, expected_version: row.current_version ?? 1 })
     MessagePlugin.success(t('promptTemplateSettings.toggleSuccess'))
     notifyPromptTemplatesChanged()
     await loadTemplates()
   } catch (err: any) {
-    MessagePlugin.error(err?.message || t('promptTemplateSettings.saveFailed'))
+    if (isVersionConflict(err)) {
+      MessagePlugin.warning(t('promptTemplateSettings.versionConflict'))
+      await loadTemplates()
+    } else {
+      MessagePlugin.error(err?.message || t('promptTemplateSettings.saveFailed'))
+    }
   }
 }
 
@@ -365,9 +426,20 @@ async function handleDelete(row: PromptTemplate) {
   }
 }
 
+watch(historyVisible, (visible) => {
+  if (!visible) historyTemplate.value = null
+}, { flush: 'sync' })
+
+watch(activeTab, closeHistory, { flush: 'sync' })
+
 watch(activeTenantId, () => {
+  closeHistory()
+  dialogVisible.value = false
+  items.value = []
   void loadTemplates()
-})
+}, { flush: 'sync' })
+
+onBeforeUnmount(() => { ++listRequest })
 
 onMounted(() => {
   void loadTemplates()

@@ -41,7 +41,10 @@ function fixture(name: 'ChatHeader' | 'SessionSidebarRow') {
       }
       if (module === './sessionTitleEdit') return require('./sessionTitleEdit.ts')
       if (module === '@/utils/hostWorkspace') return require('../utils/hostWorkspace.ts')
-      if (module.startsWith('@/api/') || module.startsWith('@/utils/') || module === './sessionMutations') return {}
+      if (module === './sessionMutations') return {
+        useSessionArchiveState: () => ({ isArchived: ref(false) }),
+      }
+      if (module.startsWith('@/api/') || module.startsWith('@/utils/')) return {}
       throw new Error(`Unexpected import: ${module}`)
     },
   })

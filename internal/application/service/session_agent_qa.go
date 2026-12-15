@@ -69,6 +69,12 @@ func (s *sessionService) AgentQA(
 	req *types.QARequest,
 	eventBus *event.EventBus,
 ) error {
+	archiveCtx, releaseArchive, archiveErr := s.holdArchiveSend(ctx, req)
+	if archiveErr != nil {
+		return archiveErr
+	}
+	defer releaseArchive()
+	ctx = archiveCtx
 	sessionID := req.Session.ID
 	if req.Session.Kind == types.SessionKindAgentDelegated {
 		b := collaboration.FromContext(ctx)
@@ -306,14 +312,6 @@ func (s *sessionService) AgentQA(
 	// the first resolve: if the previous turn left a stale mark, that is
 	// where the new image is picked up. HTTP send already holds the lease it
 	// took before persisting the turn, so only direct callers take one here.
-	if !req.TurnLeaseHeld {
-		turnCtx, releaseTurn, err := s.holdSandboxTurn(ctx, sessionID, agentConfig.SandboxConfigID)
-		if err != nil {
-			return err
-		}
-		defer releaseTurn()
-		ctx = turnCtx
-	}
 
 	// Reconcile all durable session attachments into the session's remote
 	// sandbox before the model can request shell or skill execution. The

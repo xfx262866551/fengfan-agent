@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url'
 
 import { findAuditActionDefaultRegistryMismatches } from './auditActionLocaleDefaults.ts'
 import { REGISTERED_AUDIT_ACTION_ENTRIES, KB_ACTIVITY_DETAIL_VALUES, KB_ACTIVITY_I18N_ROOTS, KB_ACTIVITY_OUTCOMES } from './auditActionRegistry.ts'
+import { applyBrandOverrides } from './brand.ts'
+import { EMBED_MESSAGES } from './embed.ts'
+import { applyEnterpriseOverrides } from './enterpriseOverrides.ts'
 import {
   CRITICAL_LOCALE_KEYS,
   LOCALE_BUNDLES,
@@ -72,6 +75,71 @@ test('installer command progress messages resolve in the settings namespace', ()
 test('referenced i18n keys used in app code exist in every locale', () => {
   const failures = findUsedKeysMissingInLocales(referencedKeys, localeKeysByName)
   assert.deepEqual(failures, [], failures.slice(0, 20).join('\n'))
+})
+
+/**
+ * E13: `collectReferencedLocaleKeys` only walks keys that already exist in en-US, so a
+ * literal `t('a.b')` whose key is absent from en-US itself (e.g. chat.canvas.viewInCanvas
+ * on the embed page) slipped through. This test scans literal, fully static calls only:
+ * `t('x.y')` / `$t('x.y', …)` / `i18n.global.t('x.y')`. Concatenated (`t('x.' + id)`),
+ * template-literal (`t(`x.${id}`)`) and `te()` probes stay governed by the dynamic rules.
+ * Embed-surface files resolve against EMBED_MESSAGES instead of the main-app bundles.
+ */
+const STATIC_CALL_KEY_RE = /(?:\$t|i18n\.global\.t|(?<![.\w$])t)\(\s*(['"])([A-Za-z][\w-]*(?:\.[\w-]+)+)\1\s*[,)]/g
+const EMBED_SURFACE_FILE_RE = /^(?:views\/embed\/|components\/Embed[^/]*$|composables\/useEmbed[^/]*$)/
+
+/**
+ * Pre-existing gaps (already missing from every main-app locale at HEAD before E13).
+ * Frozen so the gate blocks NEW missing keys; remove entries as their translations land.
+ * Do not add keys here to silence a new failure — add the translation instead.
+ */
+const KNOWN_MISSING_STATIC_KEYS = new Set([
+  'assistant.context.pages.office_collaboration',
+  'chat.editorOpened',
+  'chat.emptyContentWarning',
+  'datasource.resumeFailed',
+  'error.tenant.createApiKeyFailed',
+  'error.tenant.createFailed',
+  'error.tenant.deleteApiKeyFailed',
+  'error.tenant.listApiKeysFailed',
+  'file.downloadFailed',
+  'knowledge.untitledDocument',
+  'knowledgeBase.selectKnowledgeBase',
+  // Appears inside a doc comment of auditActionRegistry.ts, not a runtime call.
+  'root.kb.created',
+  'settings.parser.checking',
+])
+
+test('static literal i18n keys exist even when absent from en-US (dead-key guard)', () => {
+  const srcRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const mainEn = applyBrandOverrides(applyEnterpriseOverrides({ ...LOCALE_BUNDLES } as any))['en-US']
+  const embedEn = EMBED_MESSAGES['en-US']
+  const failures: string[] = []
+  const staleBaseline = new Set(KNOWN_MISSING_STATIC_KEYS)
+
+  for (const entry of readdirSync(srcRoot, { recursive: true })) {
+    const rel = String(entry).replace(/\\/g, '/')
+    if (!/\.(vue|ts|js|mjs)$/.test(rel)) continue
+    if (rel.startsWith('i18n/locales/') || /\.test\.(ts|mjs|js)$/.test(rel)) continue
+    const content = readFileSync(join(srcRoot, rel), 'utf8')
+    const bundle = EMBED_SURFACE_FILE_RE.test(rel) ? embedEn : mainEn
+    for (const m of content.matchAll(STATIC_CALL_KEY_RE)) {
+      const key = m[2]
+      if (typeof getLocaleValueAtPath(bundle, key) === 'string') continue
+      if (KNOWN_MISSING_STATIC_KEYS.has(key)) {
+        staleBaseline.delete(key)
+        continue
+      }
+      failures.push(`${rel}: static key ${key} missing in ${bundle === embedEn ? 'embed ' : ''}en-US`)
+    }
+  }
+
+  assert.deepEqual([...new Set(failures)].sort(), [], [...new Set(failures)].slice(0, 40).join('\n'))
+  assert.deepEqual(
+    [...staleBaseline],
+    [],
+    `KNOWN_MISSING_STATIC_KEYS entries are now resolved or unused; remove them: ${[...staleBaseline].join(', ')}`,
+  )
 })
 
 const PARSER_ENGINE_NAMES = [

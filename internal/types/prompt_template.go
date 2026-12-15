@@ -39,10 +39,11 @@ type PromptTemplateEntity struct {
 	// DepartmentTenantID 仅部门级使用；其余为空。
 	DepartmentTenantID *uint64 `gorm:"column:department_tenant_id" json:"department_tenant_id,omitempty"`
 	// OwnerUserID 仅个人级使用；其余为空。
-	OwnerUserID string `gorm:"column:owner_user_id" json:"owner_user_id,omitempty"`
-	Title       string `gorm:"column:title" json:"title"`
-	GroupName   string `gorm:"column:group_name" json:"group_name,omitempty"`
-	Body        string `gorm:"column:body" json:"body"`
+	OwnerUserID    string `gorm:"column:owner_user_id" json:"owner_user_id,omitempty"`
+	Title          string `gorm:"column:title" json:"title"`
+	GroupName      string `gorm:"column:group_name" json:"group_name,omitempty"`
+	Body           string `gorm:"column:body" json:"body"`
+	CurrentVersion int    `gorm:"column:current_version;not null;default:1" json:"current_version"`
 	// Variables 是从 Body 抽出的变量名，JSON 数组字符串。落库时算好，
 	// 避免 / 面板每次打开都对每条模板正则解析一遍。
 	Variables string `gorm:"column:variables" json:"variables"`

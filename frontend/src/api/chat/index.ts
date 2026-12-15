@@ -33,6 +33,7 @@ export interface SessionSummary {
    */
   is_pinned?: boolean;
   pinned_at?: string | null;
+  archived_at?: string | null;
 }
 
 export interface CreateSessionRequest {
@@ -74,6 +75,7 @@ export interface SessionsListOptions {
   kind?: SessionKindFilter;
   /** 任务191/A102：服务端关键词检索（标题/描述），避免把全量历史拉到前端再过滤。 */
   keyword?: string;
+  archived?: 'false' | 'true' | 'all';
 }
 
 export async function getSessionsList(
@@ -90,7 +92,16 @@ export async function getSessionsList(
   if (kind) params.set("kind", kind);
   const keyword = String(options.keyword ?? '').trim();
   if (keyword) params.set("keyword", keyword);
+  if (options.archived) params.set("archived", options.archived);
   return get(`/api/v1/sessions?${params.toString()}`);
+}
+
+export async function archiveSession(sessionId: string) {
+  return post(`/api/v1/sessions/${sessionId}/archive`, {});
+}
+
+export async function unarchiveSession(sessionId: string) {
+  return post(`/api/v1/sessions/${sessionId}/unarchive`, {});
 }
 
 export async function pinSession(session_id: string) {

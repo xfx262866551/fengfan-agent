@@ -168,7 +168,9 @@ export function flattenBucketItems(
 export function prependSessionToWebBucket(
   bucket: SidebarSessionBucket,
   session: SessionForGrouping,
+  archived = false,
 ): SidebarSessionBucket {
+  if (Boolean(session.archived_at) !== archived) return bucket
   if (bucket.items.some((row) => row.id === session.id)) return bucket
   return {
     ...bucket,
