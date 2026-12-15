@@ -293,6 +293,9 @@ func RegisterKnowledgeBaseRoutesFull(r *gin.RouterGroup, handler *handler.Knowle
 		// 立即重新生成知识库 AI 描述 — 与更新知识库同档鉴权；同步执行一次小模型调用。
 		kbManagement.POST("/:id/profile/generate", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"),
 			handler.GenerateKnowledgeBaseProfile)
+		// Preview inherits DELETE's API-key capability and authorization chain.
+		kbManagement.GET("/:id/delete-preview", func(c *gin.Context) { c.Header("Cache-Control", "no-store") },
+			g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.GetKnowledgeBaseDeletePreview)
 		kbManagement.DELETE("/:id", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.DeleteKnowledgeBase)
 		// 置顶/取消置顶知识库 — 创建者本人 OR Admin+ 且对 KB 有 write 权限
 		// Pin state is now per-(user, kb) (migration 000050). Anyone with

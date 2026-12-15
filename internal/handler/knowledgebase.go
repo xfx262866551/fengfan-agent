@@ -33,14 +33,15 @@ import (
 
 // KnowledgeBaseHandler defines the HTTP handler for knowledge base operations
 type KnowledgeBaseHandler struct {
-	cfg                *config.Config
-	service            interfaces.KnowledgeBaseService
-	profileService     interfaces.KnowledgeBaseProfileService
-	knowledgeService   interfaces.KnowledgeService
-	kbShareService     interfaces.KBShareService
-	agentShareService  interfaces.AgentShareService
-	asynqClient        interfaces.TaskEnqueuer
-	vectorStoreService interfaces.VectorStoreService // enriches KB responses with bound store display
+	deletePreviewService KnowledgeBaseDeletePreviewer
+	cfg                  *config.Config
+	service              interfaces.KnowledgeBaseService
+	profileService       interfaces.KnowledgeBaseProfileService
+	knowledgeService     interfaces.KnowledgeService
+	kbShareService       interfaces.KBShareService
+	agentShareService    interfaces.AgentShareService
+	asynqClient          interfaces.TaskEnqueuer
+	vectorStoreService   interfaces.VectorStoreService // enriches KB responses with bound store display
 	// userService 仅在 list 类接口里用于批量回填 creator_name；
 	// 真正的鉴权由 RBAC 中间件 + Lookup 完成，这里不参与决策。
 	userService interfaces.UserService

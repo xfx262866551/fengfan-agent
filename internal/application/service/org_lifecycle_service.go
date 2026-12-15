@@ -366,8 +366,24 @@ func (s *orgLifecycleService) OffboardMember(
 		if err != nil {
 			return err
 		}
-		if len(memberships) == 0 && target.TenantID != 0 && !slices.Contains(companyTenantIDs, target.TenantID) {
-			return werrors.NewForbiddenError("目标用户不属于本公司")
+		// 离职会清空 tenant_id 并软删成员关系，重试时须用历史成员关系确认归属。
+		// 先确认公司范围，再暴露停用状态，避免对跨公司或无归属用户泄露账号状态。
+		if len(memberships) == 0 && !slices.Contains(companyTenantIDs, target.TenantID) {
+			if target.TenantID != 0 {
+				return werrors.NewForbiddenError("目标用户不属于本公司")
+			}
+			var historicalMemberships int64
+			if err := tx.Unscoped().Model(&types.TenantMember{}).
+				Where("user_id = ? AND tenant_id IN ?", target.ID, companyTenantIDs).
+				Count(&historicalMemberships).Error; err != nil {
+				return err
+			}
+			if historicalMemberships == 0 {
+				return werrors.NewForbiddenError("目标用户不属于本公司")
+			}
+		}
+		if !target.IsActive {
+			return werrors.NewConflictError("该员工已处于离职或停用状态")
 		}
 
 		// 防停用最后一个活跃公司根租户 Owner。

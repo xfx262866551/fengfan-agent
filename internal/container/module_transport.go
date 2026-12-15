@@ -54,6 +54,10 @@ func registerTransportModule(container *dig.Container, env *buildEnv) {
 	must(container.Provide(handler.NewTenantInvitationHandler))
 	must(container.Provide(handler.NewAuditLogHandler))
 	must(container.Provide(handler.NewKnowledgeBaseHandler))
+	must(container.Provide(service.NewKnowledgeBaseDeletePreviewService))
+	must(container.Invoke(func(h *handler.KnowledgeBaseHandler, preview *service.KnowledgeBaseDeletePreviewService) {
+		h.SetDeletePreviewService(preview)
+	}))
 	must(container.Provide(handler.NewGraphSearchHandler))
 	must(container.Provide(handler.NewKnowledgeHandler))
 	must(container.Provide(handler.NewChunkHandler))

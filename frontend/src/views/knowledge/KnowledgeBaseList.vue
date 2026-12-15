@@ -669,6 +669,9 @@
     </div>
 
     <!-- 知识库编辑器（创建/编辑统一组件） -->
+    <KnowledgeBaseDeleteDialog v-model:visible="deleteDialogVisible" :kb="deleteTarget"
+      @deleted="fetchList(true)" />
+
     <KnowledgeBaseEditorModal :visible="uiStore.showKBEditorModal" :mode="uiStore.kbEditorMode"
       :kb-id="uiStore.currentKBId || undefined" :initial-type="uiStore.kbEditorType"
       @update:visible="(val) => val ? null : uiStore.closeKBEditor()" @success="handleKBEditorSuccess" />
@@ -752,8 +755,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { MessagePlugin, Icon as TIcon } from 'tdesign-vue-next'
 import EmptyState from '@/components/EmptyState.vue'
 import ResourceIcon from '@/components/icons/ResourceIcon.vue'
-import { useConfirmDelete } from '@/components/settings/useConfirmDelete'
-import { deleteKnowledgeBase, duplicateKnowledgeBase, togglePinKnowledgeBase } from '@/api/knowledge-base'
+import { duplicateKnowledgeBase, togglePinKnowledgeBase } from '@/api/knowledge-base'
 import { useChatResourcesStore } from '@/stores/chatResources'
 import { formatStringDate } from '@/utils/index'
 import { useUIStore } from '@/stores/ui'
@@ -764,6 +766,7 @@ import { mergeAllScopeKnowledgeBases, type OwnedKnowledgeBase, type SharedKnowle
 import KnowledgeBaseEditorModal from './KnowledgeBaseEditorModal.vue'
 // 阶段 1d（任务67）：部门库目录 / 我的授权 / 个人库分享面板。
 import DepartmentCatalogPanel from './DepartmentCatalogPanel.vue'
+import KnowledgeBaseDeleteDialog from './components/KnowledgeBaseDeleteDialog.vue'
 import KbWikiBadge from './components/KbWikiBadge.vue'
 import KbTypeAvatar from './components/KbTypeAvatar.vue'
 import ResourceListToolbar from '@/components/ResourceListToolbar.vue'
@@ -884,7 +887,8 @@ const myPersonalKbOptions = computed(() =>
     .map((kb) => ({ id: kb.id, name: kb.name })),
 )
 const loading = ref(false)
-const confirmDelete = useConfirmDelete()
+const deleteDialogVisible = ref(false)
+const deleteTarget = ref<KB | null>(null)
 const openKbMenuId = ref<string | null>(null)
 const highlightedKbId = ref<string | null>(null)
 const highlightedCardRef = ref<HTMLElement | null>(null)
@@ -1615,23 +1619,8 @@ const handleDelete = (kb: KB) => {
 }
 
 const requestDelete = (kb: KB) => {
-  confirmDelete({
-    title: t('knowledgeList.delete.confirmTitle'),
-    body: t('knowledgeList.delete.confirmMessage', { name: kb.name }),
-    onConfirm: async () => {
-      try {
-        const res: any = await deleteKnowledgeBase(kb.id)
-        if (res.success) {
-          MessagePlugin.success(t('knowledgeList.messages.deleted'))
-          fetchList(true)
-        } else {
-          MessagePlugin.error(res.message || t('knowledgeList.messages.deleteFailed'))
-        }
-      } catch (e: any) {
-        MessagePlugin.error(e?.message || t('knowledgeList.messages.deleteFailed'))
-      }
-    },
-  })
+  deleteTarget.value = kb
+  deleteDialogVisible.value = true
 }
 
 // 任务150/A76：就绪判定收口到 utils/kbReadiness.ts，不再在这里各写一遍。

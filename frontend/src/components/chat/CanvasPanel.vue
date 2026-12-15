@@ -248,6 +248,7 @@ import {
 } from '@/api/document-workflow'
 import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides'
 import { shouldShowWorkflowGate } from '@/utils/canvasGate'
+import { refreshWorkflowCanvasPayload } from '@/utils/canvasHistoryRestore'
 import { buildCanvasImageTarget, createCanvasImageLoader, isDirectDisplayImageUrl, resolveCanvasImageUrl } from '@/utils/protectedImageLoader'
 import { downloadCanvasImage } from '@/utils/canvasDownload'
 import { normalizeSafeExternalHttpUrl } from '@/utils/canvasSafeUrl'
@@ -300,11 +301,54 @@ const isWorkflowContent = computed(() => {
   return Boolean(payload.workflowId || payload.workflowStatus || payload.docType)
 })
 
+const refreshingWorkflow = ref(false)
+
 const isDownloadBlockedByGate = computed(() => {
   const payload = canvas.content
   if (!isWorkflowContent.value) return false
-  return payload?.workflowStatus !== 'approved' && payload?.workflowStatus !== 'published'
+  return refreshingWorkflow.value || (payload?.workflowStatus !== 'approved' && payload?.workflowStatus !== 'published')
 })
+
+// Revalidate restored/reselected workflows too; ignore responses after a session,
+// tenant or version switch. Poll only while this workflow canvas is visible.
+watch(
+  [() => canvas.visible, () => canvas.currentVersionId, () => canvas.content?.workflowId,
+    () => canvas.activeSessionId, () => authStore.effectiveTenantId, () => authStore.currentTenantId] as const,
+  ([visible, , workflowId], _previous, onCleanup) => {
+    let cancelled = false
+    let pending = false
+    const refresh = async () => {
+      if (cancelled || pending || !visible || !workflowId || canvas.content?.kind !== 'text') return
+      pending = true
+      refreshingWorkflow.value = true
+      try {
+        const latest = await refreshWorkflowCanvasPayload({ ...canvas.content }, {
+          tenantId: authStore.effectiveTenantId || authStore.currentTenantId || 1,
+        })
+        if (cancelled) return
+        const current = canvas.content
+        if (current?.workflowStatus === latest.workflowStatus &&
+            current.title === latest.title && current.data === latest.data) return
+        canvas.hydrateWorkflowContent(workflowId, {
+          workflowStatus: latest.workflowStatus,
+          title: latest.title,
+          data: latest.data,
+        })
+      } finally {
+        pending = false
+        if (!cancelled) refreshingWorkflow.value = false
+      }
+    }
+    refreshingWorkflow.value = false
+    void refresh()
+    const timer = visible && workflowId ? setInterval(() => void refresh(), 15_000) : undefined
+    onCleanup(() => {
+      cancelled = true
+      if (timer !== undefined) clearInterval(timer)
+    })
+  },
+  { immediate: true, flush: 'sync' },
+)
 
 const downloadGateHint = computed(() => {
   const status = canvas.content?.workflowStatus === 'draft' || !canvas.content?.workflowStatus
@@ -698,14 +742,19 @@ async function download() {
     try {
       const tenantId = authStore.effectiveTenantId || authStore.currentTenantId || 'default'
       const exported = await exportDocumentWorkflow(tenantId, payload.workflowId)
-      const version = exported.data
-      const exportedBody = version?.content || JSON.stringify(version ?? {})
+      const version = exported?.data
+      if (!exported?.success || typeof version?.content !== 'string') {
+        throw new Error('workflow export unavailable')
+      }
+      const exportedBody = version.content
       saveBlob(
         new Blob([String(exportedBody)], { type: 'text/plain;charset=utf-8' }),
         safeFileName(payload.title),
       )
       return
     } catch (error) {
+      // A 409 or network failure must revoke stale approval, never export a local draft.
+      canvas.hydrateWorkflowContent(payload.workflowId, { workflowStatus: 'unknown' })
       MessagePlugin.warning(t('chat.canvas.downloadFallback'))
       return
     }

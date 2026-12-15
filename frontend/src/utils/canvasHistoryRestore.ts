@@ -21,6 +21,39 @@ export interface MarketingImageEnrichOptions {
 
 export type CanvasPayloadInput = Omit<CanvasPayload, 'createdAt'> & { createdAt?: number }
 
+interface WorkflowRefreshOptions {
+  tenantId?: number | string
+  fetchWorkflow?: (
+    tenantId: number | string,
+    id: string,
+  ) => Promise<{ success: boolean; data: DocumentWorkflowDetail }>
+}
+
+/** Always revalidate workflow metadata, independently of cached/inline content. */
+export async function refreshWorkflowCanvasPayload(
+  payload: CanvasPayloadInput,
+  options: WorkflowRefreshOptions = {},
+): Promise<CanvasPayloadInput> {
+  if (!payload.workflowId) return payload
+  // Unknown is deliberately not an exportable state, even for cached approvals.
+  const restricted = { ...payload, workflowStatus: 'unknown' }
+  try {
+    const fetcher = options.fetchWorkflow || (await import('../api/document-workflow')).getDocumentWorkflow
+    const res = await fetcher(options.tenantId || 1, payload.workflowId)
+    const detail = res?.data
+    if (!res?.success || !detail?.workflow?.status) return restricted
+    const latestBody = Array.isArray(detail.versions) ? detail.versions[0]?.content : undefined
+    return {
+      ...payload,
+      workflowStatus: detail.workflow.status,
+      title: detail.workflow.title?.trim() ? detail.workflow.title : payload.title,
+      data: typeof latestBody === 'string' && latestBody.trim() ? latestBody : payload.data,
+    }
+  } catch {
+    return restricted
+  }
+}
+
 type AnyRecord = Record<string, unknown>
 
 function asRecord(val: unknown): AnyRecord | null {
@@ -292,40 +325,22 @@ export async function resolveArtifactCanvasPayload(
 
   if (toolName === 'submit_document_workflow') {
     const workflowId = pickStr(candidates, 'workflow_id')
-    let title = pickStr(candidates, 'title') || 'document workflow'
-    let workflowStatus = pickStr(candidates, 'status') || 'draft'
+    const title = pickStr(candidates, 'title') || 'document workflow'
+    const workflowStatus = pickStr(candidates, 'status') || 'draft'
     const docType = pickStr(candidates, 'doc_type') || 'general'
-    let body = pickStr(candidates, 'content')
+    const body = pickStr(candidates, 'content')
     const summary = pickStr(candidates, 'summary')
-
-    if (!body && workflowId) {
-      try {
-        const fetcher =
-          options.fetchWorkflow ||
-          (await import('../api/document-workflow')).getDocumentWorkflow
-        const res = await fetcher(options.tenantId || 1, workflowId)
-        const detail = res?.data
-        if (detail?.workflow?.status) workflowStatus = detail.workflow.status
-        if (detail?.workflow?.title) title = detail.workflow.title
-        const versions = Array.isArray(detail?.versions) ? detail.versions : []
-        if (versions.length > 0 && typeof versions[0]?.content === 'string' && versions[0].content.trim()) {
-          body = versions[0].content
-        }
-      } catch {
-        // 异步补全失败时回退摘要或标题，保证用户仍可打开画布
-      }
-    }
 
     const finalBody = body || summary || title
     if (!finalBody) return null
-    return {
+    return refreshWorkflowCanvasPayload({
       kind: 'text',
       title,
       data: finalBody,
       workflowId: workflowId || undefined,
       workflowStatus,
       docType,
-    }
+    }, options)
   }
 
   if (toolName === 'query_external_db') {
@@ -620,33 +635,20 @@ export async function restoreCanvasFromSessionMessages(
   )
 
   if (pendingWorkflowIds.length > 0) {
-    const fetcher =
-      options.fetchWorkflow ||
-      (await import('../api/document-workflow')).getDocumentWorkflow
-    const tenantId = options.tenantId || 1
+    // Revoke cached approvals before asynchronous history hydration completes.
+    for (const wfId of pendingWorkflowIds) {
+      canvas.hydrateWorkflowContent(wfId, { workflowStatus: 'unknown' })
+    }
     await Promise.all(
       pendingWorkflowIds.map(async (wfId) => {
-        try {
-          const res = await fetcher(tenantId, wfId)
-          if (canvas.activeSessionId && canvas.activeSessionId !== sid) return
-          const detail = res?.data
-          const versions = Array.isArray(detail?.versions) ? detail.versions : []
-          const latestBody =
-            versions.length > 0 && typeof versions[0]?.content === 'string'
-              ? versions[0].content
-              : ''
-          const latestStatus = detail?.workflow?.status
-          const latestTitle = detail?.workflow?.title
-          if (latestBody || latestStatus) {
-            canvas.hydrateWorkflowContent(wfId, {
-              data: latestBody || undefined,
-              workflowStatus: latestStatus || undefined,
-              title: latestTitle || undefined,
-            })
-          }
-        } catch {
-          // 单个工作流拉取失败不阻塞画布其余历史版本
-        }
+        const item = items.find((entry) => entry.payload.workflowId === wfId)!
+        const latest = await refreshWorkflowCanvasPayload(item.payload, options)
+        if (canvas.activeSessionId && canvas.activeSessionId !== sid) return
+        canvas.hydrateWorkflowContent(wfId, {
+          data: latest.data,
+          workflowStatus: latest.workflowStatus,
+          title: latest.title,
+        })
       }),
     )
   }

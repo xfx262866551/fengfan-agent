@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { transpileModule, ModuleKind, ScriptTarget } from 'typescript'
+import { computed, reactive, ref, watch, effectScope } from 'vue'
+import { refreshWorkflowCanvasPayload } from '../../utils/canvasHistoryRestore'
 import {
   isWorkflowCanvasPayload,
   isWorkflowDownloadBlocked,
@@ -417,4 +420,168 @@ test('embedded mode wires Teleport CanvasPanel and continueEdit flow without vio
     librarySrc.includes('artifact-thumb'),
     'ArtifactLibrary must render image thumbnails with fallback icon',
   )
+})
+
+
+// Execute the actual SFC handlers/computeds, not a duplicate download implementation.
+function sfcFunction(source: string, dependencies: Record<string, unknown>, result: string) {
+  const js = transpileModule(`${source}\nreturn ${result}`, {
+    compilerOptions: { target: ScriptTarget.ES2022, module: ModuleKind.None },
+  }).outputText
+  return new Function(...Object.keys(dependencies), js)(...Object.values(dependencies))
+}
+
+function workflowDownloadHarness(exporter: () => Promise<unknown>) {
+  const source = readFileSync(join(import.meta.dirname, 'CanvasPanel.vue'), 'utf8')
+  const gate = source.slice(source.indexOf('const isWorkflowContent ='), source.indexOf('// Revalidate restored'))
+  const download = source.slice(source.indexOf('async function download()'), source.indexOf('const safeWebpageSrc ='))
+  const canvas = reactive({
+    content: { kind: 'text', workflowId: 'wf-panel', workflowStatus: 'in_review', data: 'LOCAL DRAFT', title: 'Doc' },
+    hydrateWorkflowContent(_id: string, patch: { workflowStatus: string }) {
+      this.content.workflowStatus = patch.workflowStatus
+    },
+  })
+  const saved: Blob[] = []
+  const warnings: string[] = []
+  const actual = sfcFunction(gate + download, {
+    canvas, computed, ref,
+    authStore: { effectiveTenantId: 42 }, exportDocumentWorkflow: exporter,
+    MessagePlugin: { warning: (message: string) => warnings.push(message) },
+    downloadGateHint: ref('blocked'), t: (key: string) => key,
+    saveBlob: (blob: Blob) => saved.push(blob), safeFileName: () => 'doc.txt',
+  }, '{ download, isDownloadBlockedByGate, refreshingWorkflow }')
+  assert.match(source, /v-if="canvas.content && isDownloadBlockedByGate"/)
+  assert.match(source, /<t-button[^>]*:disabled="true"/)
+  return { ...actual, canvas, saved, warnings }
+}
+
+test('CanvasPanel actual gate disables before review, enables after approval, and blocks revocation', async () => {
+  let exports = 0
+  const h = workflowDownloadHarness(async () => {
+    exports++
+    return { success: true, data: { content: 'SERVER APPROVED BODY' } }
+  })
+  assert.equal(h.isDownloadBlockedByGate.value, true)
+  await h.download()
+  assert.equal(exports, 0)
+  for (const status of ['approved', 'published']) {
+    h.canvas.content.workflowStatus = status
+    assert.equal(h.isDownloadBlockedByGate.value, false)
+    await h.download()
+    assert.equal(await h.saved.at(-1)!.text(), 'SERVER APPROVED BODY')
+  }
+  h.refreshingWorkflow.value = true
+  assert.equal(h.isDownloadBlockedByGate.value, true, 'pending refresh must block stale approvals')
+  h.refreshingWorkflow.value = false
+  for (const status of ['draft', 'rejected', 'unknown']) {
+    h.canvas.content.workflowStatus = status
+    assert.equal(h.isDownloadBlockedByGate.value, true)
+    await h.download()
+  }
+  assert.equal(exports, 2)
+})
+
+for (const failure of ['409', 'network', 'unsuccessful', 'malformed']) {
+  test(`CanvasPanel actual export handler never saves local draft after ${failure}`, async () => {
+    const h = workflowDownloadHarness(async () => {
+      if (failure === '409') throw Object.assign(new Error('approval revoked'), { response: { status: 409 } })
+      if (failure === 'network') throw new Error('offline')
+      if (failure === 'unsuccessful') return { success: false, data: { content: 'not authorized' } }
+      return { success: true, data: {} }
+    })
+    h.canvas.content.workflowStatus = 'approved'
+    await h.download()
+    assert.equal(h.saved.length, 0, 'must not fall through to the local text export')
+    assert.equal(h.warnings.length, 1)
+    assert.equal(h.isDownloadBlockedByGate.value, true, 'failed export revokes cached approval')
+  })
+}
+
+test('DocumentWorkflowResult actual click handler refreshes even after content is cached', async () => {
+  const source = readFileSync(join(import.meta.dirname, '../../views/chat/components/tool-results/DocumentWorkflowResult.vue'), 'utf8')
+  const handler = source.slice(source.indexOf('async function handleOpenInCanvas()'), source.indexOf('function handleGoToApprovalPage()'))
+  const opened: any[] = []
+  const latestStatus = ref('in_review')
+  const latestContent = ref('CACHED BODY')
+  const latestTitle = ref('Cached title')
+  let status = 'approved'
+  let fail = false
+  let calls = 0
+  const click = sfcFunction(handler, {
+    loadingCanvas: ref(false), latestStatus, latestContent, latestTitle,
+    currentStatus: computed(() => latestStatus.value),
+    title: computed(() => latestTitle.value), docType: ref('gongwen'),
+    workflowId: ref('wf-card'), record: ref({ content: 'INLINE BODY' }),
+    summaryText: ref('Summary'), resolveTenantId: () => 42,
+    canvas: { openWith: (payload: unknown) => opened.push(payload) },
+    canvasCopy: ref({ loadWorkflowFailed: 'failed' }), MessagePlugin: { warning() {} },
+    refreshWorkflowCanvasPayload,
+    getDocumentWorkflow: async () => {
+      calls++
+      if (fail) throw new Error('offline')
+      return { success: true, data: { workflow: { status, title: 'Latest title' }, versions: [{ content: 'Latest body' }] } }
+    },
+  }, 'handleOpenInCanvas')
+  for (const next of ['approved', 'published', 'draft', 'rejected']) {
+    status = next
+    await click()
+    assert.equal(opened.at(-1).workflowStatus, next)
+    assert.equal(opened.at(-1).data, 'Latest body')
+    assert.equal(opened.at(-1).title, 'Latest title')
+  }
+  latestStatus.value = 'approved'
+  fail = true
+  await click()
+  assert.equal(opened.at(-1).workflowStatus, 'unknown')
+  assert.equal(isWorkflowDownloadBlocked(opened.at(-1)), true)
+  assert.equal(calls, 5)
+})
+
+test('CanvasPanel visible workflow refresh ignores stale responses and cleans up polling', async () => {
+  const source = readFileSync(join(import.meta.dirname, 'CanvasPanel.vue'), 'utf8')
+  const watcher = source.slice(source.indexOf('// Revalidate restored'), source.indexOf('const downloadGateHint ='))
+  const canvas = reactive({
+    visible: true, currentVersionId: 'v1', activeSessionId: 's1',
+    content: { kind: 'text', workflowId: 'wf-1', workflowStatus: 'in_review', title: 'Doc', data: 'Body' },
+    hydrateWorkflowContent(_id: string, patch: object) { this.content = { ...this.content, ...patch } },
+  })
+  const requests: Array<(payload: unknown) => void> = []
+  let poll!: () => void
+  let cleanups = 0
+  const refreshingWorkflow = ref(false)
+  const scope = effectScope()
+  scope.run(() => sfcFunction(watcher, {
+    canvas, watch, refreshingWorkflow, authStore: reactive({ effectiveTenantId: 42, currentTenantId: 42 }),
+    refreshWorkflowCanvasPayload: () => new Promise((resolve) => requests.push(resolve)),
+    setInterval: (callback: () => void) => { poll = callback; return 1 },
+    clearInterval: () => cleanups++,
+  }, 'undefined'))
+  const settle = async () => { await Promise.resolve(); await Promise.resolve() }
+  try {
+    assert.equal(refreshingWorkflow.value, true)
+    requests[0]({ ...canvas.content, workflowStatus: 'approved' })
+    await settle()
+    assert.equal(canvas.content.workflowStatus, 'approved')
+    assert.equal(requests.length, 1, 'hydrating content must not recursively trigger another request')
+    assert.equal(refreshingWorkflow.value, false)
+    poll()
+    requests[1]({ ...canvas.content, workflowStatus: 'rejected' })
+    await settle()
+    assert.equal(isWorkflowDownloadBlocked(canvas.content), true)
+    poll()
+    canvas.activeSessionId = 's2'
+    requests[2]({ ...canvas.content, workflowStatus: 'approved' })
+    await settle()
+    assert.equal(canvas.content.workflowStatus, 'rejected', 'old session response must not grant export')
+    requests[3]({ ...canvas.content, workflowStatus: 'unknown' })
+    await settle()
+    assert.equal(isWorkflowDownloadBlocked(canvas.content), true)
+    canvas.visible = false
+    const count = requests.length
+    poll()
+    assert.equal(requests.length, count, 'hidden workflow must not poll')
+  } finally {
+    scope.stop()
+  }
+  assert.ok(cleanups >= 2)
 })

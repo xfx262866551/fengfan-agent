@@ -42,6 +42,7 @@ import type { DocumentWorkflowResultData } from '@/types/tool-results'
 import { useChatCanvasStore } from '@/stores/chatCanvas'
 import { useAuthStore } from '@/stores/auth'
 import { getDocumentWorkflow } from '@/api/document-workflow'
+import { refreshWorkflowCanvasPayload } from '@/utils/canvasHistoryRestore'
 import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides'
 
 // 任务136/A69⑦：文档工作流（submit_document_workflow）专属回放卡片。
@@ -61,6 +62,7 @@ const canvasCopy = computed(() => getEnterpriseCopy(locale.value).canvas)
 const record = computed(() => (props.data || {}) as DocumentWorkflowResultData)
 const latestStatus = ref('')
 const latestContent = ref('')
+const latestTitle = ref('')
 const loadingCanvas = ref(false)
 
 watch(
@@ -74,7 +76,7 @@ watch(
 )
 
 const workflowId = computed(() => String(record.value.workflow_id || '').trim())
-const title = computed(() => String(record.value.title || '').trim() || canvasCopy.value.defaultDocTitle)
+const title = computed(() => latestTitle.value || String(record.value.title || '').trim() || canvasCopy.value.defaultDocTitle)
 const docType = computed(() => String(record.value.doc_type || 'general').trim())
 
 const docTypeLabel = computed(() => {
@@ -135,24 +137,22 @@ async function handleOpenInCanvas() {
   let body = String(latestContent.value || record.value.content || '').trim()
   let status = currentStatus.value
 
-  if (workflowId.value && (!body || !latestContent.value)) {
+  if (workflowId.value) {
     loadingCanvas.value = true
     try {
-      const res = await getDocumentWorkflow(resolveTenantId(), workflowId.value)
-      const detail = res?.data
-      if (detail?.workflow?.status) {
-        status = detail.workflow.status
-        latestStatus.value = status
-      }
-      const versions = Array.isArray(detail?.versions) ? detail.versions : []
-      if (versions.length > 0 && typeof versions[0]?.content === 'string' && versions[0].content.trim()) {
-        body = versions[0].content
-        latestContent.value = body
-      }
-    } catch {
-      if (!body) {
-        MessagePlugin.warning(canvasCopy.value.loadWorkflowFailed)
-      }
+      const latest = await refreshWorkflowCanvasPayload({
+        kind: 'text',
+        title: title.value,
+        data: body,
+        workflowId: workflowId.value,
+        workflowStatus: status,
+      }, { tenantId: resolveTenantId(), fetchWorkflow: getDocumentWorkflow })
+      status = latest.workflowStatus || 'unknown'
+      latestStatus.value = status
+      latestTitle.value = latest.title
+      body = latest.data
+      latestContent.value = body
+      if (status === 'unknown') MessagePlugin.warning(canvasCopy.value.loadWorkflowFailed)
     } finally {
       loadingCanvas.value = false
     }

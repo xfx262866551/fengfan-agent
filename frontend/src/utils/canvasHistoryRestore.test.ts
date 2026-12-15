@@ -544,3 +544,85 @@ test('submit_document_workflow with inline content still marks needsWorkflowHydr
   assert.equal(canvas.content?.workflowStatus, 'approved')
   assert.equal(canvas.content?.data, '已批准定稿正文')
 })
+
+
+function inlineWorkflowEvent(status: string) {
+  return {
+    type: 'tool_call', tool_name: 'submit_document_workflow', success: true,
+    tool_data: { workflow_id: 'wf-refresh', status, title: 'Cached title', content: 'Cached body' },
+  }
+}
+
+function workflowResponse(status: string) {
+  return {
+    success: true,
+    data: {
+      workflow: { id: 'wf-refresh', status, title: 'Latest title' } as any,
+      versions: [{ content: 'Latest body' } as any],
+    },
+  }
+}
+
+for (const [cached, latest] of [
+  ['in_review', 'approved'], ['in_review', 'published'],
+  ['approved', 'draft'], ['approved', 'rejected'],
+]) {
+  test(`inline workflow reopens with fresh status: ${cached} -> ${latest}`, async () => {
+    const event = inlineWorkflowEvent(cached)
+    let status = cached
+    let requests = 0
+    const options = {
+      tenantId: 42,
+      fetchWorkflow: async (tenantId: number | string, id: string) => {
+        assert.equal(tenantId, 42)
+        assert.equal(id, 'wf-refresh')
+        requests++
+        return workflowResponse(status)
+      },
+    }
+    assert.equal((await resolveArtifactCanvasPayload(event, options))?.workflowStatus, cached)
+    status = latest
+    const payload = await resolveArtifactCanvasPayload(event, options)
+    assert.equal(requests, 2, 'inline content must never bypass a refresh')
+    assert.equal(payload?.workflowStatus, latest)
+    assert.equal(payload?.title, 'Latest title')
+    assert.equal(payload?.data, 'Latest body')
+    assert.equal(isWorkflowDownloadBlocked(payload as any), !['approved', 'published'].includes(latest))
+    assert.equal(event.tool_data.status, cached, 'do not mutate historical snapshots')
+  })
+}
+
+for (const failure of ['network', 'unsuccessful', 'missing-status']) {
+  test(`cached approval fails closed on ${failure}`, async () => {
+    const payload = await resolveArtifactCanvasPayload(inlineWorkflowEvent('approved'), {
+      fetchWorkflow: async () => {
+        if (failure === 'network') throw new Error('offline')
+        const res = workflowResponse('approved')
+        if (failure === 'unsuccessful') res.success = false
+        else res.data.workflow.status = undefined
+        return res
+      },
+    })
+    assert.equal(payload?.data, 'Cached body', 'preview remains usable offline')
+    assert.equal(payload?.workflowStatus, 'unknown')
+    assert.equal(isWorkflowDownloadBlocked(payload as any), true)
+  })
+}
+
+test('history hydration revokes cached approval while pending and after failure', async () => {
+  ensureLocalStorageMock()
+  setActivePinia(createPinia())
+  const canvas = useChatCanvasStore()
+  let reject!: (error: Error) => void
+  const pending = restoreCanvasFromSessionMessages({
+    sessionId: 'sess-fail-closed', canvasStore: canvas,
+    messages: [{ role: 'assistant', agentEventStream: [inlineWorkflowEvent('approved')] }],
+    fetchWorkflow: () => new Promise((_resolve, fail) => { reject = fail }),
+  })
+  assert.equal(isWorkflowDownloadBlocked(canvas.content), true)
+  reject(new Error('offline'))
+  await pending
+  assert.equal(canvas.content?.workflowStatus, 'unknown')
+  assert.equal(isWorkflowDownloadBlocked(canvas.content), true)
+  assert.equal(isWorkflowDownloadBlocked(canvas.versions[0]), true)
+})

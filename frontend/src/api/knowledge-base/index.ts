@@ -471,6 +471,36 @@ export function rebuildKBIndex(kbId: string) {
   return post(`/api/v1/knowledge-bases/${kbId}/rebuild-index`, {});
 }
 
+export interface KnowledgeBaseDeletePreview {
+  knowledge_base_id: string;
+  name: string;
+  type: string;
+  knowledge_count: number;
+  document_count: number;
+  faq_container_count: number;
+  chunk_count: number;
+  faq_entry_count: number;
+  wiki_page_count: number;
+  wiki_folder_count: number;
+  data_source_count: number;
+  share_count: number;
+  storage_bytes: number;
+  vector_index_cleanup: boolean;
+  irreversible: boolean;
+}
+
+export async function getKnowledgeBaseDeletePreview(id: string): Promise<{
+  success: boolean;
+  data: KnowledgeBaseDeletePreview;
+  message?: string;
+}> {
+  return (await get(`/api/v1/knowledge-bases/${id}/delete-preview`)) as unknown as {
+    success: boolean;
+    data: KnowledgeBaseDeletePreview;
+    message?: string;
+  };
+}
+
 export function deleteKnowledgeBase(id: string) {
   return del(`/api/v1/knowledge-bases/${id}`);
 }
