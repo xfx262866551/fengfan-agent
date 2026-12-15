@@ -187,10 +187,17 @@ func checkPostgresPrivileges(ctx context.Context, db *sql.DB, res *ReadOnlyCheck
 	}
 
 	// 账号级检查先行：超级用户等于全库可写，无须再探测。
-	var isSuper bool
-	if err := db.QueryRowContext(ctx,
-		`SELECT rolsuper FROM pg_roles WHERE rolname = current_user`).
-		Scan(&isSuper); err != nil {
+	const roleQuery = `
+		SELECT rolsuper,
+		       has_database_privilege(current_user, current_database(), 'CREATE'),
+		       EXISTS (
+		           SELECT 1 FROM pg_namespace n
+		           WHERE n.nspname !~ '^pg_(temp|toast_temp)_'
+		             AND has_schema_privilege(current_user, n.oid, 'CREATE')
+		       )
+		FROM pg_roles WHERE rolname = current_user`
+	var isSuper, databaseCreate, schemaCreate bool
+	if err := db.QueryRowContext(ctx, roleQuery).Scan(&isSuper, &databaseCreate, &schemaCreate); err != nil {
 		return failClosed("postgres: role privilege probe failed (fail-closed)",
 			"postgres: pg_roles query error: "+err.Error())
 	}
@@ -198,6 +205,12 @@ func checkPostgresPrivileges(ctx context.Context, db *sql.DB, res *ReadOnlyCheck
 		res.Evidence = append(res.Evidence, "postgres: current user is superuser")
 		return failClosed("postgres: superuser account cannot be verified read-only",
 			"postgres: superuser detected")
+	}
+
+	// CREATE on a database or even an empty schema permits persistent objects. TEMP is separate.
+	if databaseCreate || schemaCreate {
+		return failClosed("postgres: CREATE privilege on database or schema",
+			fmt.Sprintf("postgres: database CREATE=%t, schema CREATE=%t", databaseCreate, schemaCreate))
 	}
 
 	// 库级只读保证（备用：仅当表级探测没有对象时作为兜底依据）。
@@ -223,15 +236,19 @@ func checkPostgresPrivileges(ctx context.Context, db *sql.DB, res *ReadOnlyCheck
 	const q = `
 		SELECT
 			quote_ident(n.nspname) || '.' || quote_ident(c.relname) AS full_name,
-			has_namespace_privilege(current_user, n.oid, 'USAGE') AND has_table_privilege(current_user, c.oid, 'INSERT') AS can_insert,
-			has_namespace_privilege(current_user, n.oid, 'USAGE') AND has_table_privilege(current_user, c.oid, 'UPDATE') AS can_update,
-			has_namespace_privilege(current_user, n.oid, 'USAGE') AND has_table_privilege(current_user, c.oid, 'DELETE') AS can_delete,
-			has_namespace_privilege(current_user, n.oid, 'USAGE') AND has_table_privilege(current_user, c.oid, 'TRUNCATE') AS can_truncate
+			has_schema_privilege(current_user, n.oid, 'USAGE')
+				AND has_any_column_privilege(current_user, c.oid, 'INSERT') AS can_insert,
+			has_schema_privilege(current_user, n.oid, 'USAGE')
+				AND has_any_column_privilege(current_user, c.oid, 'UPDATE') AS can_update,
+			has_schema_privilege(current_user, n.oid, 'USAGE')
+				AND has_table_privilege(current_user, c.oid, 'DELETE') AS can_delete,
+			has_schema_privilege(current_user, n.oid, 'USAGE')
+				AND has_table_privilege(current_user, c.oid, 'TRUNCATE') AS can_truncate
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE c.relkind IN ('r','p')
+		WHERE c.relkind IN ('r','p','v','f') AND c.relpersistence <> 't'
 		  AND n.nspname NOT IN ('pg_catalog','information_schema')
-		  AND n.nspname NOT LIKE 'pg_toast%'
+		  AND n.nspname !~ '^pg_toast'
 		ORDER BY n.nspname, c.relname`
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {

@@ -888,8 +888,9 @@ func (r *chunkRepository) ListAllFAQChunksByKnowledgeID(
 	for {
 		var batchChunks []*types.Chunk
 		if err := r.db.WithContext(ctx).
-			Select("id, content_hash").
+			Select("id, content_hash, metadata, tag_id, is_enabled, flags").
 			Where("tenant_id = ? AND knowledge_id = ? AND chunk_type = ?", tenantID, knowledgeID, types.ChunkTypeFAQ).
+			Order("id").
 			Offset(offset).
 			Limit(batchSize).
 			Find(&batchChunks).Error; err != nil {
@@ -915,7 +916,7 @@ func (r *chunkRepository) ListAllFAQChunksByKnowledgeID(
 }
 
 // ListAllFAQChunksWithMetadataByKnowledgeBaseID lists all FAQ chunks for a knowledge base ID
-// Returns ID and Metadata fields for duplicate question checking
+// Includes the content hash and operational flags for append deduplication.
 // Uses batch query to handle large datasets
 func (r *chunkRepository) ListAllFAQChunksWithMetadataByKnowledgeBaseID(
 	ctx context.Context,
@@ -929,9 +930,10 @@ func (r *chunkRepository) ListAllFAQChunksWithMetadataByKnowledgeBaseID(
 	for {
 		var batchChunks []*types.Chunk
 		if err := r.db.WithContext(ctx).
-			Select("id, metadata").
+			Select("id, metadata, content_hash, is_enabled, flags").
 			Where("tenant_id = ? AND knowledge_base_id = ? AND chunk_type = ? AND status = ?",
 				tenantID, kbID, types.ChunkTypeFAQ, types.ChunkStatusIndexed).
+			Order("id").
 			Offset(offset).
 			Limit(batchSize).
 			Find(&batchChunks).Error; err != nil {

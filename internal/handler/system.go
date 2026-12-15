@@ -1842,7 +1842,7 @@ func (h *SystemHandler) ResetUserPassword(c *gin.Context) {
 	req.Email = strings.TrimSpace(req.Email)
 
 	if err := service.ValidatePasswordPolicy(req.NewPassword, h.complexPasswordEnabled(ctx)); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writePasswordPolicyError(c, err)
 		return
 	}
 
@@ -1859,7 +1859,7 @@ func (h *SystemHandler) ResetUserPassword(c *gin.Context) {
 
 	if err := h.userSvc.AdminResetPassword(ctx, user.ID, req.NewPassword); err != nil {
 		if service.IsPasswordPolicyError(err) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			writePasswordPolicyError(c, err)
 			return
 		}
 		logger.Errorf(ctx, "Failed to reset password for user %s: %v", user.ID, err)
@@ -1944,8 +1944,8 @@ func (h *SystemHandler) CreateSystemUser(c *gin.Context) {
 				"idempotent":         true,
 			})
 			c.JSON(http.StatusOK, CreateSystemUserResponse{User: user.ToUserInfo()})
-		case errors.Is(err, service.ErrPasswordPolicy):
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		case service.IsPasswordPolicyError(err):
+			writePasswordPolicyError(c, err)
 		case errors.Is(err, service.ErrUserIdentityConflict):
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		default:

@@ -166,6 +166,19 @@ func (h *SystemHandler) complexPasswordEnabled(ctx context.Context) bool {
 	return service.ResolveComplexPasswordEnabled(ctx, h.cfg, h.systemSettingSvc)
 }
 
+// Only expose the public policy message, even when a service wraps the error.
+func passwordPolicyMessage(err error) string {
+	if stderrors.Is(err, service.ErrComplexPasswordPolicy) {
+		return service.ErrComplexPasswordPolicy.Error()
+	}
+	return service.ErrPasswordPolicy.Error()
+}
+
+// Admin endpoints use a flat error string. Keep it compatible with existing clients.
+func writePasswordPolicyError(c *gin.Context, err error) {
+	c.JSON(http.StatusBadRequest, gin.H{"code": service.DetailPasswordPolicy, "error": passwordPolicyMessage(err)})
+}
+
 // Register godoc
 // @Summary      用户注册
 // @Description  注册新用户账号
@@ -219,7 +232,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	// auto-provision uses an untyped random secret the user never types.
 	if err := service.ValidatePasswordPolicy(req.Password, h.complexPasswordEnabled(ctx)); err != nil {
 		logger.Error(ctx, "Invalid password policy")
-		appErr := errors.NewValidationError(err.Error())
+		appErr := errors.NewValidationError(err.Error()).WithDetails(service.DetailPasswordPolicy)
 		_ = c.Error(appErr)
 		return
 	}
@@ -809,7 +822,7 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 	if err != nil {
 		switch {
 		case service.IsPasswordPolicyError(err):
-			appErr := errors.NewValidationError("Password policy violation").
+			appErr := errors.NewValidationError(passwordPolicyMessage(err)).
 				WithDetails(service.DetailPasswordPolicy)
 			_ = c.Error(appErr)
 			return

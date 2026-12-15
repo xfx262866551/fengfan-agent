@@ -273,7 +273,7 @@ func TestTask228_CompanyGlobalServicesHonorRootAdminAndSystemAdmin(t *testing.T)
 	assert.ElementsMatch(t, []uint64{1, 2}, qRepo.scopes[1])
 
 	// 2. OrgStructureService.IsCompanyAdmin, OrgLifecycleService.requireCompanyRootAdmin,
-	// OfficeBrandService, and kbBorrowService.isCompanyAdmin with IsSystemAdminFromContext.
+	// OfficeBrandService, and kbBorrowService.isCompanyRootAdmin with IsSystemAdminFromContext.
 	db := openTask228MemoryDB(t, &types.Tenant{}, &types.TenantMember{})
 	rootID := uint64(1)
 	require.NoError(t, db.Create(&types.Tenant{ID: 1, Name: "风帆总部", Status: types.DepartmentStatusActive}).Error)
@@ -317,9 +317,12 @@ func TestTask228_CompanyGlobalServicesHonorRootAdminAndSystemAdmin(t *testing.T)
 	assert.Equal(t, "风帆新品牌", brand.Name)
 
 	borrowImpl := &kbBorrowService{tenantRepo: tenantRepo, memberSvc: memberSvc}
-	bIsComp, err := borrowImpl.isCompanyAdmin(sysCallerCtx, "sysadmin-no-membership")
-	require.NoError(t, err)
-	assert.True(t, bIsComp, "kbBorrowService.isCompanyAdmin must honor SystemAdmin")
+	// R24: kbBorrowService.isCompanyAdmin was replaced by the root-bound
+	// isCompanyRootAdmin (same SystemAdmin semantics, stricter membership check).
+	assert.True(t, borrowImpl.isCompanyRootAdmin(sysCallerCtx, "sysadmin-no-membership"),
+		"kbBorrowService.isCompanyRootAdmin must honor SystemAdmin")
+	assert.False(t, borrowImpl.isCompanyRootAdmin(sysCallerCtx, "ordinary-user"),
+		"SystemAdmin caller context must not elevate unrelated userID checks in kbBorrowService")
 }
 
 // X-P1-11: WikiPortalService returns ErrPortalUnauthorized (401) for anonymous

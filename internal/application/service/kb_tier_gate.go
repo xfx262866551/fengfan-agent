@@ -348,6 +348,9 @@ func WireEnterpriseKBHierarchyGate(
 		return
 	}
 	kbs.orgIdentityGate = newOrgIdentityGate(db, memberService, settings)
+	if shares, ok := kbs.kbShareService.(*kbShareService); ok {
+		shares.companyGate = kbs.orgIdentityGate
+	}
 }
 
 // authorizeKBAccessWithTiers = authorizeKBAccess + 企业审批放行 + 分层判定。

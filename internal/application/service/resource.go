@@ -246,6 +246,18 @@ func (s *resourceCatalog) GetMessageFileBindings(
 	return s.repo.GetMessageFileBindings(ctx, tenantID, resource.ID, messageID)
 }
 
+// ReleaseTombstonedArtifacts runs after the last live artifact for this URL
+// disappears. Forks can have no binding of their own, so releasing just the
+// final message would leave the original message's binding behind.
+func (s *resourceCatalog) ReleaseTombstonedArtifacts(
+	ctx context.Context, resource *types.StoredResource,
+) (int64, error) {
+	if err := s.repo.DeleteTombstonedArtifactBindings(ctx, resource); err != nil {
+		return -1, err
+	}
+	return s.repo.CountBindings(ctx, resource.ID)
+}
+
 // Release implements interfaces.ResourceCatalog.
 //
 // Unbinding and counting are deliberately not a single transaction. A racing

@@ -119,6 +119,20 @@ func (r *resourceRepository) DeleteBinding(ctx context.Context, resourceID, owne
 		Delete(&types.ResourceBinding{}).Error
 }
 
+// DeleteTombstonedArtifactBindings includes earlier deletes deferred while a fork
+// still shared the URL. A message may also own the resource for another reason.
+func (r *resourceRepository) DeleteTombstonedArtifactBindings(
+	ctx context.Context, resource *types.StoredResource,
+) error {
+	db := r.db.WithContext(ctx)
+	owners := db.Model(&types.MessageArtifactRecord{}).Select("message_id").
+		Where("url = ? AND deleted_at IS NOT NULL", types.BuildResourcePath(resource.Handle))
+	return db.Where("resource_id = ? AND tenant_id = ?", resource.ID, resource.TenantID).
+		Where("owner_type = ? AND relation = ?", types.ResourceOwnerMessage, types.ResourceRelationArtifact).
+		Where("owner_id IN (?)", owners).
+		Delete(&types.ResourceBinding{}).Error
+}
+
 func (r *resourceRepository) CountBindings(ctx context.Context, resourceID string) (int64, error) {
 	var count int64
 	err := r.db.WithContext(ctx).Model(&types.ResourceBinding{}).

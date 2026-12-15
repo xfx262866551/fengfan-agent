@@ -108,37 +108,51 @@ func (h *Handler) locateArtifactBlob(
 		// nothing else can be holding a reference to it.
 		return ref.URL, tenantID, "", true
 	}
-	// -1 means the reference is not a catalog handle, i.e. there are no claims
-	// to account for; only a non-negative count is a real answer.
-	remaining := int64(-1)
-	for _, messageID := range ref.MessageIDs {
-		count, err := h.resourceCatalog.Release(ctx, ref.URL, types.ResourceOwnerMessage, messageID)
-		if err != nil {
-			logger.Warnf(ctx, "artifact delete: failed to release %s, blob kept: %v", ref.URL, err)
-			return "", 0, "", false
-		}
-		if count >= 0 {
-			remaining = count
-		}
-	}
-	if remaining > 0 {
-		logger.Infof(ctx, "artifact delete: keeping %s, %d owner(s) still reference it", ref.URL, remaining)
-		return "", 0, "", false
-	}
 	resolved, resource, err := h.resourceCatalog.ResolvePath(ctx, ref.URL)
 	if err != nil {
 		logger.Warnf(ctx, "artifact delete: failed to resolve %s, blob kept: %v", ref.URL, err)
 		return "", 0, "", false
 	}
-	if resource == nil {
-		return resolved, tenantID, "", true
-	}
-	if resource.TenantID != tenantID {
+	if resource != nil && resource.TenantID != tenantID {
 		// The session is the caller's, so its artifacts should be too. A
 		// mismatch means the url points somewhere unexpected; leave it alone.
 		logger.Warnf(ctx, "artifact delete: %s belongs to tenant %d, not %d; blob kept",
 			ref.URL, resource.TenantID, tenantID)
 		return "", 0, "", false
 	}
+	remaining, err := h.releaseArtifactBindings(ctx, resource, ref)
+	if err != nil {
+		logger.Warnf(ctx, "artifact delete: failed to release %s, blob kept: %v", ref.URL, err)
+		return "", 0, "", false
+	}
+	if remaining > 0 {
+		logger.Infof(ctx, "artifact delete: keeping %s, %d owner(s) still reference it", ref.URL, remaining)
+		return "", 0, "", false
+	}
+	if resource == nil {
+		return resolved, tenantID, "", true
+	}
 	return resolved, resource.TenantID, resource.StorageBackendID, true
+}
+
+func (h *Handler) releaseArtifactBindings(
+	ctx context.Context, resource *types.StoredResource, ref types.ArtifactBlobRef,
+) (int64, error) {
+	if catalog, ok := h.resourceCatalog.(interface {
+		ReleaseTombstonedArtifacts(context.Context, *types.StoredResource) (int64, error)
+	}); ok && resource != nil {
+		return catalog.ReleaseTombstonedArtifacts(ctx, resource)
+	}
+	// Catalogs without access to message tombstones can only release known owners.
+	remaining := int64(-1)
+	for _, messageID := range ref.MessageIDs {
+		count, err := h.resourceCatalog.Release(ctx, ref.URL, types.ResourceOwnerMessage, messageID)
+		if err != nil {
+			return -1, err
+		}
+		if count >= 0 {
+			remaining = count
+		}
+	}
+	return remaining, nil
 }

@@ -85,8 +85,8 @@ func TestStageAReadOnlyVerifierScansBeyond50TablesAndFailsClosedOnMySQL(t *testi
 		require.NoError(t, err)
 		defer db.Close()
 
-		mock.ExpectQuery("SELECT rolsuper FROM pg_roles").
-			WillReturnRows(sqlmock.NewRows([]string{"rolsuper"}).AddRow(false))
+		mock.ExpectQuery("SELECT rolsuper,").
+			WillReturnRows(sqlmock.NewRows([]string{"rolsuper", "db_create", "schema_create"}).AddRow(false, false, false))
 		mock.ExpectQuery("SELECT pg_is_in_recovery").
 			WillReturnRows(sqlmock.NewRows([]string{"pg_is_in_recovery"}).AddRow(false))
 		mock.ExpectQuery("FROM pg_settings WHERE name = 'default_transaction_read_only'").

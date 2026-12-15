@@ -166,10 +166,7 @@ func (s *externalDataSourceService) SeedDemoERPDataCenter(
 	}
 
 	// 只读认证（A21）：erp_readonly 必须非超级用户且仅具 SELECT 权限。
-	if _, err := s.Test(ctx, tenantID, ds.ID); err != nil {
-		return nil, fmt.Errorf("demo erp datasource readonly check failed: %w", err)
-	}
-	if err := s.Enable(ctx, tenantID, ds.ID); err != nil {
+	if err := s.enableVerifiedDemo(ctx, tenantID, ds.ID); err != nil {
 		return nil, err
 	}
 	if _, err := s.ScanSchema(ctx, tenantID, ds.ID); err != nil {

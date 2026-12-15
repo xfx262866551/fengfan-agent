@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -588,7 +589,38 @@ func (s *documentWorkflowService) Export(
 	s.logAudit(ctx, w, types.AuditActionDocExported, map[string]any{
 		"version": latest.Version, "exporter": caller.UserID,
 	})
+	// The canvas saves Content directly. Keep the visible line and JSON metadata
+	// identical, without changing the reviewed snapshot or masking an empty body.
+	if SecurityWatermarkEnabled(ctx, s.settings) && strings.TrimSpace(latest.Content) != "" {
+		export := *latest
+		export.Watermark = documentExportWatermark(ctx, caller.UserID)
+		export.Content = export.Watermark + "\n\n" + latest.Content
+		return &export, nil
+	}
 	return latest, nil
+}
+
+func documentExportWatermark(ctx context.Context, userID string) string {
+	identity := userID
+	if user, _ := ctx.Value(types.UserContextKey).(*types.User); user != nil && user.ID == userID {
+		if name := strings.TrimSpace(user.Username); name != "" {
+			identity = name
+		} else if email := strings.TrimSpace(user.Email); email != "" {
+			identity = email
+		}
+	}
+	// A display name must not introduce Markdown links, HTML or extra lines.
+	identity = strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) || strings.ContainsRune("@._-+", r) {
+			return r
+		}
+		return ' '
+	}, identity)
+	identity = strings.Join(strings.Fields(identity), " ")
+	if identity == "" {
+		identity = userID
+	}
+	return fmt.Sprintf("【安全水印 · %s · %s】", identity, time.Now().UTC().Format(time.RFC3339))
 }
 
 // loadLatestInScopes 按 scopes 依次找（任务116/A67②）：普通调用者只有本

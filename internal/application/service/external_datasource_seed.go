@@ -168,10 +168,7 @@ func (s *externalDataSourceService) SeedDemoOADataCenter(
 	}
 
 	// 只读认证（A21）：该角色非 rolsuper、public 全 REVOKE、oa_center 仅 SELECT —— 必须通过才可启用。
-	if _, err := s.Test(ctx, tenantID, ds.ID); err != nil {
-		return nil, fmt.Errorf("demo datasource readonly check failed: %w", err)
-	}
-	if err := s.Enable(ctx, tenantID, ds.ID); err != nil {
+	if err := s.enableVerifiedDemo(ctx, tenantID, ds.ID); err != nil {
 		return nil, err
 	}
 	if _, err := s.ScanSchema(ctx, tenantID, ds.ID); err != nil {
@@ -510,4 +507,16 @@ func parseIntDefault(raw string, def int) int {
 		return def
 	}
 	return n
+}
+
+// Test reports a rejected credential as a successful probe with ReadOnly=false.
+func (s *externalDataSourceService) enableVerifiedDemo(ctx context.Context, tenantID uint64, id string) error {
+	result, err := s.Test(ctx, tenantID, id)
+	if err != nil {
+		return fmt.Errorf("demo datasource readonly check failed: %w", err)
+	}
+	if !result.ReadOnly {
+		return fmt.Errorf("%w: %s", ErrExternalDBNotReadOnly, result.Reason)
+	}
+	return s.Enable(ctx, tenantID, id)
 }

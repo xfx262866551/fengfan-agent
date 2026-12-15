@@ -3,15 +3,13 @@ package handler
 import (
 	"net/http"
 
+	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
 )
-
-const securityWatermarkSettingKey = "enterprise.security_watermark_enabled"
-const securityWatermarkEnvName = "WEKNORA_SECURITY_WATERMARK_ENABLED"
 
 // SecurityWatermarkHandler exposes read and company-admin write endpoints for
 // the dynamic workspace watermark switch (Task 158 / A84).
@@ -42,10 +40,7 @@ type updateSecurityWatermarkRequest struct {
 // along with the authenticated caller's display name/email for rendering.
 func (h *SecurityWatermarkHandler) GetWatermarkSetting(c *gin.Context) {
 	ctx := c.Request.Context()
-	enabled := false
-	if h.settingSvc != nil {
-		enabled = h.settingSvc.GetBool(ctx, securityWatermarkSettingKey, securityWatermarkEnvName, false)
-	}
+	enabled := service.SecurityWatermarkEnabled(ctx, h.settingSvc)
 	user, _ := ctx.Value(types.UserContextKey).(*types.User)
 	displayName := ""
 	email := ""
@@ -84,7 +79,7 @@ func (h *SecurityWatermarkHandler) UpdateWatermarkSetting(c *gin.Context) {
 		c.Error(apperrors.NewInternalServerError("system setting service unavailable"))
 		return
 	}
-	if _, err := h.settingSvc.Update(ctx, securityWatermarkSettingKey, req.Enabled); err != nil {
+	if _, err := h.settingSvc.Update(ctx, service.SecurityWatermarkSettingKey, req.Enabled); err != nil {
 		logger.Errorf(ctx, "[security-watermark] update failed: %v", err)
 		c.Error(apperrors.NewInternalServerError(err.Error()))
 		return

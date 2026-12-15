@@ -45,7 +45,8 @@ type kbShareService struct {
 	audit     interfaces.AuditLogService
 	// tierMeta 提供 knowledge_bases.hierarchy（000137）查询；个人库禁共享
 	// 的写/读两道守卫都用它（A31）。nil = 不做层级判断（仅测试/旧装配）。
-	tierMeta repository.EnterpriseTierMetaRepository
+	tierMeta    repository.EnterpriseTierMetaRepository
+	companyGate *orgIdentityGate
 }
 
 // NewKBShareService creates a new knowledge base share service
@@ -221,6 +222,9 @@ func (s *kbShareService) ShareKnowledgeBase(ctx context.Context, kbID string, or
 
 	effectivePermission, forced := forceEnterpriseViewer(hierarchy, permission)
 
+	if err := s.requireCompanyShare(ctx, orgID, userID, tenantID, kb.TenantID); err != nil {
+		return nil, err
+	}
 	share := &types.KnowledgeBaseShare{
 		ID:              uuid.New().String(),
 		KnowledgeBaseID: kbID,
@@ -308,6 +312,9 @@ func (s *kbShareService) UpdateSharePermission(ctx context.Context, shareID stri
 		return ErrSharePermissionDenied
 	}
 
+	if err := s.requireCompanyShare(ctx, share.OrganizationID, userID, tenantID, share.SourceTenantID); err != nil {
+		return err
+	}
 	share.Permission = effectivePermission
 	share.UpdatedAt = time.Now()
 
@@ -428,6 +435,7 @@ func (s *kbShareService) ListSharedKnowledgeBases(ctx context.Context, tenantID 
 	if err != nil {
 		return nil, err
 	}
+	shares = s.companyShares(ctx, tenantID, shares)
 
 	// A31：个人库不得出现在他人可见范围。即便存在历史共享记录
 	// （规则生效前创建），也在读路径剔除，而不是依赖清理任务。
@@ -533,6 +541,7 @@ func (s *kbShareService) ListSharedKnowledgeBasesInOrganization(ctx context.Cont
 	if err != nil {
 		return nil, err
 	}
+	shares = s.companyShares(ctx, tenantID, shares)
 
 	// A31：个人库不出现在任何组织共享目录（含本租户自己的库）。
 	kbIDs := make([]string, 0, len(shares))
@@ -613,6 +622,7 @@ func (s *kbShareService) ListSharedKnowledgeBaseIDsByOrganizations(ctx context.C
 	if err != nil {
 		return nil, err
 	}
+	shares = s.companyShares(ctx, tenantID, shares)
 	// A31：侧栏计数也不能把个人库算进任何组织的共享目录。
 	kbIDs := make([]string, 0, len(shares))
 	for _, share := range shares {
@@ -694,6 +704,7 @@ func (s *kbShareService) CheckTenantKBPermission(ctx context.Context, kbID strin
 	if err != nil {
 		return "", false, err
 	}
+	shares = s.companyShares(ctx, callerTenantID, shares)
 
 	var highest types.OrgMemberRole
 	isShared := false

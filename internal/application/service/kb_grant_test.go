@@ -218,11 +218,11 @@ func TestSharePersonalKB(t *testing.T) {
 	empCaller := types.Caller{TenantID: 2, UserID: "emp"}
 
 	// A58②：本人分享个人库给同事。
-	grant, err := svc.SharePersonalKB(ctx, empCaller, "kb-personal-emp", "newbie", intPtr(30))
+	grant, err := svc.SharePersonalKB(ctx, empCaller, "kb-personal-emp", "emp3", intPtr(30))
 	require.NoError(t, err)
 	assert.Equal(t, types.KBGrantKindShare, grant.GrantKind)
 	require.NotNil(t, grant.GranteeUserID)
-	assert.Equal(t, "newbie", *grant.GranteeUserID)
+	assert.Equal(t, "emp3", *grant.GranteeUserID)
 	require.NotNil(t, grant.ExpiresAt)
 	assert.Nil(t, grant.ParentGrantID)
 
@@ -236,16 +236,16 @@ func TestSharePersonalKB(t *testing.T) {
 	require.Contains(t, err.Error(), "不是本公司员工")
 
 	// A58⑤：被分享人不能再分享给第三方 → 403。
-	newbieCaller := types.Caller{TenantID: 1, UserID: "newbie"}
-	_, err = svc.SharePersonalKB(ctx, newbieCaller, "kb-personal-emp", "emp3", nil)
+	recipient := types.Caller{TenantID: 3, UserID: "emp3"}
+	_, err = svc.SharePersonalKB(ctx, recipient, "kb-personal-emp", "mgr", nil)
 	requireForbidden(t, err)
 
 	// 分享别人的个人库 → 403。
-	_, err = svc.SharePersonalKB(ctx, newbieCaller, "kb-personal-emp", "emp3", nil)
+	_, err = svc.SharePersonalKB(ctx, recipient, "kb-personal-emp", "mgr", nil)
 	requireForbidden(t, err)
 
 	// 分享部门库 → 403（部门库走借调，无分享入口；A57⑤ 同语义）。
-	_, err = svc.SharePersonalKB(ctx, empCaller, "kb-dept2", "newbie", nil)
+	_, err = svc.SharePersonalKB(ctx, empCaller, "kb-dept2", "emp3", nil)
 	requireForbidden(t, err)
 }
 
@@ -255,7 +255,7 @@ func TestRevokeGrantAndBorrowerCannotRevokeOthers(t *testing.T) {
 	empCaller := types.Caller{TenantID: 2, UserID: "emp"}
 
 	// emp 分享自己的库 → granted_by=emp，emp 可取消（A58④）。
-	grant, err := svc.SharePersonalKB(ctx, empCaller, "kb-personal-emp", "newbie", intPtr(30))
+	grant, err := svc.SharePersonalKB(ctx, empCaller, "kb-personal-emp", "emp3", intPtr(30))
 	require.NoError(t, err)
 	require.NoError(t, svc.RevokeGrant(ctx, empCaller, grant.ID))
 	grantRepo := repository.NewKBAccessGrantRepository(db)
@@ -265,9 +265,9 @@ func TestRevokeGrantAndBorrowerCannotRevokeOthers(t *testing.T) {
 	// A58⑦：取消落审计。
 	// （audit 断言在 TaskShareAuditTrail 中）
 
-	// 被分享人（newbie）不能取消别人的授权——没有 active 授权行可取消，
+	// 被分享人（emp3）不能取消别人的授权——没有 active 授权行可取消，
 	// 直接用 share grant id 再撤一次 → 冲突/未找到。
-	err = svc.RevokeGrant(ctx, types.Caller{TenantID: 1, UserID: "newbie"}, grant.ID)
+	err = svc.RevokeGrant(ctx, types.Caller{TenantID: 3, UserID: "emp3"}, grant.ID)
 	require.Error(t, err)
 }
 
@@ -275,23 +275,23 @@ func TestGrantExpiryPassiveSettlement(t *testing.T) {
 	svc, db, _ := kbGrantHarness(t)
 	ctx := context.Background()
 
-	// 造一条已过期的 share 授权（grantee=newbie）。
+	// 造一条已过期的 share 授权（grantee=emp3）。
 	past := time.Now().Add(-24 * time.Hour)
 	expired := &types.KBBorrowGrant{
 		KBID: "kb-personal-emp", GrantKind: types.KBGrantKindShare,
-		GranteeUserID: strPtr("newbie"), ExpiresAt: &past,
+		GranteeUserID: strPtr("emp3"), ExpiresAt: &past,
 		GrantedBy: "emp", Status: types.KBGrantStatusActive,
 	}
 	require.NoError(t, db.Create(expired).Error)
 
 	// A56⑨：过期的授权在读取门里不可见。
 	grantRepo := repository.NewKBAccessGrantRepository(db)
-	ok, err := grantRepo.HasActiveGrantForUser(ctx, "newbie", "kb-personal-emp")
+	ok, err := grantRepo.HasActiveGrantForUser(ctx, "emp3", "kb-personal-emp")
 	require.NoError(t, err)
 	assert.False(t, ok, "expired grants must not grant access")
 
 	// A56⑦：查询我的授权触发被动结算 → 状态转 expired + 站内通知。
-	grants, err := svc.ListMyGrants(ctx, "newbie")
+	grants, err := svc.ListMyGrants(ctx, "emp3")
 	require.NoError(t, err)
 	assert.Empty(t, grants, "expired grants disappear from the visible list")
 	var settled types.KBBorrowGrant
@@ -299,7 +299,7 @@ func TestGrantExpiryPassiveSettlement(t *testing.T) {
 	assert.Equal(t, types.KBGrantStatusExpired, settled.Status)
 	var notifications int64
 	require.NoError(t, db.Model(&types.Notification{}).
-		Where("user_id = ? AND kind = ?", "newbie", "kb_grant").Count(&notifications).Error)
+		Where("user_id = ? AND kind = ?", "emp3", "kb_grant").Count(&notifications).Error)
 	assert.Positive(t, notifications, "expiry must notify the grantee")
 }
 

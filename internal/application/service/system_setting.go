@@ -53,6 +53,15 @@ type changeMessage struct {
 	OriginID string `json:"origin_id"`
 }
 
+// SecurityWatermarkSettingKey controls both the workspace overlay and document exports.
+const SecurityWatermarkSettingKey = "enterprise.security_watermark_enabled"
+
+// SecurityWatermarkEnabled uses the same DB switch and environment fallback for both surfaces.
+func SecurityWatermarkEnabled(ctx context.Context, settings interfaces.SystemSettingService) bool {
+	return settings != nil && settings.GetBool(ctx, SecurityWatermarkSettingKey,
+		registry[SecurityWatermarkSettingKey].EnvName, false)
+}
+
 // settingSpec is the in-code registry entry for a known system setting.
 // The registry serves as the **only** authority on which keys are legal
 // + what type they hold + what their ENV-fallback name is + what the
@@ -485,7 +494,7 @@ var registry = map[string]settingSpec{
 			"每次调用实时读取，修改后立即生效、无需重启。0 或负数表示关闭默认限制" +
 			"（各模型仍会尊重自身在模型管理里配置的上限）。仅影响后台任务，不影响交互式对话。",
 	},
-	"enterprise.security_watermark_enabled": {
+	SecurityWatermarkSettingKey: {
 		Type:     "bool",
 		EnvName:  "WEKNORA_SECURITY_WATERMARK_ENABLED",
 		Default:  false,

@@ -88,6 +88,8 @@ type DocumentWorkflowVersion struct {
 	// Content is the document body. It reaches the model only through
 	// document_workflow.export, which answers 409 until the version is approved.
 	Content string `json:"content"     gorm:"type:text;not null;default:''" extensions:"x-agent,x-agent-detail"`
+	// Watermark is generated for an export only, never stored in an approved snapshot.
+	Watermark string `json:"watermark,omitempty" gorm:"-"`
 	// Note is why this version exists (AI draft vs manual edit).
 	Note   string `json:"note"   gorm:"type:text;not null;default:''" extensions:"x-agent"`
 	Status string `json:"status" gorm:"type:varchar(20);not null;default:'draft'" extensions:"x-agent"`

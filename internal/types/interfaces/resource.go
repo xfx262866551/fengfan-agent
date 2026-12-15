@@ -35,6 +35,7 @@ type ResourceRepository interface {
 	MarkDeleted(ctx context.Context, id string) error
 	CreateBinding(ctx context.Context, binding *types.ResourceBinding) error
 	DeleteBinding(ctx context.Context, resourceID, ownerType, ownerID string) error
+	DeleteTombstonedArtifactBindings(ctx context.Context, resource *types.StoredResource) error
 	CountBindings(ctx context.Context, resourceID string) (int64, error)
 	ListHandlesByOwner(ctx context.Context, ownerType string, ownerIDs, relations []string) ([]string, error)
 	IsReferencedByKnowledgeBase(
