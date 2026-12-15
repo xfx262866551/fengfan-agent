@@ -91,7 +91,8 @@ func externalDSID(c *gin.Context) string {
 // Create godoc
 // @Summary 创建外部数据源
 // @Tags 企业平台-外部数据源
-// @Router /external-data-sources [post]
+// @Param id path string true "空间 ID"
+// @Router /tenants/{id}/external-data-sources [post]
 func (h *ExternalDataSourceHandler) Create(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
 	if tenantID == 0 {
@@ -168,7 +169,9 @@ func (h *ExternalDataSourceHandler) Get(c *gin.Context) {
 // Update godoc
 // @Summary 更新外部数据源
 // @Tags 企业平台-外部数据源
-// @Router /external-data-sources/{id} [put]
+// @Param id path string true "空间 ID"
+// @Param ds_id path string true "数据源 ID"
+// @Router /tenants/{id}/external-data-sources/{ds_id} [put]
 func (h *ExternalDataSourceHandler) Update(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
 	var req externalDSRequest
@@ -187,7 +190,9 @@ func (h *ExternalDataSourceHandler) Update(c *gin.Context) {
 // Delete godoc
 // @Summary 删除外部数据源
 // @Tags 企业平台-外部数据源
-// @Router /external-data-sources/{id} [delete]
+// @Param id path string true "空间 ID"
+// @Param ds_id path string true "数据源 ID"
+// @Router /tenants/{id}/external-data-sources/{ds_id} [delete]
 func (h *ExternalDataSourceHandler) Delete(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
 	if err := h.svc.Delete(c.Request.Context(), tenantID, externalDSID(c)); err != nil {
@@ -201,7 +206,9 @@ func (h *ExternalDataSourceHandler) Delete(c *gin.Context) {
 // @Summary 测试连接并校验只读
 // @Description 建连 + 只读校验；未通过时数据源不得启用
 // @Tags 企业平台-外部数据源
-// @Router /external-data-sources/{id}/test [post]
+// @Param id path string true "空间 ID"
+// @Param ds_id path string true "数据源 ID"
+// @Router /tenants/{id}/external-data-sources/{ds_id}/test [post]
 func (h *ExternalDataSourceHandler) Test(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
 	res, err := h.svc.Test(c.Request.Context(), tenantID, externalDSID(c))
@@ -221,7 +228,9 @@ func (h *ExternalDataSourceHandler) Test(c *gin.Context) {
 // @Summary 启用外部数据源
 // @Description 仅当只读校验通过时可启用
 // @Tags 企业平台-外部数据源
-// @Router /external-data-sources/{id}/enable [post]
+// @Param id path string true "空间 ID"
+// @Param ds_id path string true "数据源 ID"
+// @Router /tenants/{id}/external-data-sources/{ds_id}/enable [post]
 func (h *ExternalDataSourceHandler) Enable(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
 	if err := h.svc.Enable(c.Request.Context(), tenantID, externalDSID(c)); err != nil {
@@ -234,7 +243,9 @@ func (h *ExternalDataSourceHandler) Enable(c *gin.Context) {
 // Disable godoc
 // @Summary 停用外部数据源
 // @Tags 企业平台-外部数据源
-// @Router /external-data-sources/{id}/disable [post]
+// @Param id path string true "空间 ID"
+// @Param ds_id path string true "数据源 ID"
+// @Router /tenants/{id}/external-data-sources/{ds_id}/disable [post]
 func (h *ExternalDataSourceHandler) Disable(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
 	if err := h.svc.Disable(c.Request.Context(), tenantID, externalDSID(c)); err != nil {
@@ -294,7 +305,9 @@ func (h *ExternalDataSourceHandler) ListTables(c *gin.Context) {
 // ListColumns godoc
 // @Summary 列清单（含业务名与敏感标记）
 // @Tags 企业平台-外部数据源
-// @Router /external-data-sources/{ds_id}/columns [get]
+// @Param id path string true "空间 ID"
+// @Param ds_id path string true "数据源 ID"
+// @Router /tenants/{id}/external-data-sources/{ds_id}/columns [get]
 func (h *ExternalDataSourceHandler) ListColumns(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
 	rows, err := h.svc.ListColumns(c.Request.Context(), tenantID, externalDSID(c))
@@ -308,7 +321,10 @@ func (h *ExternalDataSourceHandler) ListColumns(c *gin.Context) {
 // SetTableEnabled godoc
 // @Summary 启用/停用一张表
 // @Tags 企业平台-外部数据源
-// @Router /external-data-sources/{ds_id}/tables/{table} [put]
+// @Param id path string true "空间 ID"
+// @Param ds_id path string true "数据源 ID"
+// @Param table path string true "表名"
+// @Router /tenants/{id}/external-data-sources/{ds_id}/tables/{table} [put]
 func (h *ExternalDataSourceHandler) SetTableEnabled(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
 	var body struct {
@@ -330,7 +346,11 @@ func (h *ExternalDataSourceHandler) SetTableEnabled(c *gin.Context) {
 // UpdateColumnMeta godoc
 // @Summary 设置列业务名/敏感标记
 // @Tags 企业平台-外部数据源
-// @Router /external-data-sources/{ds_id}/tables/{table}/columns/{column} [put]
+// @Param id path string true "空间 ID"
+// @Param ds_id path string true "数据源 ID"
+// @Param table path string true "表名"
+// @Param column path string true "列名"
+// @Router /tenants/{id}/external-data-sources/{ds_id}/tables/{table}/columns/{column} [put]
 func (h *ExternalDataSourceHandler) UpdateColumnMeta(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
 	var body struct {

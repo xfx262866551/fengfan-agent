@@ -121,11 +121,31 @@ func ResolveKB(ctx context.Context, request KBRequest, kb *types.KnowledgeBase, 
 	if caller, ok := ctx.Value(types.CallerContextKey).(types.Caller); ok && caller != request.Caller {
 		return nil, ErrForbidden
 	}
+	denyWrite := func() {
+		if required.HasPermission(types.OrgRoleEditor) {
+			if auditor, ok := request.TierLookup.(interface {
+				RecordKBWriteDenied(context.Context, string, uint64)
+			}); ok {
+				auditor.RecordKBWriteDenied(ctx, kb.ID, kb.TenantID)
+			}
+		}
+	}
 	grant := func(permission types.OrgMemberRole) (*KBAccess, error) {
 		return &KBAccess{
 			KnowledgeBase: kb, Caller: request.Caller,
 			EffectiveTenantID: kb.TenantID, Permission: permission, operationPermission: required,
 		}, nil
+	}
+	// The organization lookup can veto tier privacy before same-tenant,
+	// sharing or agent shortcuts. A plain false still permits legacy sharing.
+	orgReadable := false
+	if request.OrgReadable != nil {
+		var err error
+		orgReadable, err = request.OrgReadable(ctx, kb.ID, kb.TenantID)
+		if err != nil {
+			denyWrite()
+			return nil, err
+		}
 	}
 	if kb.TenantID == request.Caller.TenantID {
 		// 阶段 1d（design D3）：个人库不走同租户 Admin 捷径——S3 的漏洞会把
@@ -154,13 +174,11 @@ func ResolveKB(ctx context.Context, request KBRequest, kb *types.KnowledgeBase, 
 	// 阶段 1d（任务63/64/68）：组织读取门——借调/分享/再分配授权、
 	// 停用部门的公司管理者例外、公司库全公司可见。只授只读权限
 	// （写仍由 CheckWritableForKBTier 按层级收紧，写 ⊆ 读）。
-	if request.OrgReadable != nil {
-		allowed, orgErr := request.OrgReadable(ctx, kb.ID, kb.TenantID)
-		if orgErr == nil && allowed && required == types.OrgRoleViewer {
-			return grant(types.OrgRoleViewer)
-		}
+	if orgReadable && required == types.OrgRoleViewer {
+		return grant(types.OrgRoleViewer)
 	}
 	if required != types.OrgRoleViewer || agents == nil {
+		denyWrite()
 		return nil, ErrForbidden
 	}
 	if request.AgentID != "" {

@@ -264,6 +264,8 @@ const (
 	// AuditActionToolInvoked 一次 agent 工具调用。
 	// Details: {tool, tier, outcome}。tier=read/write 便于事后核对只读约束。
 	AuditActionToolInvoked AuditAction = "tool.invoked"
+	// AuditActionMCPEndpointToolInvoked records an inbound call made through a published MCP endpoint.
+	AuditActionMCPEndpointToolInvoked AuditAction = "mcp.endpoint_tool_invoked"
 	// AuditActionToolRetry 任务87/A45：工具失败单轮修正的重试台账事件。
 	// Details: {tool, attempt, refused, error}。refused=true 表示该次调用未触达
 	// 工具（超限或非重试类封锁）；attempt 是同一「工具+参数」在本轮的次数。
@@ -388,11 +390,12 @@ const (
 	AuditOutcomeSuccess AuditOutcome = "success"
 	// Accepted means the durable request was created and asynchronous work was
 	// submitted, but the background operation has not reached a terminal state.
-	AuditOutcomeAccepted AuditOutcome = "accepted"
-	AuditOutcomeDenied   AuditOutcome = "denied"
-	AuditOutcomeFailed   AuditOutcome = "failed"
-	AuditOutcomePartial  AuditOutcome = "partial"
-	AuditOutcomeCanceled AuditOutcome = "canceled"
+	AuditOutcomeAccepted    AuditOutcome = "accepted"
+	AuditOutcomeDenied      AuditOutcome = "denied"
+	AuditOutcomeFailed      AuditOutcome = "failed"
+	AuditOutcomePartial     AuditOutcome = "partial"
+	AuditOutcomeCanceled    AuditOutcome = "canceled"
+	AuditOutcomeRateLimited AuditOutcome = "rate_limited"
 )
 
 // AuditLog is a single immutable audit event. The schema is intentionally

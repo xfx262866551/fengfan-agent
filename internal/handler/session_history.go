@@ -25,11 +25,12 @@ func NewSessionHistoryHandler(svc *service.SessionHistoryService) *SessionHistor
 // @Description  仅会话 owner 可导出；format=json（默认）或 markdown 下载
 // @Tags         会话
 // @Produce      json
-// @Param        id      path  string true "会话ID"
+// @Param        id      path  string true "空间 ID"
+// @Param        session_id path string true "会话 ID"
 // @Param        format  query string false "json|markdown（默认 json）"
 // @Success      200 {object} map[string]any
 // @Failure      404 {object} github_com_Tencent_WeKnora_internal_errors.AppError
-// @Router       /sessions/{id}/export [get]
+// @Router       /tenants/{id}/sessions/{session_id}/export [get]
 func (h *SessionHistoryHandler) Export(c *gin.Context) {
 	caller := callerFromContext(c)
 	// 路由组内通配符名为 :session_id；兼容 :id 便于直接挂到 /sessions/:id 上。

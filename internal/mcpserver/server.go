@@ -13,10 +13,14 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -55,6 +59,7 @@ type Server struct {
 	fileService      interfaces.FileService
 	storageResolver  interfaces.StorageBackendResolver
 	endpointRepo     interfaces.MCPEndpointRepository
+	auditService     interfaces.AuditLogService
 	db               *gorm.DB
 	cfg              *config.Config
 
@@ -105,12 +110,16 @@ func NewServer(
 	// The local fallback map only grows without periodic eviction; the server
 	// lives for the whole process so the cleanup goroutine never stops.
 	go s.limiter.StartCleanup(make(chan struct{}))
+	hooks := &server.Hooks{}
+	hooks.AddOnError(s.auditRequestError)
 	s.mcp = server.NewMCPServer(
 		serverName,
 		serverVersion,
 		server.WithToolCapabilities(false),
 		server.WithRecovery(),
+		server.WithHooks(hooks),
 		server.WithToolFilter(s.filterTools),
+		server.WithToolHandlerMiddleware(s.auditToolAttempt),
 		server.WithToolHandlerMiddleware(s.guardTool),
 		server.WithInstructions(serverInstructions),
 	)
@@ -120,6 +129,47 @@ func NewServer(
 		server.WithStateLess(true),
 	)
 	return s
+}
+
+// SetAuditService attaches the audit sink after construction. Kept separate
+// from NewServer so existing constructor call sites remain source compatible.
+func (s *Server) SetAuditService(auditService interfaces.AuditLogService) {
+	s.auditService = auditService
+}
+
+// auditToolAttempt delegates unknown and disallowed tools to SDK dispatch,
+// which returns its normal invalid-params response and reports errors by hook.
+func (s *Server) auditToolAttempt(next server.ToolHandlerFunc) server.ToolHandlerFunc {
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return next(ctx, req)
+	}
+}
+
+type auditCallContextKey struct{}
+type auditCall struct {
+	ID      string
+	Started time.Time
+}
+
+func (s *Server) auditRequestError(ctx context.Context, _ any, method mcp.MCPMethod, message any, err error) {
+	if method != mcp.MethodToolsCall || !errors.Is(err, server.ErrToolNotFound) {
+		return
+	}
+	req, ok := message.(*mcp.CallToolRequest)
+	if !ok {
+		return
+	}
+	ep, err := endpointFromContext(ctx)
+	if err != nil {
+		return
+	}
+	callID := uuid.NewString()
+	started := time.Now()
+	errorCode := "tool_not_allowed"
+	if ep.HasTool(req.Params.Name) {
+		return // Handler middleware already audited this call's tool failure.
+	}
+	s.recordToolAudit(ctx, ep, req.Params.Name, callID, types.AuditOutcomeDenied, started, errorCode)
 }
 
 // Handler returns the http.Handler to mount under /mcp/:endpoint_id. The
@@ -162,22 +212,74 @@ func (s *Server) filterTools(ctx context.Context, all []mcp.Tool) []mcp.Tool {
 // client cannot invoke a hidden tool by name.
 func (s *Server) guardTool(next server.ToolHandlerFunc) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		call, ok := ctx.Value(auditCallContextKey{}).(auditCall)
+		if !ok {
+			call = auditCall{ID: uuid.NewString(), Started: time.Now()}
+		}
+		callID, started := call.ID, call.Started
 		ep, err := endpointFromContext(ctx)
 		if err != nil {
 			return mcp.NewToolResultError("unauthorized"), nil
 		}
+		if !ep.Enabled {
+			s.recordToolAudit(ctx, ep, req.Params.Name, callID, types.AuditOutcomeDenied, started, "endpoint_disabled")
+			return mcp.NewToolResultError("mcp endpoint disabled"), nil
+		}
 		if !ep.HasTool(req.Params.Name) {
+			s.recordToolAudit(ctx, ep, req.Params.Name, callID, types.AuditOutcomeDenied, started, "tool_not_allowed")
 			return mcp.NewToolResultErrorf("tool %q is not enabled on this endpoint", req.Params.Name), nil
 		}
 		if !s.limiter.Allow(ctx, ep.ID, ep.RateLimitPerMinute) {
+			s.recordToolAudit(ctx, ep, req.Params.Name, callID, types.AuditOutcomeDenied, started, "rate_limited")
 			return mcp.NewToolResultError("rate limit exceeded for this endpoint, retry shortly"), nil
 		}
 		s.touchLastUsed(ctx, ep.ID)
 		result, err := next(ctx, req)
+		outcome := types.AuditOutcomeSuccess
+		errorCode := ""
+		if err != nil {
+			outcome = types.AuditOutcomeFailed
+			errorCode = "tool_error"
+		} else if result != nil && result.IsError {
+			outcome = types.AuditOutcomeFailed
+			errorCode = "tool_error"
+		}
+		s.recordToolAudit(ctx, ep, req.Params.Name, callID, outcome, started, errorCode)
 		if err != nil {
 			return result, err
 		}
 		return s.rewriteResourceURLs(ctx, ep, result), nil
+	}
+}
+
+func (s *Server) recordToolAudit(ctx context.Context, ep *types.MCPEndpoint, toolName, callID string, outcome types.AuditOutcome, started time.Time, errorCode string) {
+	if s.auditService == nil || ep == nil {
+		return
+	}
+	details, _ := json.Marshal(map[string]any{
+		"endpoint_id": ep.ID,
+		"tool_name":   toolName,
+		"call_id":     callID,
+		"outcome":     outcome,
+		"duration_ms": time.Since(started).Milliseconds(),
+		"error_code":  errorCode,
+	})
+	if requestID, ok := types.RequestIDFromContext(ctx); ok {
+		var fields map[string]any
+		_ = json.Unmarshal(details, &fields)
+		fields["request_id"] = requestID
+		details, _ = json.Marshal(fields)
+	}
+	if err := s.auditService.Log(ctx, &types.AuditLog{
+		TenantID:    ep.TenantID,
+		ActorUserID: fmt.Sprintf("mcp-%s", ep.ID),
+		Action:      types.AuditActionMCPEndpointToolInvoked,
+		ScopeType:   "mcp_endpoint",
+		ScopeID:     ep.ID,
+		Outcome:     outcome,
+		Details:     types.JSON(details),
+	}); err != nil {
+		logger.Warnf(ctx, "[mcpserver] audit write failed action=%s endpoint_id=%s", types.AuditActionMCPEndpointToolInvoked, ep.ID)
 	}
 }
 

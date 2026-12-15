@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/errors"
@@ -100,12 +101,16 @@ func (h *AuditLogHandler) ListTenantAuditLog(c *gin.Context) {
 	}
 
 	q := &interfaces.AuditLogQuery{
-		AfterID:      afterID,
-		Limit:        limit,
-		Action:       types.AuditAction(c.Query("action")),
-		Outcome:      types.AuditOutcome(c.Query("outcome")),
-		ActorUserID:  c.Query("actor"),
-		UnscopedOnly: true,
+		AfterID:          afterID,
+		Limit:            limit,
+		Action:           types.AuditAction(c.Query("action")),
+		Outcome:          types.AuditOutcome(c.Query("outcome")),
+		ActorUserID:      c.Query("actor"),
+		ScopeType:        c.Query("scope_type"),
+		ScopeID:          c.Query("scope_id"),
+		ExcludeScopeType: "knowledge_base",
+		CreatedAfter:     parseAuditTime(c.Query("start_time")),
+		CreatedBefore:    parseAuditTime(c.Query("end_time")),
 	}
 
 	entries, err := h.auditService.List(ctx, tenantID, q)
@@ -213,6 +218,17 @@ func parseAuditCursor(c *gin.Context) (uint64, int) {
 	return afterID, limit
 }
 
+func parseAuditTime(raw string) *time.Time {
+	if raw == "" {
+		return nil
+	}
+	parsed, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return nil
+	}
+	return &parsed
+}
+
 // ListSystemAuditLog godoc
 // @Summary      获取平台审计日志
 // @Description  返回 system-scope（tenant_id=0）的审计事件，覆盖 system.setting_changed / system.admin_promoted / system.admin_revoked 等 SystemAdmin 操作。按 id 倒序的游标分页。
@@ -292,7 +308,7 @@ type auditPurgeRequest struct {
 
 // ExportTenantAuditLog exports a tenant's audit log as CSV (Excel formula-injection sanitized) or JSONL.
 // Strictly restricted to company root administrators (non-company-admin -> 403).
-// Filter (UnscopedOnly=true) matches ListTenantAuditLog so both views stay consistent.
+// Filters match ListTenantAuditLog so both views stay consistent.
 func (h *AuditLogHandler) ExportTenantAuditLog(c *gin.Context) {
 	tenantID, ok := parseTenantIDFromPath(c)
 	if !ok {
@@ -331,7 +347,7 @@ func (h *AuditLogHandler) PurgeSystemAuditLog(c *gin.Context) {
 	h.purgeAuditLog(c, 0, false)
 }
 
-func (h *AuditLogHandler) exportAuditLog(c *gin.Context, tenantID uint64, unscopedOnly bool, label string) {
+func (h *AuditLogHandler) exportAuditLog(c *gin.Context, tenantID uint64, _ bool, label string) {
 	ctx := c.Request.Context()
 	if !callerIsCompanyAdmin(ctx, h.orgService) {
 		c.Error(errors.NewForbiddenError("仅公司管理员可导出审计日志"))
@@ -343,16 +359,24 @@ func (h *AuditLogHandler) exportAuditLog(c *gin.Context, tenantID uint64, unscop
 		return
 	}
 
+	excludeScope := ""
+	if tenantID != 0 {
+		excludeScope = "knowledge_base"
+	}
 	entries := make([]*types.AuditLog, 0, 100)
 	var afterID uint64
 	for len(entries) < maxAuditExportRows {
 		q := &interfaces.AuditLogQuery{
-			AfterID:      afterID,
-			Limit:        100,
-			Action:       types.AuditAction(c.Query("action")),
-			Outcome:      types.AuditOutcome(c.Query("outcome")),
-			ActorUserID:  c.Query("actor"),
-			UnscopedOnly: unscopedOnly,
+			AfterID:          afterID,
+			Limit:            100,
+			Action:           types.AuditAction(c.Query("action")),
+			Outcome:          types.AuditOutcome(c.Query("outcome")),
+			ActorUserID:      c.Query("actor"),
+			ScopeType:        c.Query("scope_type"),
+			ScopeID:          c.Query("scope_id"),
+			ExcludeScopeType: excludeScope,
+			CreatedAfter:     parseAuditTime(c.Query("start_time")),
+			CreatedBefore:    parseAuditTime(c.Query("end_time")),
 		}
 		batch, err := h.auditService.List(ctx, tenantID, q)
 		if err != nil {

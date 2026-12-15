@@ -278,6 +278,18 @@ test('DocumentWorkflowResult card is registered in ToolResultRenderer and AgentS
   assert.equal(isWorkflowDownloadBlocked(extracted[0].payload as any), true, 'draft workflow must remain gated by task 126 review gate')
 })
 
+test('external DB count 3 survives result, canvas payload, and table display contract', () => {
+  const payload = buildExternalDBPayload({
+    display_type: 'external_db_query', data_source_name: 'OA test', tables: ['claims'],
+    sql_digest: 'sha256:count3', columns: ['claim_count'], rows: [['3']], row_count: 1,
+  })
+  assert.ok(payload)
+  assert.deepEqual(payload.dataView?.columns, ['claim_count'])
+  assert.deepEqual(payload.dataView?.rows, [['3']])
+  assert.equal(payload.dataView?.rowCount, 1)
+  assert.match(payload.data, /\| 3 \|/)
+})
+
 test('failed artifact tool calls (success: false) never restore into canvas or pin as cards', () => {
   const failedMsg = {
     id: 'msg-fail-1',

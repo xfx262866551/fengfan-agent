@@ -153,6 +153,7 @@ func TestExternalDBToolEmitsStructuredData(t *testing.T) {
 		Rows:           [][]string{{"研发", "2.5"}, {"市场", "3.0"}},
 		DataSourceName: "OA 演练库", Tables: []string{"oa_attendance_records"},
 		SQLDigest: "sha256:abc123", RowCount: 2,
+		SQLSummary: "SELECT COUNT(*) FROM claims WHERE status = ?",
 	}}
 	tl := NewExternalDBQueryTool(r)
 	out := callTool(t, tl, `{"question":"各部门平均请假天数"}`)
@@ -171,6 +172,7 @@ func TestExternalDBToolEmitsStructuredData(t *testing.T) {
 	assert.Equal(t, "OA 演练库", out.Data["data_source_name"])
 	assert.Equal(t, []string{"oa_attendance_records"}, out.Data["tables"])
 	assert.Equal(t, "sha256:abc123", out.Data["sql_digest"])
+	assert.Equal(t, "SELECT COUNT(*) FROM claims WHERE status = ?", out.Data["sql_summary"])
 	assert.EqualValues(t, 2, out.Data["row_count"])
 	assert.Equal(t, "各部门平均请假天数", out.Data["question"])
 
@@ -180,4 +182,5 @@ func TestExternalDBToolEmitsStructuredData(t *testing.T) {
 	assert.Contains(t, client, "columns")
 	assert.Contains(t, client, "rows")
 	assert.Contains(t, client, "sql_digest")
+	assert.Contains(t, client, "sql_summary")
 }

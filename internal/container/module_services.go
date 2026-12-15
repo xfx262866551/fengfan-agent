@@ -12,6 +12,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/application/service/retriever"
 	"github.com/Tencent/WeKnora/internal/authrevocation"
+	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/handler"
 	infra_web_search "github.com/Tencent/WeKnora/internal/infrastructure/web_search"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -21,6 +22,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/utils/ollama"
 	"github.com/Tencent/WeKnora/internal/sandbox/admission"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"gorm.io/gorm"
 )
 
 // registerServicesModule wires the PhaseServices lifecycle module: core business services, extractors, web search and the store registry.
@@ -170,7 +172,33 @@ func registerServicesModule(container *dig.Container, env *buildEnv) {
 	must(container.Provide(service.NewWikiLintService))
 	must(container.Provide(service.NewEmbedChannelService))
 	must(container.Provide(service.NewMCPEndpointService))
-	must(container.Provide(mcpserver.NewServer))
+	must(container.Provide(func(
+		kbService interfaces.KnowledgeBaseService,
+		knowledgeService interfaces.KnowledgeService,
+		chunkService interfaces.ChunkService,
+		wikiService interfaces.WikiPageService,
+		sessionService interfaces.SessionService,
+		messageService interfaces.MessageService,
+		agentService interfaces.CustomAgentService,
+		kbShareService interfaces.KBShareService,
+		tenantService interfaces.TenantService,
+		endpointRepo interfaces.MCPEndpointRepository,
+		db *gorm.DB,
+		cfg *config.Config,
+		redisClient *redis.Client,
+		resourceCatalog interfaces.ResourceCatalog,
+		fileService interfaces.FileService,
+		storageResolver interfaces.StorageBackendResolver,
+		auditService interfaces.AuditLogService,
+	) *mcpserver.Server {
+		srv := mcpserver.NewServer(
+			kbService, knowledgeService, chunkService, wikiService, sessionService, messageService,
+			agentService, kbShareService, tenantService, endpointRepo, db, cfg, redisClient,
+			resourceCatalog, fileService, storageResolver,
+		)
+		srv.SetAuditService(auditService)
+		return srv
+	}))
 
 	// Web search service (needed by AgentService)
 	logger.Debugf(ctx, "[Container] Registering web search registry and providers...")

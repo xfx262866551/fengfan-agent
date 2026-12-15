@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -100,14 +101,23 @@ func TestAuditLogHandler_PassesQueryFiltersThrough(t *testing.T) {
 			if q.ActorUserID != "u-probing" {
 				t.Fatalf("expected actor=u-probing, got %q", q.ActorUserID)
 			}
-			if !q.UnscopedOnly {
-				t.Fatalf("tenant audit feed must exclude resource-scoped activity rows")
+			if q.ScopeType != "mcp_endpoint" || q.ScopeID != "ep-7" {
+				t.Fatalf("unexpected scope filters: %+v", q)
+			}
+			if q.CreatedAfter == nil || q.CreatedAfter.Format(time.RFC3339) != "2026-12-01T00:00:00Z" {
+				t.Fatalf("unexpected start_time: %+v", q.CreatedAfter)
+			}
+			if q.CreatedBefore == nil || q.CreatedBefore.Format(time.RFC3339) != "2026-12-15T00:00:00Z" {
+				t.Fatalf("unexpected end_time: %+v", q.CreatedBefore)
+			}
+			if q.UnscopedOnly {
+				t.Fatalf("tenant audit feed must include scoped activity rows by default")
 			}
 			return nil, nil
 		},
 	}
 	w := httptest.NewRecorder()
-	q := "after_id=100&limit=25&action=rbac.access_denied&outcome=denied&actor=u-probing"
+	q := "after_id=100&limit=25&action=rbac.access_denied&outcome=denied&actor=u-probing&scope_type=mcp_endpoint&scope_id=ep-7&start_time=2026-12-01T00:00:00Z&end_time=2026-12-15T00:00:00Z"
 	req := httptest.NewRequest(http.MethodGet, "/tenants/7/audit-log?"+q, nil)
 	newAuditHandlerTestRouter(svc).ServeHTTP(w, req)
 	if w.Code != http.StatusOK {

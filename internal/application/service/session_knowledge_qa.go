@@ -464,6 +464,20 @@ func (s *sessionService) resolveKnowledgeBasesFromAgent(
 		// shared agent 的检索面属于 agent 所有者，不并入当前用户的审批授权。
 		approvalSkipped := 0
 		if !isSharedAgent {
+			if supervisor, ok := s.knowledgeBaseService.(interface {
+				ListSupervisedDepartmentKBs(context.Context) ([]*types.KnowledgeBase, error)
+			}); ok && agentScopeEnabled(ctx, s.knowledgeBaseService) {
+				kbs, err := supervisor.ListSupervisedDepartmentKBs(ctx)
+				if err != nil {
+					logger.Warnf(ctx, "Failed to list supervised department knowledge bases: %v", err)
+				}
+				for _, kb := range kbs {
+					if accept(kb) && !kbIDSet[kb.ID] {
+						kbIDs = append(kbIDs, kb.ID)
+						kbIDSet[kb.ID] = true
+					}
+				}
+			}
 			caller := types.CallerFromContext(ctx)
 			grantIDs := agentScopeApprovedGrantIDs(ctx, s.knowledgeBaseService, caller.UserID)
 			if len(grantIDs) > 0 {

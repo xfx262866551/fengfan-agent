@@ -89,6 +89,15 @@ func applyAuditLogFilters(tx *gorm.DB, q *interfaces.AuditLogQuery) *gorm.DB {
 	if q.ScopeID != "" {
 		tx = tx.Where("scope_id = ?", q.ScopeID)
 	}
+	if q.ExcludeScopeType != "" {
+		tx = tx.Where("scope_type <> ?", q.ExcludeScopeType)
+	}
+	if q.CreatedAfter != nil {
+		tx = tx.Where("created_at >= ?", *q.CreatedAfter)
+	}
+	if q.CreatedBefore != nil {
+		tx = tx.Where("created_at <= ?", *q.CreatedBefore)
+	}
 	if q.UnscopedOnly {
 		tx = tx.Where("scope_type = ''")
 	}

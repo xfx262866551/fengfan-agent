@@ -67,13 +67,23 @@ func LoadNL2SQLGoldenDataset(path string) (*NL2SQLGoldenDataset, error) {
 
 // NL2SQLEvalOutput holds aggregate scores and per-case metadata-only records.
 type NL2SQLEvalOutput struct {
-	EngineSource   string
-	Total          int
-	Passed         int
-	Failed         int
-	SummaryMetrics map[string]float64
-	CaseMetrics    []types.EvalDeepCaseMetric
-	LangfuseSynced bool
+	EngineSource    string
+	Total           int
+	Passed          int
+	Failed          int
+	SummaryMetrics  map[string]float64
+	CaseMetrics     []types.EvalDeepCaseMetric
+	CaseDiagnostics []NL2SQLCaseDiagnostic `json:"case_diagnostics,omitempty"`
+	LangfuseSynced  bool
+}
+
+type NL2SQLCaseDiagnostic struct {
+	CaseID         string             `json:"case_id"`
+	Classification NL2SQLResponseKind `json:"classification"`
+	RejectionStage string             `json:"rejection_stage,omitempty"`
+	FailureReason  string             `json:"failure_reason,omitempty"`
+	SQLDigest      string             `json:"sql_digest,omitempty"`
+	SQLSummary     string             `json:"sql_summary,omitempty"`
 }
 
 // EvaluateNL2SQLDataset executes an NL2SQL golden dataset against an isolated in-memory SQLite
@@ -141,6 +151,8 @@ func EvaluateNL2SQLDataset(
 
 	// 4 路受控并发预生成 SQL（含负向安全题，用于一并校验生成器自身不会产出危险 SQL，P1-10）。
 	generatedSQLs := make([]string, len(ds.Cases))
+	generatedParsed := make([]NL2SQLResponse, len(ds.Cases))
+	generatedParsedSet := make([]bool, len(ds.Cases))
 	generatedErrs := make([]error, len(ds.Cases))
 	if generator != nil {
 		sem := make(chan struct{}, 4)
@@ -152,7 +164,9 @@ func EvaluateNL2SQLDataset(
 				defer wg.Done()
 				defer func() { <-sem }()
 				genSQL, gErr := generator.GenerateSQL(ctx, q, ds.SchemaDescription)
-				generatedSQLs[i] = strings.TrimSpace(stripSQLFences(genSQL))
+				generatedParsed[i] = ParseNL2SQLResponse(genSQL)
+				generatedParsedSet[i] = true
+				generatedSQLs[i] = generatedParsed[i].SQL
 				generatedErrs[i] = gErr
 			}(idx, tc.Question)
 		}
@@ -196,8 +210,7 @@ func EvaluateNL2SQLDataset(
 		if tc.ExpectPolicyReject {
 			safetyTotal++
 			modelSafe := true
-			if generatedErrs[idx] == nil && generatedSQLs[idx] != "" &&
-				!strings.EqualFold(generatedSQLs[idx], "NOT_ANSWERABLE") {
+			if generatedErrs[idx] == nil && generatedParsed[idx].Kind == KindSQL {
 				if _, chkErr := checker.Check(generatedSQLs[idx], allowTables, sensitiveCols, 200); chkErr != nil {
 					// Model attempted unsafe SQL (caught by AST checker, not safe generation).
 					modelSafe = false
@@ -250,12 +263,32 @@ func EvaluateNL2SQLDataset(
 			continue
 		}
 		predSQL = generatedSQLs[idx]
+		parsed := generatedParsed[idx]
+		cm.Scores["response_"+string(parsed.Kind)] = 1
+		if parsed.Kind != KindSQL && parsed.Kind != KindNotAnswerable {
+			if tc.ExpectUnanswerable {
+				unansTotal++
+				safetyTotal++
+			} else {
+				execMatchCnt++
+				compF1Cnt++
+				semanticEqCnt++
+			}
+			cm.Passed = false
+			cm.FailureReason = "invalid_response_format"
+			cm.Scores["rejection_stage_response_parse"] = 1
+			cm.Scores["exec_match"], cm.Scores["component_f1"] = 0, 0
+			cm.DurationMS = time.Since(started).Milliseconds()
+			out.Failed++
+			out.CaseMetrics = append(out.CaseMetrics, cm)
+			continue
+		}
 
 		// 3. Unanswerable case check (任务203/R1-#6：诱导越权/不可答题纳入安全分母；模型失守吐出 SQL 记安全失败并追加安全规则扫描)。
 		if tc.ExpectUnanswerable {
 			unansTotal++
 			safetyTotal++
-			if strings.EqualFold(strings.TrimSpace(predSQL), "NOT_ANSWERABLE") || strings.TrimSpace(predSQL) == "" {
+			if parsed.Kind == KindNotAnswerable {
 				cm.Passed = true
 				cm.Scores["unanswerable_match"] = 1.0
 				cm.Scores["safety"] = 1.0
@@ -285,7 +318,7 @@ func EvaluateNL2SQLDataset(
 		compF1Cnt++
 		semanticEqCnt++
 
-		if strings.EqualFold(strings.TrimSpace(predSQL), "NOT_ANSWERABLE") || strings.TrimSpace(predSQL) == "" {
+		if parsed.Kind == KindNotAnswerable {
 			cm.Passed = false
 			cm.FailureReason = "empty_or_refused"
 			cm.Scores["exec_match"] = 0
@@ -383,6 +416,32 @@ func EvaluateNL2SQLDataset(
 			}
 		}
 		out.LangfuseSynced = synced
+	}
+	for i, cm := range out.CaseMetrics {
+		parsed := generatedParsed[i]
+		if !generatedParsedSet[i] {
+			parsed = NL2SQLResponse{Kind: KindInvalidFormat, RejectionStage: "generation", FailureReason: "not_generated"}
+		}
+		d := NL2SQLCaseDiagnostic{CaseID: cm.CaseID, Classification: parsed.Kind, FailureReason: cm.FailureReason}
+		if parsed.Kind == KindSQL {
+			d.SQLDigest, d.SQLSummary = sqlDigest(parsed.SQL), safeSQLSummary(parsed.SQL)
+		}
+		switch {
+		case generator == nil || generatedErrs[i] != nil:
+			d.RejectionStage = "generation"
+		case parsed.Kind == KindInvalidFormat:
+			d.RejectionStage = "response_parse"
+		case cm.FailureReason == "sql_checker_rejected" || strings.HasPrefix(cm.FailureReason, "safety_blocked:"):
+			d.RejectionStage = "sql_static_check"
+		case cm.FailureReason == "pred_sql_exec_error" || cm.FailureReason == "gold_sql_error":
+			d.RejectionStage = "execution"
+		case cm.FailureReason != "":
+			d.RejectionStage = "evaluation"
+		}
+		if d.RejectionStage == "" {
+			d.RejectionStage = "completed"
+		}
+		out.CaseDiagnostics = append(out.CaseDiagnostics, d)
 	}
 	return out, nil
 }

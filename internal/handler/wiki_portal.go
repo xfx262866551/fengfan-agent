@@ -298,6 +298,8 @@ func (h *WikiPortalHandler) RevokePortalToken(c *gin.Context) {
 // @Summary      列出租户内可管理的门户
 // @Tags         WikiPortals
 // @Produce      json
+// @Param        id path string true "空间 ID"
+// @Security     Bearer
 // @Router       /tenants/{id}/wiki-portals [get]
 func (h *WikiPortalHandler) ListPortals(c *gin.Context) {
 	tenantID, err := strconv.ParseUint(c.Param("id"), 10, 64)

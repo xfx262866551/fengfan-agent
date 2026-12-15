@@ -5470,87 +5470,6 @@
                 }
             }
         },
-        "/external-data-sources": {
-            "post": {
-                "tags": [
-                    "企业平台-外部数据源"
-                ],
-                "summary": "创建外部数据源",
-                "responses": {}
-            }
-        },
-        "/external-data-sources/{ds_id}/columns": {
-            "get": {
-                "tags": [
-                    "企业平台-外部数据源"
-                ],
-                "summary": "列清单（含业务名与敏感标记）",
-                "responses": {}
-            }
-        },
-        "/external-data-sources/{ds_id}/tables/{table}": {
-            "put": {
-                "tags": [
-                    "企业平台-外部数据源"
-                ],
-                "summary": "启用/停用一张表",
-                "responses": {}
-            }
-        },
-        "/external-data-sources/{ds_id}/tables/{table}/columns/{column}": {
-            "put": {
-                "tags": [
-                    "企业平台-外部数据源"
-                ],
-                "summary": "设置列业务名/敏感标记",
-                "responses": {}
-            }
-        },
-        "/external-data-sources/{id}": {
-            "put": {
-                "tags": [
-                    "企业平台-外部数据源"
-                ],
-                "summary": "更新外部数据源",
-                "responses": {}
-            },
-            "delete": {
-                "tags": [
-                    "企业平台-外部数据源"
-                ],
-                "summary": "删除外部数据源",
-                "responses": {}
-            }
-        },
-        "/external-data-sources/{id}/disable": {
-            "post": {
-                "tags": [
-                    "企业平台-外部数据源"
-                ],
-                "summary": "停用外部数据源",
-                "responses": {}
-            }
-        },
-        "/external-data-sources/{id}/enable": {
-            "post": {
-                "description": "仅当只读校验通过时可启用",
-                "tags": [
-                    "企业平台-外部数据源"
-                ],
-                "summary": "启用外部数据源",
-                "responses": {}
-            }
-        },
-        "/external-data-sources/{id}/test": {
-            "post": {
-                "description": "建连 + 只读校验；未通过时数据源不得启用",
-                "tags": [
-                    "企业平台-外部数据源"
-                ],
-                "summary": "测试连接并校验只读",
-                "responses": {}
-            }
-        },
         "/faq/import/progress/{task_id}": {
             "get": {
                 "security": [
@@ -6253,6 +6172,55 @@
                                     }
                                 }
                             ]
+                        }
+                    },
+                    "400": {
+                        "description": "请求参数错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    }
+                }
+            }
+        },
+        "/initialization/imagegen/check": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "检查 OpenAI 兼容出图模型连接是否正常（依次探测 /models 与 /images/generations，不实际出图计费）",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "初始化"
+                ],
+                "summary": "检查出图模型",
+                "parameters": [
+                    {
+                        "description": "出图模型检查请求",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.ModelTestRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "检查结果",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
                         }
                     },
                     "400": {
@@ -14245,6 +14213,15 @@
                 }
             }
         },
+        "/mcp-services/{id}/governance": {
+            "put": {
+                "tags": [
+                    "MCP服务"
+                ],
+                "summary": "更新MCP服务安全治理策略（Schema锁定/部门角色白名单/RPM限流）",
+                "responses": {}
+            }
+        },
         "/mcp-services/{id}/metadata": {
             "get": {
                 "security": [
@@ -14589,6 +14566,15 @@
                         "description": "No Content"
                     }
                 }
+            }
+        },
+        "/mcp-services/{id}/pin-schemas": {
+            "post": {
+                "tags": [
+                    "MCP服务"
+                ],
+                "summary": "一键拉取并锁定MCP服务当前工具Schema SHA-256指纹（防Tool Poisoning / Rug-Pull）",
+                "responses": {}
             }
         },
         "/mcp-services/{id}/resources": {
@@ -20668,48 +20654,6 @@
                     },
                     "404": {
                         "description": "会话不存在",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/sessions/{id}/export": {
-            "get": {
-                "description": "仅会话 owner 可导出；format=json（默认）或 markdown 下载",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "会话"
-                ],
-                "summary": "导出会话历史",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "会话ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "json|markdown（默认 json）",
-                        "name": "format",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
@@ -27192,18 +27136,6 @@
                 "x-agent-hint": "Sends a directive to an AI office seat (shared agent or automation in the caller's department, or any company department for company admins). The directive enters pending_confirmation state; the sender must confirm online before execution starts."
             }
         },
-        "/tenants/{id}/directives/export": {
-            "get": {
-                "produces": [
-                    "text/csv"
-                ],
-                "tags": [
-                    "SupervisorDirectives"
-                ],
-                "summary": "追溯台账导出（CSV / JSONL，CSV 经公式注入中和）",
-                "responses": {}
-            }
-        },
         "/tenants/{id}/directives/inbox": {
             "get": {
                 "security": [
@@ -28244,6 +28176,22 @@
                     "role": "admin"
                 },
                 "x-agent-hint": "Configured external databases (OA/ERP data hub) with driver, status and last test result. Company admins only; the password is never returned."
+            },
+            "post": {
+                "tags": [
+                    "企业平台-外部数据源"
+                ],
+                "summary": "创建外部数据源",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {}
             }
         },
         "/tenants/{id}/external-data-sources/playground": {
@@ -28394,6 +28342,128 @@
                     "role": "admin"
                 },
                 "x-agent-hint": "One external database's configuration summary. Never returns the password."
+            },
+            "put": {
+                "tags": [
+                    "企业平台-外部数据源"
+                ],
+                "summary": "更新外部数据源",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "数据源 ID",
+                        "name": "ds_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {}
+            },
+            "delete": {
+                "tags": [
+                    "企业平台-外部数据源"
+                ],
+                "summary": "删除外部数据源",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "数据源 ID",
+                        "name": "ds_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/tenants/{id}/external-data-sources/{ds_id}/columns": {
+            "get": {
+                "tags": [
+                    "企业平台-外部数据源"
+                ],
+                "summary": "列清单（含业务名与敏感标记）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "数据源 ID",
+                        "name": "ds_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/tenants/{id}/external-data-sources/{ds_id}/disable": {
+            "post": {
+                "tags": [
+                    "企业平台-外部数据源"
+                ],
+                "summary": "停用外部数据源",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "数据源 ID",
+                        "name": "ds_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/tenants/{id}/external-data-sources/{ds_id}/enable": {
+            "post": {
+                "description": "仅当只读校验通过时可启用",
+                "tags": [
+                    "企业平台-外部数据源"
+                ],
+                "summary": "启用外部数据源",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "数据源 ID",
+                        "name": "ds_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {}
             }
         },
         "/tenants/{id}/external-data-sources/{ds_id}/scan": {
@@ -28507,6 +28577,103 @@
                     "role": "admin"
                 },
                 "x-agent-hint": "Tables of an external database with their enabled flag. Company admins only."
+            }
+        },
+        "/tenants/{id}/external-data-sources/{ds_id}/tables/{table}": {
+            "put": {
+                "tags": [
+                    "企业平台-外部数据源"
+                ],
+                "summary": "启用/停用一张表",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "数据源 ID",
+                        "name": "ds_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "表名",
+                        "name": "table",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/tenants/{id}/external-data-sources/{ds_id}/tables/{table}/columns/{column}": {
+            "put": {
+                "tags": [
+                    "企业平台-外部数据源"
+                ],
+                "summary": "设置列业务名/敏感标记",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "数据源 ID",
+                        "name": "ds_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "表名",
+                        "name": "table",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "列名",
+                        "name": "column",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/tenants/{id}/external-data-sources/{ds_id}/test": {
+            "post": {
+                "description": "建连 + 只读校验；未通过时数据源不得启用",
+                "tags": [
+                    "企业平台-外部数据源"
+                ],
+                "summary": "测试连接并校验只读",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "数据源 ID",
+                        "name": "ds_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {}
             }
         },
         "/tenants/{id}/external-identities": {
@@ -30652,6 +30819,55 @@
                 "x-agent-hint": "Build a unified troubleshooting timeline across tool steps, workflow nodes, LLM calls, and audit events for a session_id, request_id, or workflow_run_id."
             }
         },
+        "/tenants/{id}/sessions/{session_id}/export": {
+            "get": {
+                "description": "仅会话 owner 可导出；format=json（默认）或 markdown 下载",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "会话"
+                ],
+                "summary": "导出会话历史",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "会话 ID",
+                        "name": "session_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "json|markdown（默认 json）",
+                        "name": "format",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    }
+                }
+            }
+        },
         "/tenants/{id}/sessions/{session_id}/files": {
             "get": {
                 "description": "返回指定会话的临时文件元数据（不含正文）",
@@ -30780,6 +30996,11 @@
         },
         "/tenants/{id}/wiki-portals": {
             "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -30787,6 +31008,15 @@
                     "WikiPortals"
                 ],
                 "summary": "列出租户内可管理的门户",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
                 "responses": {}
             }
         },
@@ -30907,6 +31137,15 @@
                         }
                     }
                 }
+            }
+        },
+        "/v1/models": {
+            "get": {
+                "tags": [
+                    "S3-AgentAPI发布"
+                ],
+                "summary": "OpenAI 兼容模型/智能体列表端点（供 OpenAI SDK / 外部编排器自动发现可用 Agent）",
+                "responses": {}
             }
         },
         "/vector-stores": {
@@ -32271,6 +32510,15 @@
                     "S1-工作流编排"
                 ],
                 "summary": "软删除可视化工作流",
+                "responses": {}
+            }
+        },
+        "/workflows/{id}/nodes/{node_id}/debug-run": {
+            "post": {
+                "tags": [
+                    "S1-工作流编排"
+                ],
+                "summary": "单节点独立沙箱调试运行（不写入正式运行历史，复用租户/致命三角与SSRF门禁）",
                 "responses": {}
             }
         },
@@ -34437,6 +34685,9 @@
                 "env_vars": {
                     "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.MCPEnvVars"
                 },
+                "governance_config": {
+                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.MCPGovernanceConfig"
+                },
                 "headers": {
                     "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.MCPHeaders"
                 },
@@ -35751,6 +36002,10 @@
                     "type": "string",
                     "x-agent": true
                 },
+                "session_kind": {
+                    "type": "string",
+                    "x-agent": true
+                },
                 "session_title": {
                     "type": "string",
                     "x-agent": true
@@ -35968,6 +36223,8 @@
                 "member.profile_updated",
                 "office.brand_updated",
                 "office.ai_seat_updated",
+                "kb.borrow_requested",
+                "kb.grant_expired",
                 "kb.borrow_approved",
                 "kb.borrow_rejected",
                 "kb.grant_assigned",
@@ -35981,6 +36238,7 @@
                 "qa.answered",
                 "retrieval.performed",
                 "tool.invoked",
+                "mcp.endpoint_tool_invoked",
                 "tool.retry",
                 "security.agent_input_filtered",
                 "security.agent_output_guard_hit",
@@ -36021,7 +36279,8 @@
                 "im.approval_card_acted",
                 "auth.sso_denied_inactive",
                 "im_sync.user_offboarded",
-                "im_sync.triggered"
+                "im_sync.triggered",
+                "im.access_denied"
             ],
             "x-enum-varnames": [
                 "AuditActionMemorySubjectsListed",
@@ -36101,6 +36360,8 @@
                 "AuditActionMemberProfileUpdated",
                 "AuditActionOfficeBrandUpdated",
                 "AuditActionOfficeAISeatUpdated",
+                "AuditActionKBBorrowRequested",
+                "AuditActionKBGrantExpired",
                 "AuditActionKBBorrowApproved",
                 "AuditActionKBBorrowRejected",
                 "AuditActionKBGrantAssigned",
@@ -36114,6 +36375,7 @@
                 "AuditActionQAAnswered",
                 "AuditActionRetrievalPerformed",
                 "AuditActionToolInvoked",
+                "AuditActionMCPEndpointToolInvoked",
                 "AuditActionToolRetry",
                 "AuditActionAgentInputFiltered",
                 "AuditActionAgentOutputGuardHit",
@@ -36154,7 +36416,8 @@
                 "AuditActionIMApprovalCardActed",
                 "AuditActionSSODeniedInactive",
                 "AuditActionIMSyncUserOffboarded",
-                "AuditActionIMSyncTriggered"
+                "AuditActionIMSyncTriggered",
+                "AuditActionIMAccessDenied"
             ]
         },
         "github_com_Tencent_WeKnora_internal_types.AuditLog": {
@@ -36919,6 +37182,9 @@
                 },
                 "embedding_top_k": {
                     "type": "integer"
+                },
+                "enable_agentic_rag": {
+                    "type": "boolean"
                 },
                 "enable_query_expansion": {
                     "type": "boolean"
@@ -37770,6 +38036,10 @@
                     "description": "===== Retrieval Strategy Settings (for both modes) =====\nEmbedding/Vector retrieval top K",
                     "type": "integer"
                 },
+                "enable_agentic_rag": {
+                    "description": "EnableAgenticRAG controls parallel compound sub-query decomposition (\u003c=3) and at most 1-hop corrective search.\nNil defaults to true in smart-reasoning mode and false in quick-answer mode.",
+                    "type": "boolean"
+                },
                 "enable_query_expansion": {
                     "description": "===== Advanced Settings (mainly for normal mode) =====\nWhether to enable query expansion",
                     "type": "boolean"
@@ -38545,6 +38815,10 @@
                 "version": {
                     "type": "integer",
                     "x-agent": true
+                },
+                "watermark": {
+                    "description": "Watermark is generated for an export only, never stored in an approved snapshot.",
+                    "type": "string"
                 },
                 "workflow_id": {
                     "type": "string"
@@ -40650,6 +40924,10 @@
         "github_com_Tencent_WeKnora_internal_types.Knowledge": {
             "type": "object",
             "properties": {
+                "acl_mode": {
+                    "description": "ACLMode surfaces per-document restricted ACL status (\"restricted\") on list/get responses without N+1 queries.",
+                    "type": "string"
+                },
                 "channel": {
                     "description": "Channel indicates through which channel the knowledge was ingested (web, api, browser_extension, wechat, etc.)",
                     "type": "string",
@@ -41939,6 +42217,38 @@
                 "type": "string"
             }
         },
+        "github_com_Tencent_WeKnora_internal_types.MCPGovernanceConfig": {
+            "type": "object",
+            "properties": {
+                "allowed_dept_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "max_rpm": {
+                    "type": "integer"
+                },
+                "min_role": {
+                    "type": "string"
+                },
+                "pin_tool_schemas": {
+                    "type": "boolean"
+                },
+                "pinned_at": {
+                    "type": "string"
+                },
+                "pinned_schema_hash": {
+                    "type": "string"
+                },
+                "pinned_tool_hashes": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "github_com_Tencent_WeKnora_internal_types.MCPHeaders": {
             "type": "object",
             "additionalProperties": {
@@ -42217,6 +42527,11 @@
         "github_com_Tencent_WeKnora_internal_types.MemberProfileUpdate": {
             "type": "object",
             "properties": {
+                "avatar_variant": {
+                    "description": "AvatarVariant 任务209/A115：可选同步指定该员工的 3D 角色形象偏好。",
+                    "type": "string",
+                    "x-agent": true
+                },
                 "job_category": {
                     "description": "JobCategory 岗位大类，必须命中白名单枚举。",
                     "allOf": [
@@ -43756,6 +44071,11 @@
                     },
                     "x-agent": true
                 },
+                "event_seq": {
+                    "description": "EventSeq 是单调递增态势事件序号，解决同一秒内多次敲门/应答/专注变更丢通知问题（任务224/P1-12）。",
+                    "type": "integer",
+                    "x-agent": true
+                },
                 "generated_at": {
                     "description": "GeneratedAt 是快照生成时间（RFC3339）。",
                     "type": "string",
@@ -43905,6 +44225,14 @@
             "properties": {
                 "ai_seat_count": {
                     "type": "integer",
+                    "x-agent": true
+                },
+                "capacity": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "description": {
+                    "type": "string",
                     "x-agent": true
                 },
                 "floor_no": {
@@ -44673,6 +45001,10 @@
                     "type": "integer",
                     "x-agent": true
                 },
+                "focus_mode": {
+                    "description": "任务224/P1-12：专注勿扰开关、AI 工位真实进度百分比（0..100）与严格脱敏的最新阶段摘要（≤80 rune）。",
+                    "type": "boolean"
+                },
                 "job_category": {
                     "allOf": [
                         {
@@ -44686,6 +45018,9 @@
                     "type": "string",
                     "x-agent": true
                 },
+                "latest_output_summary": {
+                    "type": "string"
+                },
                 "online_state": {
                     "allOf": [
                         {
@@ -44698,6 +45033,9 @@
                     "description": "PendingDirectiveCount 是待确认批示数量。",
                     "type": "integer",
                     "x-agent": true
+                },
+                "progress_pct": {
+                    "type": "integer"
                 },
                 "screen_badge": {
                     "description": "ScreenBadge 是显示器看板短标题（如「起草公文中」），≤12 字。",
@@ -45597,6 +45935,10 @@
                     "description": "Turns vector matching off, leaving keyword matching only.",
                     "type": "boolean",
                     "x-agent": true
+                },
+                "enable_agentic_rag": {
+                    "description": "EnableAgenticRAG opts into parallel compound query decomposition (\u003c=3) and\nat most 1-hop post-retrieval corrective follow-up (Task 218 / A124).",
+                    "type": "boolean"
                 },
                 "keyword_threshold": {
                     "description": "Minimum keyword score a hit needs; 0 keeps every keyword hit.",
@@ -47266,6 +47608,9 @@
                 "avatar": {
                     "type": "string"
                 },
+                "avatar_variant": {
+                    "type": "string"
+                },
                 "email": {
                     "type": "string",
                     "x-agent": true
@@ -47345,6 +47690,12 @@
                     "type": "string"
                 },
                 "brand_slogan": {
+                    "type": "string"
+                },
+                "capacity": {
+                    "type": "integer"
+                },
+                "description": {
                     "type": "string"
                 },
                 "floor_no": {
@@ -47763,6 +48114,10 @@
             "properties": {
                 "avatar": {
                     "description": "Avatar URL of the user",
+                    "type": "string"
+                },
+                "avatar_variant": {
+                    "description": "AvatarVariant 任务209/A115：员工 3D 数字形象偏好（10 款手办 + 8 款萌宠白名单键，空串为自动匹配）",
                     "type": "string"
                 },
                 "can_access_all_tenants": {
@@ -54598,6 +54953,14 @@
                     "type": "string",
                     "x-agent": true,
                     "x-agent-required": true
+                },
+                "target": {
+                    "description": "Target 可选借调目标（self | department）；仅部门管理者可申请 department（PROD-P1-10）。",
+                    "type": "string",
+                    "enum": [
+                        "self",
+                        "department"
+                    ]
                 }
             }
         },
@@ -54650,8 +55013,7 @@
         "internal_handler.createJoinRequestRequest": {
             "type": "object",
             "required": [
-                "dept_tenant_id",
-                "reason"
+                "dept_tenant_id"
             ],
             "properties": {
                 "dept_tenant_id": {
@@ -54662,8 +55024,7 @@
                 "reason": {
                     "description": "申请理由",
                     "type": "string",
-                    "x-agent": true,
-                    "x-agent-required": true
+                    "x-agent": true
                 }
             }
         },

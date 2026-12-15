@@ -756,6 +756,17 @@ func (s *knowledgeBaseService) appendCompanyVisibleKnowledgeBases(
 		stampAccess(kb)
 		extra = append(extra, kb)
 	}
+	// R27 / D-1 A: add direct-child department KBs to the root admin's daily
+	// directory. Reads are still checked by the tier gate at the content path.
+	if isCompanyAdmin {
+		if supervised, err := s.ListSupervisedDepartmentKBs(ctx); err != nil {
+			logger.Warnf(ctx, "list company knowledge bases: supervised KB lookup failed: %v", err)
+		} else {
+			for _, kb := range supervised {
+				add(kb)
+			}
+		}
+	}
 
 	// ① 公司根租户的 enterprise 库（公司库对全公司可见，A65①）。
 	// 根租户本身被停用时不再广播（正常部署不会出现，防御性处理）。

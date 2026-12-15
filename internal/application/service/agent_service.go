@@ -2095,7 +2095,8 @@ func (s *agentService) registerTools(
 			}
 			toolToRegister = dbTool
 		case tools.ToolWebSearch:
-			toolToRegister = tools.NewWebSearchTool(webClient, config.WebSearchMaxResults)
+			toolToRegister = tools.NewWebSearchTool(webClient, config.WebSearchMaxResults).
+				WithZeroHitRecorder(s.zeroHitRecorder)
 			logger.Infof(ctx, "Registered web_search tool for session: %s, maxResults: %d, providerID: %s", sessionID, config.WebSearchMaxResults, config.WebSearchProviderID)
 
 		case tools.ToolWebFetch:

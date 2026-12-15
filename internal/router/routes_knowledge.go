@@ -228,6 +228,10 @@ func RegisterKnowledgeBaseRoutesWithExpiry(r *gin.RouterGroup, handler *handler.
 func RegisterKnowledgeBaseRoutesFull(r *gin.RouterGroup, handler *handler.KnowledgeBaseHandler,
 	expiryHandler *handler.ExpiryPolicyHandler, portalHandler *handler.WikiPortalHandler,
 	g *rbacGuards) {
+	if portalHandler != nil {
+		// Management lists inherit authentication from r and filter each portal by its KB write gate.
+		r.GET("/tenants/:id/wiki-portals", g.PathTenantMatch(), g.Viewer(), portalHandler.ListPortals)
+	}
 	// 知识库路由组。API-key 可达性按能力分两档，全部通过 apiKeyGroup 声明，
 	// 不要再用裸 kbgrp.Handle 注册（那会绕过网关、对所有 key 静默默认拒绝）：
 	//

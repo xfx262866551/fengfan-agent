@@ -11,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/ratelimit"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
+	"github.com/mark3labs/mcp-go/mcp"
 )
 
 // recordingEndpointRepo captures last_used touches so the guard's background
@@ -21,6 +23,16 @@ import (
 type recordingEndpointRepo struct {
 	interfaces.MCPEndpointRepository
 	touched chan string
+}
+
+type recordingAuditService struct {
+	interfaces.AuditLogService
+	entries []*types.AuditLog
+}
+
+func (r *recordingAuditService) Log(_ context.Context, entry *types.AuditLog) error {
+	r.entries = append(r.entries, entry)
+	return nil
 }
 
 func (r *recordingEndpointRepo) TouchLastUsed(_ context.Context, id string) error {
@@ -41,10 +53,17 @@ func newTestEngine(t *testing.T, ep *types.MCPEndpoint) *gin.Engine {
 }
 
 func newTestEngineWithRepo(t *testing.T, ep *types.MCPEndpoint) (*gin.Engine, *recordingEndpointRepo) {
+	engine, repo, _ := newTestEngineWithAudit(t, ep)
+	return engine, repo
+}
+
+func newTestEngineWithAudit(t *testing.T, ep *types.MCPEndpoint) (*gin.Engine, *recordingEndpointRepo, *recordingAuditService) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	repo := &recordingEndpointRepo{touched: make(chan string, 8)}
+	audit := &recordingAuditService{}
 	srv := NewServer(nil, nil, nil, nil, nil, nil, nil, nil, nil, repo, nil, nil, nil, nil, nil, nil)
+	srv.SetAuditService(audit)
 	r := gin.New()
 	inject := func(c *gin.Context) {
 		if ep != nil {
@@ -55,7 +74,7 @@ func newTestEngineWithRepo(t *testing.T, ep *types.MCPEndpoint) (*gin.Engine, *r
 		c.Next()
 	}
 	r.POST("/mcp/:endpoint_id", inject, gin.WrapH(srv.Handler()))
-	return r, repo
+	return r, repo, audit
 }
 
 func rpc(t *testing.T, r *gin.Engine, method string, params any) map[string]any {
@@ -89,6 +108,37 @@ func rpc(t *testing.T, r *gin.Engine, method string, params any) map[string]any 
 		t.Fatalf("%s: bad json %q: %v", method, raw, err)
 	}
 	return out
+}
+
+func assertAuditCall(t *testing.T, entries []*types.AuditLog, count int, outcome types.AuditOutcome, errorCode string) {
+	t.Helper()
+	if len(entries) != count {
+		t.Fatalf("expected %d audit entries, got %d", count, len(entries))
+	}
+	seen := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		if entry.Outcome != outcome {
+			t.Fatalf("expected outcome %q, got %q", outcome, entry.Outcome)
+		}
+		var details map[string]any
+		if err := json.Unmarshal(entry.Details, &details); err != nil {
+			t.Fatal(err)
+		}
+		callID, _ := details["call_id"].(string)
+		if callID == "" || seen[callID] {
+			t.Fatalf("missing or duplicate call_id %q", callID)
+		}
+		seen[callID] = true
+		if details["outcome"] != string(entry.Outcome) {
+			t.Fatalf("outcome metadata mismatch: %+v", details)
+		}
+		if errorCode != "" && details["error_code"] != errorCode {
+			t.Fatalf("expected error_code %q, got %+v", errorCode, details)
+		}
+		if strings.Contains(string(entry.Details), "SECRET_") || strings.Contains(string(entry.Details), "knowledge_id is required") {
+			t.Fatalf("payload leaked into audit details: %s", entry.Details)
+		}
+	}
 }
 
 func toolNames(t *testing.T, resp map[string]any) []string {
@@ -150,7 +200,7 @@ func TestCallHiddenToolIsRefused(t *testing.T) {
 		ID: "ep-1", TenantID: 1, Enabled: true, RateLimitPerMinute: 100,
 		Tools: types.StringArray{types.MCPEndpointToolListKnowledgeBases},
 	}
-	r := newTestEngine(t, ep)
+	r, _, audit := newTestEngineWithAudit(t, ep)
 	resp := rpc(t, r, "tools/call", map[string]any{
 		"name":      types.MCPEndpointToolDeleteDocument,
 		"arguments": map[string]any{"knowledge_id": "k-1"},
@@ -160,6 +210,7 @@ func TestCallHiddenToolIsRefused(t *testing.T) {
 	if err["code"] != float64(-32602) || resp["result"] != nil {
 		t.Fatalf("expected invalid-params protocol error, got %v", resp)
 	}
+	assertAuditCall(t, audit.entries, 1, types.AuditOutcomeDenied, "tool_not_allowed")
 }
 
 func TestRateLimitPerEndpoint(t *testing.T) {
@@ -167,7 +218,7 @@ func TestRateLimitPerEndpoint(t *testing.T) {
 		ID: "ep-1", TenantID: 1, Enabled: true, RateLimitPerMinute: 1,
 		Tools: types.StringArray{types.MCPEndpointToolReadDocument},
 	}
-	r, repo := newTestEngineWithRepo(t, ep)
+	r, repo, audit := newTestEngineWithAudit(t, ep)
 	call := func() string {
 		resp := rpc(t, r, "tools/call", map[string]any{
 			"name":      types.MCPEndpointToolReadDocument,
@@ -185,6 +236,11 @@ func TestRateLimitPerEndpoint(t *testing.T) {
 	if text := call(); !strings.Contains(text, "rate limit") {
 		t.Fatalf("second call should be rate limited: %q", text)
 	}
+	if len(audit.entries) != 2 || audit.entries[0].Outcome != types.AuditOutcomeFailed || audit.entries[1].Outcome != types.AuditOutcomeDenied {
+		t.Fatalf("expected failed then rate_limited audit rows, got %+v", audit.entries)
+	}
+	assertAuditCall(t, audit.entries[:1], 1, types.AuditOutcomeFailed, "tool_error")
+	assertAuditCall(t, audit.entries[1:], 1, types.AuditOutcomeDenied, "rate_limited")
 	select {
 	case id := <-repo.touched:
 		if id != "ep-1" {
@@ -193,6 +249,35 @@ func TestRateLimitPerEndpoint(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected last_used_at to be touched after a guarded call")
 	}
+}
+
+func TestToolAuditRecordsSuccessToolFailureAndDeniedWithoutPayloads(t *testing.T) {
+	ep := &types.MCPEndpoint{ID: "ep-1", TenantID: 7, Enabled: true, RateLimitPerMinute: 100, Tools: types.StringArray{types.MCPEndpointToolReadDocument}}
+	audit := &recordingAuditService{}
+	s := &Server{auditService: audit, limiter: ratelimit.New(nil, "test:", time.Minute, "")}
+	call := func(result *mcp.CallToolResult, execErr error) {
+		wrapper := s.guardTool(func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) { return result, execErr })
+		req := mcp.CallToolRequest{}
+		req.Params.Name = types.MCPEndpointToolReadDocument
+		req.Params.Arguments = map[string]any{"private_question": "SECRET_INPUT"}
+		ctx := context.WithValue(context.Background(), types.MCPEndpointContextKey, ep)
+		_, _ = wrapper(ctx, req)
+	}
+	call(&mcp.CallToolResult{Content: []mcp.Content{mcp.TextContent{Text: "SECRET_OUTPUT"}}}, nil)
+	call(nil, context.DeadlineExceeded)
+	if len(audit.entries) != 2 {
+		t.Fatalf("expected success and tool failure audit rows, got %d", len(audit.entries))
+	}
+	assertAuditCall(t, audit.entries[:1], 1, types.AuditOutcomeSuccess, "")
+	assertAuditCall(t, audit.entries[1:], 1, types.AuditOutcomeFailed, "tool_error")
+	for _, entry := range audit.entries {
+		if strings.Contains(string(entry.Details), "SECRET_INPUT") || strings.Contains(string(entry.Details), "SECRET_OUTPUT") {
+			t.Fatalf("payload leaked: %s", entry.Details)
+		}
+	}
+	deniedEngine, _, deniedAudit := newTestEngineWithAudit(t, &types.MCPEndpoint{ID: "ep-deny", TenantID: 7, Enabled: true, Tools: types.StringArray{types.MCPEndpointToolListKnowledgeBases}})
+	_ = rpc(t, deniedEngine, "tools/call", map[string]any{"name": types.MCPEndpointToolDeleteDocument, "arguments": map[string]any{"private_question": "SECRET_INPUT"}})
+	assertAuditCall(t, deniedAudit.entries, 1, types.AuditOutcomeDenied, "tool_not_allowed")
 }
 
 func TestTouchLastUsedToleratesMissingRepository(_ *testing.T) {

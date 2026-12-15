@@ -62,6 +62,8 @@ type ExternalDBRunResult struct {
 	Tables []string
 	// SQLDigest 是 SQL 摘要（不是完整 SQL：可能含字面量）。
 	SQLDigest string
+	// SQLSummary is a parameterized SQL shape with literals removed.
+	SQLSummary string `json:"sql_summary,omitempty"`
 	// RowCount 实际返回行数。
 	RowCount int
 	// Truncated 表示结果被行数或字节上限截断。
@@ -228,6 +230,7 @@ func externalDBResultData(res *ExternalDBRunResult, question string) map[string]
 		"data_source_name": res.DataSourceName,
 		"tables":           res.Tables,
 		"sql_digest":       res.SQLDigest,
+		"sql_summary":      res.SQLSummary,
 	}
 	if res.TruncateReason != "" {
 		data["truncate_reason"] = res.TruncateReason

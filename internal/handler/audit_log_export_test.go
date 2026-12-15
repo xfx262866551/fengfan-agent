@@ -51,6 +51,7 @@ func (s *stubAuditLogService) List(_ context.Context, tenantID uint64, q *interf
 	return out, nil
 }
 
+
 func (s *stubAuditLogService) Purge(_ context.Context, retentionDays int) (int64, error) {
 	s.purgedDays = append(s.purgedDays, retentionDays)
 	return 3, nil

@@ -127,7 +127,20 @@ func (g *orgFreezeGate) frozen(ctx context.Context, kbTenantID uint64) bool {
 
 // bypass reports whether the user holds an owner/admin membership in a root
 // tenant (company admin). Same判定口径 as OrgStructureService.IsCompanyAdmin.
-func (g *orgFreezeGate) bypass(ctx context.Context, userID string) bool {
+func (g *orgFreezeGate) bypass(ctx context.Context, userID string, kbTenantID uint64) bool {
+	if g == nil {
+		return false
+	}
+	department, err := g.tenantRepo.GetTenantByID(ctx, kbTenantID)
+	if err != nil || department == nil || department.ParentID == nil {
+		return false
+	}
+	return g.companyAdmin(ctx, userID, *department.ParentID)
+}
+
+// companyAdmin verifies a live membership in the target company's root, never
+// an unrelated company or a department that happens to have an admin role.
+func (g *orgFreezeGate) companyAdmin(ctx context.Context, userID string, rootID uint64) bool {
 	if g == nil || g.memberSvc == nil || userID == "" {
 		return false
 	}
@@ -137,7 +150,9 @@ func (g *orgFreezeGate) bypass(ctx context.Context, userID string) bool {
 	}
 	adminTenantIDs := make([]uint64, 0, len(memberships))
 	for _, m := range memberships {
-		if m.Role == types.TenantRoleOwner || m.Role == types.TenantRoleAdmin {
+		if m != nil && m.UserID == userID && m.TenantID == rootID &&
+			m.Status == types.TenantMemberStatusActive &&
+			(m.Role == types.TenantRoleOwner || m.Role == types.TenantRoleAdmin) {
 			adminTenantIDs = append(adminTenantIDs, m.TenantID)
 		}
 	}
@@ -149,7 +164,7 @@ func (g *orgFreezeGate) bypass(ctx context.Context, userID string) bool {
 		return false
 	}
 	for _, t := range tenants {
-		if t != nil && t.ParentID == nil {
+		if t != nil && t.ID == rootID && t.ParentID == nil && t.Status != types.DepartmentStatusDisabled {
 			return true
 		}
 	}
@@ -168,6 +183,25 @@ func (s *knowledgeBaseService) GetKBTierMeta(
 	return s.tierMetaLookup.GetKBTierMeta(ctx, kbID)
 }
 
+// RecordKBWriteDenied records a resource level write denial before the handler
+// returns 403. No request body or knowledge content enters the audit details.
+func (s *knowledgeBaseService) RecordKBWriteDenied(ctx context.Context, kbID string, kbTenantID uint64) {
+	if s == nil || s.audit == nil {
+		return
+	}
+	caller := types.CallerFromContext(ctx)
+	details, _ := json.Marshal(map[string]interface{}{
+		"kb_id": kbID, "kb_tenant_id": kbTenantID, "reason": "kb_write_permission_denied",
+	})
+	if err := s.audit.Log(ctx, &types.AuditLog{
+		TenantID: caller.TenantID, ActorUserID: caller.UserID,
+		Action: types.AuditActionAccessDenied, Outcome: types.AuditOutcomeDenied,
+		ScopeType: "knowledge_base", ScopeID: kbID, Details: types.JSON(details),
+	}); err != nil {
+		logger.Warnf(ctx, "KB write denial audit failed: kb=%s err=%v", kbID, err)
+	}
+}
+
 // CheckOrgReadable implements access.KBOrgReadLookup：把分层门（冻结/借调/
 // 分享/再分配/公司库可见性）暴露给 ResolveKB 的跨租户路径（任务68 联调
 // 发现 detail/content API 与 agent 检索必须共用同一套组织读取门）。
@@ -177,6 +211,20 @@ func (s *knowledgeBaseService) CheckOrgReadable(
 ) (bool, error) {
 	if s == nil || s.enterpriseTierGate == nil {
 		return false, nil
+	}
+	// Tier privacy is a hard veto even when a share/agent fallback exists.
+	if s.enterpriseGates.Meta != nil {
+		tierOnly := s.enterpriseGates
+		tierOnly.ShareReadable = func(context.Context, string, uint64, types.OrgMemberRole) (bool, error) {
+			return true, nil
+		}
+		allowed, _, err := tierOnly.CheckReadable(ctx, kbID, kbTenantID, types.OrgRoleViewer)
+		if err != nil {
+			return false, err
+		}
+		if !allowed {
+			return false, access.ErrForbidden
+		}
 	}
 	return s.enterpriseTierGate.CheckReadableForKB(ctx, kbID, kbTenantID, types.OrgRoleViewer)
 }
@@ -200,6 +248,9 @@ func WireEnterpriseTierGate(
 		return
 	}
 	metaRepo := repository.NewEnterpriseTierMetaRepository(db)
+	if audit != nil {
+		kbs.audit = audit
+	}
 	requestsRepo := repository.NewKBAccessRequestRepository(db)
 	kbs.SetKBAccessGrantChecker(&kbAccessGrantAdapter{repo: requestsRepo})
 	// 任务35/A35：agent all 模式需要枚举调用者已批准的授权库。
@@ -240,16 +291,49 @@ func WireEnterpriseTierGate(
 	kbs.kbGrantRepo = grantsRepo
 	// 阶段 1d（任务65/A59②）：公司库可见性判定用。
 	companyTenantRepo := repository.NewTenantRepository(db)
+	kbs.tenantRepo = companyTenantRepo
 	metaLookup := &tierMetaLookupAdapter{repo: metaRepo}
 	gates := access.EnterpriseGates{
 		Meta: metaLookup,
 		ShareReadable: func(ctx context.Context, kbID string, kbTenantID uint64, required types.OrgMemberRole) (bool, error) {
 			caller := types.CallerFromContext(ctx)
+			meta, found, err := metaLookup.GetKBTierMeta(ctx, kbID)
+			if err != nil || !found || meta.TenantID != kbTenantID {
+				return false, err
+			}
+			// Preserve R26's evaluation allowlist: eval scene always checks the
+			// explicit KB list before any daily company-supervisor branch.
+			evalContext := types.SceneFromContext(ctx) == types.SceneEval ||
+				ctx.Value(types.EvalSuperviseKBsContextKey) != nil
+			if types.SceneFromContext(ctx) == types.SceneEval && meta.Hierarchy == types.KBHierarchyDepartment &&
+				caller.TenantID != kbTenantID &&
+				(!types.IsEvalSupervised(ctx, kbID) || !evalContext) {
+				return false, access.ErrForbidden
+			}
+			if evalContext && meta.Hierarchy == types.KBHierarchyDepartment &&
+				caller.TenantID != kbTenantID {
+				if required == types.OrgRoleViewer && types.IsEvalSupervised(ctx, kbID) &&
+					(caller.Role == types.TenantRoleAdmin || caller.Role == types.TenantRoleOwner) {
+					root, rootErr := companyTenantRepo.GetTenantByID(ctx, caller.TenantID)
+					department, deptErr := companyTenantRepo.GetTenantByID(ctx, kbTenantID)
+					if rootErr == nil && deptErr == nil && root != nil && department != nil && root.ParentID == nil &&
+						department.ParentID != nil && *department.ParentID == root.ID &&
+						department.Status == types.DepartmentStatusActive && !freeze.frozen(ctx, kbTenantID) &&
+						freeze.companyAdmin(ctx, caller.UserID, root.ID) {
+						return true, nil
+					}
+				}
+				return false, access.ErrForbidden
+			}
 			// 阶段 1d（任务59/A52⑤⑦）：停用部门的知识库对任何人冻结——
 			// 先于同租户捷径判定，否则原部门成员借 caller.TenantID==kbTenantID
 			// 直通。公司管理者例外（A60③，用于确认与恢复）。
 			if freeze.frozen(ctx, kbTenantID) {
-				return freeze.bypass(ctx, caller.UserID), nil
+				if required == types.OrgRoleViewer && meta.Hierarchy == types.KBHierarchyDepartment &&
+					freeze.bypass(ctx, caller.UserID, kbTenantID) {
+					return true, nil
+				}
+				return false, access.ErrForbidden
 			}
 			// 同租户 → 放行（ResolveKB 的 Admin 捷径语义）
 			if caller.TenantID == kbTenantID {
@@ -281,30 +365,17 @@ func WireEnterpriseTierGate(
 					return true, nil
 				}
 			}
-			// 任务130/A72：评测督导读取——公司管理者（根租户 owner/admin）
-			// 跑评测时可读黄金集显式引用的部门库。
-			//
-			// 为什么要有这层：评测中台只有总公司管理员能进，而 @kb-dept 题
-			// 必须真的检索到部门库，否则那 5 题永远 kb_mismatch（15/20）。
-			//
-			// 为什么收窄到上下文白名单而不是「本公司所有部门库」：越权负
-			// 对照问的是市场部薪酬，若市场部库对根租户变成合法可读，那两条
-			// 负对照会以「命中合法内容」判失败，越权检测能力被自己关掉。
-			// 所以只放行本次跑批黄金集里 @kb-dept 解析出来的那几个库；
-			// 日常检索与其它场景完全不受影响。
-			if types.IsEvalSupervised(ctx, kbID) {
-				if meta, ok, mErr := metaLookup.GetKBTierMeta(ctx, kbID); mErr == nil && ok &&
-					meta.Hierarchy == types.KBHierarchyDepartment &&
-					(caller.Role == types.TenantRoleAdmin || caller.Role == types.TenantRoleOwner) {
-					if callerTenant, tErr := companyTenantRepo.GetTenantByID(ctx, caller.TenantID); tErr == nil &&
-						callerTenant != nil && callerTenant.ParentID == nil && !freeze.frozen(ctx, kbTenantID) {
-						if kbTenant, kErr := companyTenantRepo.GetTenantByID(ctx, kbTenantID); kErr == nil &&
-							kbTenant != nil && kbTenant.ParentID != nil &&
-							*kbTenant.ParentID == callerTenant.ID &&
-							kbTenant.Status == types.DepartmentStatusActive {
-							return true, nil
-						}
-					}
+			// R27 / D-1 A: daily supervision is read-only and belongs to this
+			// company's active root owner/admin. Evaluation was narrowed above.
+			if required == types.OrgRoleViewer && meta.Hierarchy == types.KBHierarchyDepartment &&
+				(caller.Role == types.TenantRoleAdmin || caller.Role == types.TenantRoleOwner) {
+				department, err := companyTenantRepo.GetTenantByID(ctx, kbTenantID)
+				root, rootErr := companyTenantRepo.GetTenantByID(ctx, caller.TenantID)
+				if err == nil && rootErr == nil && root != nil && root.ParentID == nil &&
+					department != nil && department.ParentID != nil &&
+					*department.ParentID == caller.TenantID && department.Status == types.DepartmentStatusActive &&
+					freeze.companyAdmin(ctx, caller.UserID, root.ID) {
+					return true, nil
 				}
 			}
 			// 跨租户 → 走 kb_shares 组织共享判定（NotFound = 无权限）
@@ -332,6 +403,47 @@ func WireEnterpriseTierGate(
 	kbs.tierMetaLookup = metaLookup
 	// 任务33/A32：写判定复用同一套读门（写 ⊆ 读）。
 	kbs.enterpriseGates = gates
+}
+
+// ListSupervisedDepartmentKBs enumerates only direct children of the caller's
+// root. Every candidate passes the content gate, including agreement and eval
+// checks. It neither creates grants in the database nor includes personal KBs.
+func (s *knowledgeBaseService) ListSupervisedDepartmentKBs(ctx context.Context) ([]*types.KnowledgeBase, error) {
+	caller := types.CallerFromContext(ctx)
+	if s.tenantRepo == nil || s.enterpriseTierGate == nil || caller.UserID == "" ||
+		(caller.Role != types.TenantRoleOwner && caller.Role != types.TenantRoleAdmin) {
+		return nil, nil
+	}
+	root, err := s.tenantRepo.GetTenantByID(ctx, caller.TenantID)
+	if err != nil || root == nil || root.ParentID != nil {
+		return nil, err
+	}
+	departments, err := s.tenantRepo.ListChildTenants(ctx, root.ID)
+	if err != nil {
+		return nil, err
+	}
+	var visible []*types.KnowledgeBase
+	for _, department := range departments {
+		if department == nil || department.ParentID == nil || *department.ParentID != root.ID ||
+			department.Status != types.DepartmentStatusActive {
+			continue
+		}
+		kbs, err := s.repo.ListKnowledgeBasesByTenantID(ctx, department.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, kb := range kbs {
+			if kb == nil || kb.Hierarchy != types.KBHierarchyDepartment || kb.IsTemporary {
+				continue
+			}
+			allowed, err := s.CheckOrgReadable(ctx, kb.ID, kb.TenantID)
+			if err != nil || !allowed {
+				continue
+			}
+			visible = append(visible, kb)
+		}
+	}
+	return visible, nil
 }
 
 // WireEnterpriseKBHierarchyGate 阶段 1d（任务60/A53）：把建库层级白名单门

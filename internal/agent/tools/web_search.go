@@ -63,10 +63,11 @@ type WebSearchFilteredInput struct {
 // WebSearchTool performs web searches and returns results
 type WebSearchTool struct {
 	BaseTool
-	provider   interfaces.WebClient // nil when the run has no usable provider
-	pages      *WebFetchTool
-	maxResults int
-	filtered   bool // Brave, Serply, and SearchApi use WebSearchFilteredInput
+	provider        interfaces.WebClient // nil when the run has no usable provider
+	pages           *WebFetchTool
+	maxResults      int
+	filtered        bool // Brave, Serply, and SearchApi use WebSearchFilteredInput
+	zeroHitRecorder ZeroHitRecorder
 }
 
 // NewWebSearchTool creates a web_search tool for the provider resolved for this run.
@@ -100,6 +101,12 @@ func NewWebSearchTool(provider interfaces.WebClient, maxResults int) *WebSearchT
 // page reader with web_fetch, so content=true reads pages the same way.
 func (t *WebSearchTool) WithPageReader(reader *WebFetchTool) *WebSearchTool {
 	t.pages = reader
+	return t
+}
+
+// WithZeroHitRecorder shares knowledge search's deduplication and evaluation exclusions.
+func (t *WebSearchTool) WithZeroHitRecorder(r ZeroHitRecorder) *WebSearchTool {
+	t.zeroHitRecorder = r
 	return t
 }
 
@@ -249,6 +256,9 @@ func (t *WebSearchTool) Execute(ctx context.Context, args json.RawMessage) (*typ
 
 	// Format output
 	if len(webResults) == 0 {
+		if t.zeroHitRecorder != nil {
+			t.zeroHitRecorder.RecordSearchZeroHit(ctx, query, 0)
+		}
 		output := fmt.Sprintf("No web search results found for query: %s", query)
 		if clampNote != "" {
 			output += "\n" + clampNote

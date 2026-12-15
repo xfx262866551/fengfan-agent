@@ -117,7 +117,7 @@ func newResourceURLFixture(t *testing.T) *resourceURLFixture {
 		resourceCatalog: catalog, storageResolver: storage,
 	}
 	ep := &types.MCPEndpoint{
-		ID: "ep", TenantID: 1, KnowledgeBaseIDs: types.StringArray{kb.ID},
+		ID: "ep", TenantID: 1, Enabled: true, KnowledgeBaseIDs: types.StringArray{kb.ID},
 		Tools: types.StringArray{types.MCPEndpointToolReadDocument, types.MCPEndpointToolAsk},
 	}
 	ctx := context.WithValue(mcpCallContext(1, ep), types.TenantInfoContextKey, &types.Tenant{ID: 1})

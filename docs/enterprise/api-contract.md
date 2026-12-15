@@ -30,3 +30,17 @@
 1. 任何新增或修改的 `@x-agent` 操作必须通过 `bash scripts/gen-docs.sh` 重新生成 `docs/swagger.json` / `docs/docs.go`，严禁手改生成产物；
 2. 响应结构体声明必须与 handler 真实回包逐层一致，由 `internal/router/operations_roundtrip_test.go` 做 `Build`/`Project` 真样本回归守护；
 3. **v2 统一路线**：若未来升级 `/api/v2/`，再将组织/借调域统一收敛为标准 `{"success": true, "data": ...}` 并同步升级前端客户端与目录契约。
+
+## 4. 租户路径契约（v1.3.4 R05）
+
+以下路径均以 `/api/v1` 为前缀，`id` 表示当前空间，必须通过认证和路径租户匹配守卫；跨租户请求返回 `403`。
+
+| 方法 | 路径 | 权限与行为 |
+| :--- | :--- | :--- |
+| GET | `/tenants/{id}/external-data-sources/{ds_id}/columns` | 公司管理员查看数据源列元信息 |
+| PUT | `/tenants/{id}/external-data-sources/{ds_id}` | 公司管理员更新数据源 |
+| POST | `/tenants/{id}/external-data-sources/{ds_id}/disable` | 公司管理员停用数据源 |
+| GET | `/tenants/{id}/sessions/{session_id}/export` | 仅会话 owner 可导出，支持 `format=json`（默认）或 `markdown` |
+| GET | `/tenants/{id}/wiki-portals` | 登录成员查看本人可管理的门户；逐门户经过 `authorizePublish` 写门，无写权限项被过滤 |
+
+数据源同组创建、删除、测试、启用、表开关和列元信息更新也使用 `/tenants/{id}/external-data-sources` 前缀，资源参数统一为 `ds_id`。

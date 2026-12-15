@@ -237,6 +237,37 @@ func TestRunQueryHandleNotAnswerable(t *testing.T) {
 	assert.Contains(t, err.Error(), "cannot be answered")
 }
 
+func TestRunQueryRejectsInvalidNL2SQLResponsesBeforeExecution(t *testing.T) {
+	for _, output := range []string{"NOT_ANSWERABLE\nSELECT 1", "查询不到数据", "", "SELECT 1 -- comment"} {
+		t.Run(output, func(t *testing.T) {
+			svc, gen, db := newQueryService(t)
+			seedDatasource(t, svc, db, []struct {
+				Name    string
+				Enabled bool
+			}{{"approvals", true}}, []*types.ExternalDBColumn{{Table: "approvals", ColumnName: "id"}})
+			gen.sql = output
+			_, err := svc.RunQuery(context.Background(), 100, "u", "", "q")
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), "cannot be answered")
+		})
+	}
+}
+
+func TestExternalCellStringPreservesDriverValues(t *testing.T) {
+	assert.Equal(t, "3", externalCellString(int64(3)))
+	assert.Equal(t, "3", externalCellString([]byte("3")))
+	assert.Equal(t, "3.125", externalCellString(float64(3.125)))
+	assert.Equal(t, "", externalCellString(nil))
+	assert.Equal(t, "9007199254740993", externalCellString(int64(9007199254740993)))
+}
+
+func TestSafeSQLSummaryMasksLiteralValues(t *testing.T) {
+	summary := safeSQLSummary("SELECT COUNT(*) FROM claims WHERE department = 'Finance' AND month = 202612")
+	assert.Equal(t, "SELECT COUNT(*) FROM claims WHERE department = ? AND month = ?", summary)
+	assert.NotContains(t, summary, "Finance")
+	assert.NotContains(t, summary, "202612")
+}
+
 // 模型生成的 SQL 被静态检查拒绝时，错误要带具体规则。
 func TestRunQuerySurfacesSQLRejection(t *testing.T) {
 	svc, gen, db := newQueryService(t)

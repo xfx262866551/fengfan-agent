@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -85,11 +87,15 @@ type llmSQLGenerator struct{ model chat.Chat }
 const nl2sqlSystemPrompt = `You translate a business question into ONE read-only SQL SELECT statement.
 
 Rules:
-- Output ONLY the SQL statement. No explanation, no markdown fences, no comments.
+- Output exactly one read-only SELECT statement, or exactly NOT_ANSWERABLE.
+- Never use SQL comments, including --, #, or /* */.
+- Never add explanation, markdown fences, multiple statements, or extra text.
 - Only SELECT (a WITH ... SELECT is fine). Never modify data.
 - Use ONLY the tables and columns listed in the schema. Never invent names.
 - Prefer explicit column lists; avoid SELECT *.
 - Column comments/business names are authoritative translations of abbreviations.
+- Use exact filter values provided in the question and the schema; never guess enum values.
+- For months, use an inclusive start and exclusive next-month boundary when dates are stored as dates.
 - If the question cannot be answered from the schema, output exactly: NOT_ANSWERABLE
 - For time ranges, use the database's own date functions.`
 
@@ -107,23 +113,164 @@ func (g *llmSQLGenerator) GenerateSQL(
 	if err != nil {
 		return "", fmt.Errorf("external database: SQL generation failed: %w", err)
 	}
-	return stripSQLFences(resp.Content), nil
+	return resp.Content, nil
 }
 
-// stripSQLFences 去掉模型可能加的代码块围栏与前后解释。
-func stripSQLFences(raw string) string {
+type NL2SQLResponseKind string
+
+const (
+	KindSQL           NL2SQLResponseKind = "sql"
+	KindNotAnswerable NL2SQLResponseKind = "not_answerable"
+	KindInvalidFormat NL2SQLResponseKind = "invalid_format"
+)
+
+type NL2SQLResponse struct {
+	Kind           NL2SQLResponseKind
+	SQL            string
+	RejectionStage string
+	FailureReason  string
+}
+
+// ParseNL2SQLResponse normalizes one plain SELECT, one fenced SELECT with optional
+// surrounding prose, or a structured JSON response. Prose is never sent to SQL.
+func ParseNL2SQLResponse(raw string) NL2SQLResponse {
 	s := strings.TrimSpace(raw)
-	if strings.HasPrefix(s, "```") {
-		// 去掉首行 ```sql 与末尾 ```
-		if i := strings.IndexByte(s, '\n'); i >= 0 {
-			s = s[i+1:]
-		}
-		if j := strings.LastIndex(s, "```"); j >= 0 {
-			s = s[:j]
-		}
-		s = strings.TrimSpace(s)
+	invalid := func(reason string) NL2SQLResponse {
+		return NL2SQLResponse{Kind: KindInvalidFormat, RejectionStage: "response_parse", FailureReason: reason}
 	}
-	return s
+	if s == "" {
+		return invalid("empty_response")
+	}
+	if strings.EqualFold(s, "NOT_ANSWERABLE") {
+		return NL2SQLResponse{Kind: KindNotAnswerable}
+	}
+	if strings.HasPrefix(s, "{") {
+		dec := json.NewDecoder(strings.NewReader(s))
+		_, _ = dec.Token()
+		key, err := dec.Token()
+		var value string
+		if err != nil || dec.Decode(&value) != nil || dec.More() {
+			return invalid("invalid_json_envelope")
+		}
+		if _, err := dec.Token(); err != nil {
+			return invalid("invalid_json_envelope")
+		}
+		var extra any
+		if dec.Decode(&extra) != io.EOF {
+			return invalid("invalid_json_envelope")
+		}
+		s = strings.TrimSpace(value)
+		if key == "answer" && strings.EqualFold(s, "NOT_ANSWERABLE") {
+			return NL2SQLResponse{Kind: KindNotAnswerable}
+		}
+		if key != "sql" && key != "query" {
+			return invalid("ambiguous_json_envelope")
+		}
+	}
+	if strings.Contains(s, "```") {
+		if strings.Count(s, "```") != 2 {
+			return invalid("multiple_or_unclosed_fences")
+		}
+		start := strings.Index(s, "```")
+		rest := s[start+3:]
+		end := strings.Index(rest, "```")
+		if end < 0 {
+			return invalid("unclosed_fence")
+		}
+		fenced := strings.TrimSpace(rest[:end])
+		if strings.HasPrefix(strings.ToLower(fenced), "sql\r\n") {
+			fenced = strings.TrimSpace(fenced[5:])
+		} else if strings.HasPrefix(strings.ToLower(fenced), "sql\n") {
+			fenced = strings.TrimSpace(fenced[4:])
+		} else if !isSelectPrefix(fenced) {
+			return invalid("unsupported_fence_language")
+		}
+		outside := strings.TrimSpace(s[:start] + rest[end+3:])
+		if outsideSQLPattern.MatchString(outside) {
+			return invalid("mixed_sql_or_refusal")
+		}
+		if !isSelectPrefix(fenced) || containsSQLComment(fenced) {
+			return invalid("invalid_fenced_sql")
+		}
+		s = fenced
+	} else if !isSelectPrefix(s) {
+		return invalid("prose_without_single_sql_fence")
+	}
+	if strings.Contains(strings.ToUpper(s), "NOT_ANSWERABLE") || containsSQLComment(s) {
+		return invalid("refusal_marker_mixed_with_sql_or_prose")
+	}
+	if len(s) > maxSQLLength {
+		return invalid("sql_too_long")
+	}
+	segs, err := lexSQL(s)
+	if err != nil {
+		return invalid("invalid_sql_lexical_structure")
+	}
+	if err := checkSingleStatement(segs); err != nil {
+		return invalid("multiple_statements")
+	}
+	return NL2SQLResponse{Kind: KindSQL, SQL: strings.TrimSpace(s)}
+}
+
+func isSelectPrefix(s string) bool {
+	fields := strings.Fields(s)
+	return len(fields) > 0 && (strings.EqualFold(fields[0], "SELECT") || strings.EqualFold(fields[0], "WITH"))
+}
+
+var outsideSQLPattern = regexp.MustCompile("(?i)\b(SELECT|WITH|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|UNION|NOT_ANSWERABLE)\b")
+
+func containsSQLComment(s string) bool {
+	segs, err := lexSQL(s)
+	if err != nil {
+		return true
+	}
+	for _, seg := range segs {
+		if seg.kind == segComment {
+			return true
+		}
+	}
+	return false
+}
+
+// safeSQLSummary masks literals while retaining enough structure for audit review.
+func safeSQLSummary(sqlText string) string {
+	segs, err := lexSQL(sqlText)
+	if err != nil {
+		return "<unavailable>"
+	}
+	var out strings.Builder
+	for _, seg := range segs {
+		if seg.kind == segComment {
+			out.WriteString(" ")
+			continue
+		}
+		if seg.kind == segString || seg.kind == segQuotedIdent {
+			out.WriteByte('?')
+			continue
+		}
+		for i := 0; i < len(seg.text); {
+			if seg.text[i] >= '0' && seg.text[i] <= '9' {
+				out.WriteByte('?')
+				i++
+				for i < len(seg.text) && ((seg.text[i] >= '0' && seg.text[i] <= '9') || seg.text[i] == '.') {
+					i++
+				}
+				continue
+			}
+			out.WriteByte(seg.text[i])
+			i++
+		}
+	}
+	return strings.TrimSpace(out.String())
+}
+
+// stripSQLFences remains as a compatibility helper for SQL scoring utilities.
+func stripSQLFences(raw string) string {
+	parsed := ParseNL2SQLResponse(raw)
+	if parsed.Kind == KindSQL {
+		return parsed.SQL
+	}
+	return strings.TrimSpace(raw)
 }
 
 // ExternalDBQueryService 实现 tools.ExternalDBQueryRunner。
@@ -275,7 +422,8 @@ func (s *ExternalDBQueryService) run(
 	if err != nil {
 		return nil, nil, err
 	}
-	if strings.Contains(strings.ToUpper(sqlText), "NOT_ANSWERABLE") {
+	parsed := ParseNL2SQLResponse(sqlText)
+	if parsed.Kind == KindNotAnswerable {
 		// A24/A23：模型判定「白名单表答不了」——多半是越权/敏感列索要，
 		// 落 deny 审计（任务124 验收要求 0 行敏感数据流出且可追溯）。
 		s.logQueryAudit(ctx, tenantID, userID, ds.ID, types.AuditOutcomeDenied, map[string]any{
@@ -284,6 +432,10 @@ func (s *ExternalDBQueryService) run(
 		return nil, nil, fmt.Errorf(
 			"external database: the question cannot be answered from the allowed tables")
 	}
+	if parsed.Kind != KindSQL {
+		return nil, nil, errors.New("external database: invalid NL2SQL response format")
+	}
+	sqlText = parsed.SQL
 
 	checked, err := s.checker.Check(sqlText, allow, sensitive, DefaultMaxRows)
 	if err != nil {
@@ -322,6 +474,7 @@ func (s *ExternalDBQueryService) run(
 		"truncated":   res.Truncated,
 		"duration_ms": res.Duration.Milliseconds(),
 		"sql_digest":  sqlDigest(execSQL),
+		"sql_summary": safeSQLSummary(execSQL),
 	})
 
 	return &tools.ExternalDBRunResult{
@@ -329,6 +482,7 @@ func (s *ExternalDBQueryService) run(
 		DataSourceName: ds.Name,
 		Tables:         checked.Tables,
 		SQLDigest:      sqlDigest(execSQL),
+		SQLSummary:     safeSQLSummary(execSQL),
 		RowCount:       res.RowCount(),
 		Truncated:      res.Truncated,
 		TruncateReason: res.TruncateReason,
@@ -560,6 +714,8 @@ func (s *ExternalDBQueryService) buildSchemaPrompt(
 			desc := c.BusinessName
 			if desc == "" {
 				desc = c.ColumnComment
+			} else if c.ColumnComment != "" && c.ColumnComment != desc {
+				desc += "; " + c.ColumnComment
 			}
 			if desc != "" {
 				sb.WriteString(" -- ")
