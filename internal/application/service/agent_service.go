@@ -2639,7 +2639,8 @@ func (s *agentService) resolveAssistantPageContext(
 ) {
 	info.Page, info.Section = page.Page, page.Section
 	tenantID := types.CallerFromContext(ctx).TenantID
-	if page.ModelID != "" && s.modelService != nil {
+	modelAccess := operations.Access{Role: types.CallerFromContext(ctx).Role, SystemAdmin: types.IsSystemAdminFromContext(ctx)}
+	if page.ModelID != "" && s.modelService != nil && modelAccess.CanReadModels() {
 		if m, err := s.modelService.GetModelByID(ctx, page.ModelID); err == nil && m != nil {
 			name := m.DisplayName
 			if name == "" {

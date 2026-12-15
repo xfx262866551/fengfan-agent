@@ -83,6 +83,7 @@ func TestRunOperationModelRenameNamesTheModel(t *testing.T) {
 	}}
 	gate := &fakeApprover{decision: approval.Decision{Approved: true, PendingID: "p1"}}
 	tool := newRunTool(d, gate)
+	tool.rt.Access.Role = types.TenantRoleAdmin
 
 	res, _ := tool.Execute(englishCtx(), runArgs("model.update", map[string]any{
 		"model_id": "m1", "display_name": "Production Qwen",
@@ -91,4 +92,15 @@ func TestRunOperationModelRenameNamesTheModel(t *testing.T) {
 	require.Len(t, gate.requests, 1)
 	assert.Contains(t, gate.requests[0].Description, "qwen3-max")
 	assert.Contains(t, gate.requests[0].Description, "Display name: Production Qwen")
+}
+
+func TestRunOperationMemberCannotReadModelInventory(t *testing.T) {
+	for _, id := range []string{"model.list", "model.get"} {
+		d := &fakeDispatcher{}
+		tool := newRunTool(d, nil)
+		tool.rt.Access.Role = types.TenantRoleContributor
+		res, _ := tool.Execute(englishCtx(), runArgs(id, map[string]any{"model_id": "m1"}))
+		require.False(t, res.Success)
+		require.Empty(t, d.calls)
+	}
 }

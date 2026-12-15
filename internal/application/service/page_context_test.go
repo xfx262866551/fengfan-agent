@@ -369,6 +369,10 @@ func TestResolveAssistantPageContext(t *testing.T) {
 	assert.Nil(t, svc.resolvePageContextInfo(ctx, page, nil, nil, false),
 		"other agents never see settings or chat resources")
 
+	member := svc.resolvePageContextInfo(ctx, page, nil, nil, true)
+	require.NotNil(t, member)
+	assert.Nil(t, member.Model, "a page reference cannot grant model access")
+	ctx = types.WithCaller(ctx, types.Caller{TenantID: 1, UserID: "u1", Role: types.TenantRoleAdmin})
 	info := svc.resolvePageContextInfo(ctx, page, nil, nil, true)
 	require.NotNil(t, info)
 	assert.Equal(t, types.PageChat, info.Page)

@@ -113,6 +113,10 @@ func (s *sessionService) AgentQA(
 		return errors.New("custom agent configuration is required for agent QA")
 	}
 
+	if answer := fengfanReply(req); answer != "" {
+		return emitFengfanReply(ctx, eventBus, req, answer, true)
+	}
+
 	// Resolve retrieval tenant using shared helper
 	agentTenantID := s.resolveRetrievalTenantID(ctx, req)
 	logger.Infof(ctx, "Start agent-based question answering, session ID: %s, agent tenant ID: %d, query: %s, session: %s",

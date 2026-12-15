@@ -193,6 +193,11 @@ type Access struct {
 	Level types.AssistantAccessLevel
 }
 
+// CanReadModels limits assistant access to installed models, including indirect lookups.
+func (a Access) CanReadModels() bool {
+	return a.SystemAdmin || a.Role == types.TenantRoleOwner || a.Role == types.TenantRoleAdmin
+}
+
 // NeedsApproval reports whether running op must wait for the user. An
 // operation the level denies is withheld before it gets here.
 func (a Access) NeedsApproval(op Operation) bool {
@@ -233,6 +238,11 @@ func operationAllowsRole(op Operation, callerRole types.TenantRole) bool {
 // approval target is withheld is withheld for the same reason, so every
 // offered mutation can still show the user what it acts on.
 func (c *Catalog) Withheld(a Access, op Operation) (Withholding, bool) {
+	// Chat must not expose the installed model inventory to ordinary members,
+	// including deployments where HTTP workspace role checks are optional.
+	if (op.ID == "model.list" || op.ID == "model.get") && !a.CanReadModels() {
+		return Withholding{Role: types.TenantRoleAdmin}, true
+	}
 	if !policy.Offered(a.Level, op.Risk) {
 		return Withholding{ReadOnly: true}, true
 	}

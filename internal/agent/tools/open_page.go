@@ -16,7 +16,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-// ToolOpenPage offers the user a link to a WeKnora page, optionally with a
+// ToolOpenPage offers the user a link to a Fengfan page, optionally with a
 // form filled in for them to finish and save.
 const ToolOpenPage = "open_page"
 
@@ -135,7 +135,7 @@ var (
 	openPageAuthTypes    = []string{"", "api_key", "oauth"}
 )
 
-// ToolViewPage opens a WeKnora page in the user's browser and returns what it
+// ToolViewPage opens a Fengfan page in the user's browser and returns what it
 // shows, so the model can answer about it.
 const ToolViewPage = "view_page"
 
@@ -174,7 +174,7 @@ func IsPageButtonTool(name string) bool {
 }
 
 const openPageDescription = "" +
-	"Show the user a button that opens a WeKnora page: a knowledge base or one of its documents, " +
+	"Show the user a button that opens a Fengfan page: a knowledge base or one of its documents, " +
 	"a Wiki page, an agent's editor at a given tab, the model settings, the MCP services, any section " +
 	"of the settings dialog (personal preferences, profile, workspace, engines, integrations, system), " +
 	"a toolbox tool, or the agent, knowledge base or shared space lists. settings section system-global " +
@@ -194,7 +194,7 @@ const openPageDescription = "" +
 	"click. Name what they still need to fill in."
 
 const viewPageDescription = "" +
-	"Open a WeKnora page in the user's browser now and get back what it shows, to answer about a page " +
+	"Open a Fengfan page in the user's browser now and get back what it shows, to answer about a page " +
 	"they do not have open: a setting's current value, what a settings section or list shows. It takes " +
 	"the same targets as open_page, without drafts. The user can go back from the card. If their page " +
 	"has unsaved changes it is not left and they get a button instead; then ask them to open it and " +
@@ -552,8 +552,11 @@ func (t *OpenPageTool) Execute(ctx context.Context, args json.RawMessage) (*type
 		return operationFailure("view_page takes no draft or note: a form to fill in opens from " +
 			"open_page, for the user to review"), nil
 	}
-	if (input.Page == types.PageModelSettings && (input.ModelID != "" || input.ModelDraft != nil)) ||
-		(input.Page == types.PageMCPServices && (input.MCPServiceID != "" || input.MCPServiceDraft != nil)) {
+	if input.Page == types.PageModelSettings && (view || input.ModelID != "" || input.ModelDraft != nil) &&
+		!t.rt.Access.CanReadModels() {
+		return operationFailure("only workspace admins can view or edit model settings"), nil
+	}
+	if input.Page == types.PageMCPServices && (input.MCPServiceID != "" || input.MCPServiceDraft != nil) {
 		if t.rt.Access.EnforceRole && !t.rt.Access.Role.HasPermission(types.TenantRoleAdmin) {
 			return operationFailure("only workspace admins can add or edit models and MCP services; " +
 				"tell the user to ask an admin"), nil

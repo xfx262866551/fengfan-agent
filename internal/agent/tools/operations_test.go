@@ -398,6 +398,7 @@ func TestRunOperationAgentApprovals(t *testing.T) {
 	}}
 	gate := &fakeApprover{decision: approval.Decision{Approved: true, PendingID: "p1"}}
 	tool := newRunTool(d, gate)
+	tool.rt.Access.Role = types.TenantRoleAdmin
 
 	res, _ := tool.Execute(interactiveCtx(), runArgs("agent.create", map[string]any{"name": "Release\nnotes"}))
 	require.True(t, res.Success, res.Error)
@@ -440,7 +441,9 @@ func TestRunOperationKnowledgeBaseCreateApproval(t *testing.T) {
 		},
 	}}
 	gate := &fakeApprover{decision: approval.Decision{Approved: true, PendingID: "p1"}}
-	res, _ := newRunTool(d, gate).Execute(interactiveCtx(), runArgs("knowledge_base.create", map[string]any{
+	tool := newRunTool(d, gate)
+	tool.rt.Access.Role = types.TenantRoleAdmin
+	res, _ := tool.Execute(interactiveCtx(), runArgs("knowledge_base.create", map[string]any{
 		"name": "助手测试", "type": "document",
 		"embedding_model_id": "emb", "summary_model_id": "sum",
 		"vlm_model_id": "builtin-vllm", "wiki_enabled": true,

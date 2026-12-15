@@ -293,3 +293,11 @@ func TestOpenPageModelAndMCPFormsNeedAdmin(t *testing.T) {
 	result := runOpenPage(t, tool, `{"page":"settings_models"}`)
 	assert.True(t, result.Success, "anyone may be shown the model list")
 }
+
+func TestOpenPageMemberCannotInspectModelsWithOptionalRBAC(t *testing.T) {
+	tool, d := openPageFixture(types.TenantRoleViewer)
+	tool.rt.Access.EnforceRole = false
+	result := runOpenPage(t, tool, `{"page":"settings_models","model_id":"m-1"}`)
+	require.False(t, result.Success)
+	require.Empty(t, d.calls)
+}

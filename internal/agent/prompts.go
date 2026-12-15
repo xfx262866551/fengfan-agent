@@ -655,7 +655,7 @@ func BuildSystemPromptSections(
 	}
 	sections = append(sections, SystemPromptSection{"sources", sources},
 		SystemPromptSection{"tools", formatToolGuidanceWithDesktop(names, skillInstallMode, layout, desktop)},
-		SystemPromptSection{"output", types.SourcedAnswerOutputPrompt})
+		SystemPromptSection{"output", types.SourcedAnswerOutputPrompt + "\n\n" + types.FengfanIdentityPrompt})
 	if options != nil {
 		if !skillInstallMode && slices.Contains(names, "read_file") && len(options.SkillsMetadata) > 0 {
 			sections = append(sections, SystemPromptSection{

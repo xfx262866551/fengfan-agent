@@ -63,6 +63,10 @@ func (s *sessionService) KnowledgeQA(
 		ctx = turnCtx
 	}
 
+	if answer := fengfanReply(req); answer != "" {
+		return emitFengfanReply(ctx, eventBus, req, answer, false)
+	}
+
 	// Span the request setup (KB / model resolution, search target building,
 	// agent override application). This covers the visible gap between trace
 	// start and the first stage observation in the Langfuse timeline.
