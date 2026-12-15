@@ -155,22 +155,142 @@ jobs:
       - name: Vet, enterprise tests, and dual build (sqlite_fts5 + desktop)
         shell: bash
         run: |
+          set -euo pipefail
           export CGO_ENABLED=1
           export CGO_CFLAGS="-Wno-deprecated-declarations"
+          # run_go_test keeps go test's real exit code (pipefail) and also fails
+          # when a package ran zero tests ("[no tests to run]"), e.g. a -run
+          # allowlist whose test names were renamed. With --require-test-files it
+          # also fails on "[no test files]"; use that only for explicit package
+          # lists, because ./... trees legitimately contain packages without tests.
+          run_go_test() {
+            local require_files=0 rc=0 log
+            if [ "${1:-}" = "--require-test-files" ]; then
+              require_files=1
+              shift
+            fi
+            log=$(mktemp)
+            go test "$@" 2>&1 | tee "$log" || rc=$?
+            if [ "$rc" -ne 0 ]; then
+              rm -f "$log"
+              return "$rc"
+            fi
+            if grep -Eq '\[no tests to run\]|^testing: warning: no tests to run' "$log"; then
+              echo "::error::go test ran zero tests in at least one package: go test $*"
+              rm -f "$log"
+              return 1
+            fi
+            if [ "$require_files" -eq 1 ] && grep -Fq '[no test files]' "$log"; then
+              echo "::error::explicitly listed package has no test files: go test $*"
+              rm -f "$log"
+              return 1
+            fi
+            rm -f "$log"
+          }
           go vet -tags sqlite_fts5 ./cmd/... ./internal/...
-          go test -tags sqlite_fts5 ./internal/types/... ./internal/database/... ./internal/searchutil/... ./internal/datasource/connector/wecom_drive/... ./internal/observability/... ./internal/tracing/langfuse/... ./internal/models/pool/... ./internal/models/chat/... ./internal/models/metering/... ./internal/mcp/... ./internal/authrevocation/... ./internal/ratelimit/... ./internal/stream/... ./internal/im/... ./internal/infrastructure/chunker/... ./internal/reranking/... ./internal/utils/... -count=1
-          go test -tags sqlite_fts5 -race ./internal/agent/... -count=1
-          go test -tags sqlite_fts5 -race ./internal/middleware/... -count=1
-          go test -tags sqlite_fts5 -race ./internal/application/repository/... -count=1
-          go test -tags sqlite_fts5 -race ./internal/application/service -run "TestStageA|TestStageB|TestStageC|TestTask224|TestTask228|TestStreamingOutputSanitizer|TestGuardrailDefaultModes|TestSimpleChatService_ToolCalling|TestCloudConnector_PersonalKB|TestDocumentACL_CloneFilter|TestFinOpsBudgetInflight|TestOrgLifecycle_Cascades|TestAgentShare_DisabledSource|TestDocumentWorkflow_CompanyAdmin|TestEvalS2CrossDeptCandidate|TestHybridSearchWithRerank|TestBlockPolicyPrededuct|TestBudgetQuota|TestEvalS2|TestEvalReleaseGate|TestOps|TestResolveScope|TestAgentWorkflow|TestPromptVersion|TestDocumentWorkflow|TestS1Audit|TestS2AndS4Audit|TestS3Audit|TestDirective|TestOrgLifecycle|TestSQLChecker|TestSQLServerReadOnly|TestDingTalk|TestOffice" -count=1
-          go test -tags sqlite_fts5 -race ./internal/handler -run "TestStageA|TestStageC|TestTask224|TestTask228|TestCreateMCPService_Validates|TestOpenAICompat_StreamingSSEKeepalive|TestEvalHandler_S2|TestEvalHandler_DefaultEnabledAndTriggerRunConcurrentNoRace|TestAgentWorkflow|TestAgentPromptVersion|TestOpenAICompat|TestBudgetQuota|TestOfficeConfig|TestDingTalkCallback|TestWebhookCallback" -count=1
-          go test -tags sqlite_fts5 -race ./internal/handler/session -run "TestParseQARequestClearsClientSummaryModelID|TestUploadTemporaryDocument|TestAttachmentProcessor|TestAgentStreamHandler_RealTime|TestExecuteQA_ReleasesFinOps|TestDownloadMessageArtifactEnforcesDocumentWorkflowApprovalGate|TestDeleteArtifactInvalidatesImageCacheForImagesOnly" -count=1
-          go test -tags sqlite_fts5 ./internal/router -run "TestStageB|TestCORSAllowHeaders|TestFilesAndResourceGrants|TestOperations|TestEnterprise|TestBuiltinOperation" -count=1
-          go test -tags sqlite_fts5 ./internal/container -run "TestPostgresDSNBuilderSupportsSSLMode|TestValidateStartupSecurity|TestAutoMigrateStrictFailFast|TestRouterWiring|TestContainerHasZeroAnonymousInterfaceTypeAssertions" -count=1
+          run_go_test -tags sqlite_fts5 ./internal/types/... ./internal/database/... ./internal/searchutil/... ./internal/datasource/connector/wecom_drive/... ./internal/observability/... ./internal/tracing/langfuse/... ./internal/models/pool/... ./internal/models/chat/... ./internal/models/metering/... ./internal/mcp/... ./internal/authrevocation/... ./internal/ratelimit/... ./internal/stream/... ./internal/im/... ./internal/infrastructure/chunker/... ./internal/reranking/... ./internal/utils/... -count=1
+          run_go_test -tags sqlite_fts5 -race ./internal/agent/... -count=1
+          run_go_test -tags sqlite_fts5 -race ./internal/middleware/... -count=1
+          run_go_test -tags sqlite_fts5 -race ./internal/application/repository/... -count=1
+          # TestReleaseGate / TestAgentPromptVersion replace the old TestEvalReleaseGate /
+          # TestPromptVersion entries, which matched no test in this package.
+          run_go_test --require-test-files -tags sqlite_fts5 -race ./internal/application/service -run "TestStageA|TestStageB|TestStageC|TestTask224|TestTask228|TestStreamingOutputSanitizer|TestGuardrailDefaultModes|TestSimpleChatService_ToolCalling|TestCloudConnector_PersonalKB|TestDocumentACL_CloneFilter|TestFinOpsBudgetInflight|TestOrgLifecycle_Cascades|TestAgentShare_DisabledSource|TestDocumentWorkflow_CompanyAdmin|TestEvalS2CrossDeptCandidate|TestHybridSearchWithRerank|TestBlockPolicyPrededuct|TestBudgetQuota|TestEvalS2|TestReleaseGate|TestOps|TestResolveScope|TestAgentWorkflow|TestAgentPromptVersion|TestDocumentWorkflow|TestS1Audit|TestS2AndS4Audit|TestS3Audit|TestDirective|TestOrgLifecycle|TestSQLChecker|TestSQLServerReadOnly|TestDingTalk|TestOffice" -count=1
+          # T-1: full package; the old -run list also had a dead "TestStageA" entry.
+          run_go_test --require-test-files -tags sqlite_fts5 -race ./internal/handler -count=1
+          # Stays on an allowlist: the full run panics in
+          # TestProtocolAnswerReplacementOnlyResetsMatchingSegment (index out of range).
+          run_go_test --require-test-files -tags sqlite_fts5 -race ./internal/handler/session -run "TestParseQARequestClearsClientSummaryModelID|TestUploadTemporaryDocument|TestAttachmentProcessor|TestAgentStreamHandler_RealTime|TestExecuteQA_ReleasesFinOps|TestDownloadMessageArtifactEnforcesDocumentWorkflowApprovalGate|TestDeleteArtifactInvalidatesImageCacheForImagesOnly" -count=1
+          run_go_test --require-test-files -tags sqlite_fts5 ./internal/router -count=1
+          run_go_test --require-test-files -tags sqlite_fts5 ./internal/container -count=1
+          # T-1: packages the allowlist never ran. Each one passes with no external
+          # service; Docker, sandbox binary, live network and real Redis/PG cases
+          # are left out until classified on Linux.
+          run_go_test --require-test-files -tags sqlite_fts5 -race -count=1 \
+            ./internal/i18n ./internal/outbox ./internal/jobs ./internal/runtime
+          run_go_test --require-test-files -tags sqlite_fts5 -count=1 \
+            ./cmd/server \
+            ./docs \
+            ./internal/application/access \
+            ./internal/application/attachment \
+            ./internal/application/service/chat_pipeline \
+            ./internal/application/service/credential \
+            ./internal/application/service/metric \
+            ./internal/application/service/retriever \
+            ./internal/application/service/sandboxalloc \
+            ./internal/automation \
+            ./internal/background \
+            ./internal/browserskill \
+            ./internal/common \
+            ./internal/common/redislock \
+            ./internal/config \
+            ./internal/datasource/connector/confluence \
+            ./internal/datasource/connector/dingtalk \
+            ./internal/datasource/connector/feishu/core \
+            ./internal/datasource/connector/feishu/drive \
+            ./internal/datasource/connector/feishu/wiki \
+            ./internal/datasource/connector/gitlab \
+            ./internal/datasource/connector/ima \
+            ./internal/datasource/connector/nextcloud \
+            ./internal/datasource/connector/notion \
+            ./internal/datasource/connector/rss \
+            ./internal/datasource/connector/seafile \
+            ./internal/datasource/connector/yuque \
+            ./internal/embedpolicy \
+            ./internal/envfile \
+            ./internal/event \
+            ./internal/filetransport \
+            ./internal/handler/dto \
+            ./internal/infrastructure/web_fetch \
+            ./internal/infrastructure/web_search \
+            ./internal/ipclass \
+            ./internal/mcpserver \
+            ./internal/modelcontext \
+            ./internal/models/api \
+            ./internal/models/api/anthropicmessages \
+            ./internal/models/api/arkembeddings \
+            ./internal/models/api/cohererank \
+            ./internal/models/api/dashscopeembeddings \
+            ./internal/models/api/dashscoperank \
+            ./internal/models/api/googleembeddings \
+            ./internal/models/api/googlegenai \
+            ./internal/models/api/nimrerank \
+            ./internal/models/api/openaichataudio \
+            ./internal/models/api/openaicompletions \
+            ./internal/models/api/openaiembeddings \
+            ./internal/models/api/openairesponses \
+            ./internal/models/api/openaitranscriptions \
+            ./internal/models/api/pineconerank \
+            ./internal/models/api/teirank \
+            ./internal/models/asr \
+            ./internal/models/imageprep \
+            ./internal/models/limiter \
+            ./internal/models/providers \
+            ./internal/models/rerank \
+            ./internal/models/utils \
+            ./internal/models/utils/ollama \
+            ./internal/models/vlm \
+            ./internal/productdocs \
+            ./internal/sandbox/admission \
+            ./internal/sandbox/allocation \
+            ./internal/sandbox/workspace \
+            ./internal/sourceloc \
+            ./internal/storageallowlist \
+            ./internal/storageurl \
+            ./internal/textconv \
+            ./packages/dsh-weknora/contract
           go build -tags sqlite_fts5 ./cmd/server ./cmd/eval-runner
           go build -tags "desktop sqlite_fts5" -o /tmp/fengfan-desktop ./cmd/server
-          go test -tags "desktop sqlite_fts5" ./internal/container -run "TestRouterWiring|TestContainerHasZeroAnonymousInterfaceTypeAssertions" -count=1
+          run_go_test --require-test-files -tags "desktop sqlite_fts5" ./internal/container -count=1
           python3 -m unittest discover -s services/eval-ragas -p "test_*.py" -v
           python3 -m unittest helm/tests/test_enterprise_baseline.py -v
           python3 scripts/lint-skills.py
-          go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 -tags sqlite_fts5 ./cmd/server ./internal/... || echo "::warning::govulncheck reported advisories (review before release)"
+          # govulncheck exits 3 when it finds advisories; that stays a warning.
+          # Any other non-zero code is a tool or build failure and fails the job.
+          vuln_rc=0
+          go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 -tags sqlite_fts5 ./cmd/server ./internal/... || vuln_rc=$?
+          if [ "$vuln_rc" -eq 3 ]; then
+            echo "::warning::govulncheck reported advisories (review before release)"
+          elif [ "$vuln_rc" -ne 0 ]; then
+            echo "::error::govulncheck failed to run (exit $vuln_rc)"
+            exit "$vuln_rc"
+          fi

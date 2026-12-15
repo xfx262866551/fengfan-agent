@@ -342,7 +342,7 @@ git pull
 
 > **本地源码构建 / 私有化镜像仓库说明**：
 > - 想加快首次构建：`WITH_ANYDOC=0 WITH_BROWSERSKILL=0 ./scripts/deploy.sh` 可跳过 Rust 工具链（会失去进程内解析与浏览器技能）。
-> - `--build` 时保持 `.env` 中的 `PIP_INDEX_URL` / `UV_INDEX_URL` / `PYPI_MIRROR` 为空：配置后 docreader 镜像构建会在 `uv sync --locked` 处失败（`docreader/uv.lock` 固定 `https://pypi.org/simple`）。
+> - `--build` 时可在 `.env` 中设置 `PIP_INDEX_URL` / `UV_INDEX_URL` / `PYPI_MIRROR` 用 PyPI 镜像源加速：docreader 依赖从镜像源下载，但每个文件都按 `docreader/uv.lock` 中的 SHA-256 校验，哈希不一致即构建失败。
 > - 私有化内网可将 `FENGFAN_IMAGE_REGISTRY=harbor.example.com/ai/` 指向自有镜像仓库，并用 `FENGFAN_VERSION=v1.3.4` 锁定版本。
 > - 中国大陆网络直连 GHCR 较慢时，可在 `.env` 中设置 `FENGFAN_IMAGE_REGISTRY=ghcr.nju.edu.cn/xfx262866551/`，通过 GHCR 镜像加速站拉取；加速站属于第三方服务，可用性取决于其运营方。
 

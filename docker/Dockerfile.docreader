@@ -76,6 +76,10 @@ RUN if [ -z "$TARGETARCH" ]; then \
     fi
 
 # 复制依赖文件（支持离线 PIP_INDEX_URL / UV_INDEX_URL / PYPI_MIRROR 互为回退与 cuda / cann ONNX Runtime 加速档位）
+# N-2：uv.lock 记录的索引是 https://pypi.org/simple。换成镜像源后 uv sync --locked 判定锁文件过期而失败，
+# uv sync --frozen 仍按锁文件里的 files.pythonhosted.org 地址下载，镜像源不生效。
+# 配置镜像源时：先去掉 uv 索引环境变量执行 uv export --locked（校验 pyproject.toml 与 uv.lock 一致），
+# 导出带 sha256 的依赖清单，再用 uv pip sync --require-hashes 从镜像源安装，文件哈希不在锁文件中即失败。
 COPY docreader/pyproject.toml docreader/uv.lock ./
 RUN RESOLVED_PYPI="${UV_INDEX_URL:-${PIP_INDEX_URL:-$PYPI_MIRROR}}" && \
     PIP_OPT="" && UV_IDX_OPT="" && \
@@ -85,7 +89,13 @@ RUN RESOLVED_PYPI="${UV_INDEX_URL:-${PIP_INDEX_URL:-$PYPI_MIRROR}}" && \
         UV_IDX_OPT="--default-index $RESOLVED_PYPI --allow-insecure-host $PIP_HOST"; \
     fi && \
     pip install $PIP_OPT uv --break-system-packages && \
-    if [ -n "$RESOLVED_PYPI" ]; then UV_INDEX_URL="$RESOLVED_PYPI" UV_INSECURE_HOST="$PIP_HOST" python -m uv sync --locked --no-dev; \
+    if [ -n "$RESOLVED_PYPI" ]; then \
+        env -u UV_INDEX_URL -u UV_DEFAULT_INDEX -u UV_INDEX -u UV_EXTRA_INDEX_URL \
+            python -m uv export --locked --no-dev --no-emit-project --no-header --format requirements-txt \
+            -o /tmp/docreader-requirements.txt >/dev/null && \
+        python -m uv venv --python python3 /app/.venv && \
+        python -m uv pip sync --python /app/.venv/bin/python --require-hashes $UV_IDX_OPT /tmp/docreader-requirements.txt && \
+        rm -f /tmp/docreader-requirements.txt; \
     else python -m uv sync --locked --no-dev; fi && \
     if [ "$ONNX_PROVIDER" = "cuda" ]; then \
         python -m uv pip uninstall --python /app/.venv/bin/python onnxruntime && \

@@ -8,8 +8,9 @@
 > **发版状态（2026-12-12 更新）**：R-1、R-2、K-1、K-2 由 `v1.3.2` 发版处理，过程与实测见第十二节。
 > 同节记录四项新发现及其修复（N-3 脚本可执行位、N-4 `.env` 镜像前缀、N-5 依赖未就绪时的回退、N-6 升级时拉取被跳过），
 > 修复随 `v1.3.3`、`v1.3.4` 发布，`v1.3.4` 已通过全新克隆首次部署与升级流程两项终验。
-> 未修的发现三项：N-1 GHCR 拉取吞吐、N-2 docreader 镜像源与 `uv.lock` 冲突、N-7 镜像标签发布不是原子操作。
-> 仍未处理：T-1（需改 CI）。
+> 未修的发现两项：N-1 GHCR 拉取吞吐、N-7 镜像标签发布不是原子操作。
+> N-2 docreader 镜像源与 `uv.lock` 冲突已在 `docker/Dockerfile.docreader` 修复（`supply-chain-checksums.json` 同步更新），待完整双源 Docker 构建实测。
+> T-1 已在 `.github/workflows/app.yml` 部分处理：补齐 74 个包，`handler` / `router` / `container` 改为全包运行，详见 12.13。
 
 > 分支：`audit/prod-readiness`（HEAD `25995ca4c`，基于 `fe6762fd4` 演进 **68 个提交**，该基线领先发布 tag `v1.3.1` 7 个提交）
 > 复核日期：2026-12-11
@@ -547,7 +548,7 @@ error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provide
 
 **来源**：`main` 既有。该行由 `493b90c13`（2026-12-07）引入，`v1.3.1` 与 `fe6762fd4` 的 `Dockerfile.docreader` 第 88 行相同。
 
-**处理**：本次仅在 `.env.example` 与 README 注明保持这三项为空，未修改 Dockerfile。修复方向：镜像源通过 uv 的 `[[tool.uv.index]]` 显式命名并写入锁文件，或在构建时以 `--frozen` 替代 `--locked` 并另行校验锁文件哈希。
+**处理**：已在 `docker/Dockerfile.docreader` 修复。配置镜像源时，构建先去掉 uv 索引环境变量执行 `uv export --locked`，校验 `pyproject.toml` 与 `uv.lock` 一致并导出带 sha256 的依赖清单，再用 `uv pip sync --require-hashes` 从镜像源安装；镜像源文件的哈希不在锁文件中即构建失败。未配置镜像源时仍执行 `uv sync --locked`。`supply-chain-checksums.json` 已同步更新，`.env.example` 与 README 的说明已改为可用镜像源加速。完整的双源（官方源与镜像源）Docker 构建尚未实测。
 
 ### 12.4 N-3：`scripts/` 下 10 个脚本没有可执行位，Linux 上按文档执行报 `Permission denied`
 
@@ -746,9 +747,9 @@ after: running app image=6aec002eba3d revision=d914851
 
 | 编号 | 内容 |
 |---|---|
-| T-1 | CI 仍只跑白名单用例 |
+| T-1 | 部分处理（`.github/workflows/app.yml`）：补齐 74 个原先未运行的包；`handler`、`router`、`container` 改为全包运行；修复 3 个匹配不到用例的白名单条目（`service` 的 `TestEvalReleaseGate`、`TestPromptVersion`，`handler` 的 `TestStageA`）；新增 `run_go_test`，用例零匹配或显式列出的包没有测试文件时失败；`govulncheck` 仅退出码 3 记为告警，其他非零退出码使作业失败。剩余：`service` 受 T-2 阻塞仍用白名单；`handler/session` 全量运行时 `TestProtocolAnswerReplacementOnlyResetsMatchingSegment` panic，仍用白名单；14 个包依赖 Docker、沙箱二进制、外网或真实 Redis/PG，待 Linux CI 定性 |
 | Go Lint | 剩余条目均为 `main` 既有，`--new-from-merge-base` 按 git hunk 取范围，改动文件会把相邻既有代码纳入 |
-| N-2 | docreader 镜像源与 `uv.lock` 冲突，未修 |
+| N-2 | 已在 `docker/Dockerfile.docreader` 修复（12.3），`supply-chain-checksums.json` 已更新；待完整双源 Docker 构建实测 |
 | D-6 | `print_summary` 的 revision 比对只告警不阻断；`deploy.sh` 的 GHCR 可见性提示为静态文案，包可见性变更后需同步修改 |
 | 升级 | `v1.3.4` 之前的脚本不含自动拉取，从这些版本升级时需先 `git pull` 取到 `v1.3.4` 的脚本；Release 说明已写明 |
 | N-7 | 镜像工作流的标签发布不是原子操作，单个合并作业失败会使 `latest` 混合两个版本，未修改工作流 |

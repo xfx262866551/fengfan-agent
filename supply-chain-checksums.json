@@ -40,8 +40,8 @@
       "lf_bytes": 10331
     },
     "docker/Dockerfile.docreader": {
-      "sha256": "4bd7c7c96b336f781961188469cdac1bde50ea61af789ee48590582eef67a147",
-      "lf_bytes": 9912
+      "sha256": "7be26affdea310a3911577c5575df6e39b3000757c32d638e9b44529e479c8cb",
+      "lf_bytes": 10804
     },
     "frontend/Dockerfile": {
       "sha256": "470005da70648d85ca99cd52d9f26e8ef0965d54ffa1d2a17e8b8e1acacc25d5",
