@@ -1,36 +1,120 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createRenderer, defineComponent, h, nextTick, ref } from 'vue'
-import {
-  emitSessionArchiveChanged, isSessionArchiveBusy, setSessionArchived,
-  SESSION_ARCHIVE_CHANGED_EVENT, SESSION_MUTATION_EVENT, useSessionArchiveState,
-} from './sessionMutations'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+import ts from 'typescript'
+import * as vue from 'vue'
+import type { useSessionArchiveState as UseSessionArchiveState } from './sessionMutations'
 
-const api = vi.hoisted(() => ({ archiveSession: vi.fn(), unarchiveSession: vi.fn(), getSession: vi.fn() }))
-vi.mock('@/api/chat', () => api)
+type MockFn = ((...args: any[]) => any) & {
+  calls: any[][]
+  queue: Array<(...args: any[]) => any>
+  defaultImpl: (...args: any[]) => any
+  reset: () => void
+  mockReturnValue: (value: any) => MockFn
+  mockReturnValueOnce: (value: any) => MockFn
+  mockResolvedValue: (value: any) => MockFn
+  mockResolvedValueOnce: (value: any) => MockFn
+  mockRejectedValue: (value: any) => MockFn
+}
+
+function createMockFn(defaultImpl: (...args: any[]) => any = () => undefined): MockFn {
+  const fn = ((...args: any[]) => {
+    fn.calls.push(args)
+    const next = fn.queue.shift()
+    return next ? next(...args) : fn.defaultImpl(...args)
+  }) as MockFn
+  fn.calls = []
+  fn.queue = []
+  fn.defaultImpl = defaultImpl
+  fn.reset = () => {
+    fn.calls.length = 0
+    fn.queue.length = 0
+    fn.defaultImpl = () => undefined
+  }
+  fn.mockReturnValue = (value: any) => { fn.defaultImpl = () => value; return fn }
+  fn.mockReturnValueOnce = (value: any) => { fn.queue.push(() => value); return fn }
+  fn.mockResolvedValue = (value: any) => { fn.defaultImpl = async () => value; return fn }
+  fn.mockResolvedValueOnce = (value: any) => { fn.queue.push(async () => value); return fn }
+  fn.mockRejectedValue = (value: any) => { fn.defaultImpl = async () => { throw value }; return fn }
+  return fn
+}
+
+const api = {
+  archiveSession: createMockFn(),
+  unarchiveSession: createMockFn(),
+  getSession: createMockFn(),
+  clearSessionMessages: createMockFn(),
+  delSession: createMockFn(),
+  pinSession: createMockFn(),
+  unpinSession: createMockFn(),
+  updateSession: createMockFn(),
+}
+
+const sandboxWindowHolder: { current: EventTarget } = { current: new EventTarget() }
+const windowProxy = new Proxy({} as EventTarget, {
+  get(_target, prop) {
+    const val = (sandboxWindowHolder.current as any)[prop]
+    return typeof val === 'function' ? val.bind(sandboxWindowHolder.current) : val
+  },
+})
+const mutationsSource = readFileSync(new URL('./sessionMutations.ts', import.meta.url), 'utf8')
+const mutationsExports: any = {}
+const mutationsTranspiled = ts.transpileModule(mutationsSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText
+new Function('exports', 'require', 'window', mutationsTranspiled)(
+  mutationsExports,
+  (name: string) => {
+    if (name === 'vue') return vue
+    if (name === '@/api/chat') return api
+    throw new Error(`Unexpected module: ${name}`)
+  },
+  windowProxy,
+)
+
+const {
+  emitSessionArchiveChanged,
+  isSessionArchiveBusy,
+  setSessionArchived,
+  SESSION_ARCHIVE_CHANGED_EVENT,
+  SESSION_MUTATION_EVENT,
+  useSessionArchiveState,
+} = mutationsExports as {
+  emitSessionArchiveChanged: (sessionId: string, archived_at: string | null) => void
+  isSessionArchiveBusy: (error: any) => boolean
+  setSessionArchived: (sessionId: string, archived: boolean) => Promise<string | null>
+  SESSION_ARCHIVE_CHANGED_EVENT: string
+  SESSION_MUTATION_EVENT: string
+  useSessionArchiveState: typeof UseSessionArchiveState
+}
 
 const timestamp = '2026-12-15T10:00:00Z'
 let dispose: (() => void) | undefined
+
 beforeEach(() => {
-  vi.resetAllMocks()
-  vi.stubGlobal('window', new EventTarget())
+  api.archiveSession.reset()
+  api.unarchiveSession.reset()
+  api.getSession.reset()
+  sandboxWindowHolder.current = new EventTarget()
 })
 afterEach(() => {
   dispose?.()
   dispose = undefined
-  vi.unstubAllGlobals()
 })
 
-function mountArchive(id = ref('session-a'), initial?: () => string | null | undefined) {
-  let state!: ReturnType<typeof useSessionArchiveState>
-  const renderer = createRenderer<any, any>({
+function mountArchive(id = vue.ref('session-a'), initial?: () => string | null | undefined) {
+  let state!: ReturnType<typeof UseSessionArchiveState>
+  const renderer = vue.createRenderer<any, any>({
     createElement: () => ({}), createText: () => ({}), createComment: () => ({}),
     insert() {}, remove() {}, setText() {}, setElementText() {}, patchProp() {},
     parentNode: () => null, nextSibling: () => null,
   })
-  const app = renderer.createApp(defineComponent({ setup() {
-    state = useSessionArchiveState(() => id.value, initial)
-    return () => h('div')
-  } }))
+  const app = renderer.createApp(vue.defineComponent({
+    setup() {
+      state = useSessionArchiveState(() => id.value, initial)
+      return () => vue.h('div')
+    },
+  }))
   app.mount({})
   dispose = () => app.unmount()
   return { state, id }
@@ -43,54 +127,59 @@ function deferred<T>() {
 
 describe('independent archive mutations', () => {
   it('publishes only the archive event after success, never removal/messagesCleared', async () => {
-    const changed = vi.fn()
-    const removed = vi.fn()
-    window.addEventListener(SESSION_ARCHIVE_CHANGED_EVENT, changed)
-    window.addEventListener(SESSION_MUTATION_EVENT, removed)
+    const changed = createMockFn()
+    const removed = createMockFn()
+    sandboxWindowHolder.current.addEventListener(SESSION_ARCHIVE_CHANGED_EVENT, changed)
+    sandboxWindowHolder.current.addEventListener(SESSION_MUTATION_EVENT, removed)
     api.archiveSession.mockResolvedValue({ success: true, data: { id: 'session-a', archived_at: timestamp } })
     await setSessionArchived('session-a', true)
-    expect(api.archiveSession).toHaveBeenCalledWith('session-a')
-    expect(changed).toHaveBeenCalledTimes(1)
-    expect(changed.mock.calls[0][0].detail).toEqual({ sessionId: 'session-a', archived_at: timestamp })
-    expect(removed).not.toHaveBeenCalled()
+    assert.deepEqual(api.archiveSession.calls[0], ['session-a'])
+    assert.equal(changed.calls.length, 1)
+    assert.deepEqual(changed.calls[0]![0].detail, { sessionId: 'session-a', archived_at: timestamp })
+    assert.equal(removed.calls.length, 0)
   })
   it('publishes null on restore and keeps the original session id', async () => {
-    const changed = vi.fn()
-    window.addEventListener(SESSION_ARCHIVE_CHANGED_EVENT, changed)
+    const changed = createMockFn()
+    sandboxWindowHolder.current.addEventListener(SESSION_ARCHIVE_CHANGED_EVENT, changed)
     api.unarchiveSession.mockResolvedValue({ success: true, data: { id: 'session-a', archived_at: null } })
     await setSessionArchived('session-a', false)
-    expect(api.unarchiveSession).toHaveBeenCalledWith('session-a')
-    expect(changed.mock.calls[0][0].detail).toEqual({ sessionId: 'session-a', archived_at: null })
+    assert.deepEqual(api.unarchiveSession.calls[0], ['session-a'])
+    assert.deepEqual(changed.calls[0]![0].detail, { sessionId: 'session-a', archived_at: null })
   })
-  it.each([409, 500])('does not notify or change consumers on HTTP %s', async status => {
-    const { state } = mountArchive(ref('session-a'), () => timestamp)
-    const changed = vi.fn()
-    window.addEventListener(SESSION_ARCHIVE_CHANGED_EVENT, changed)
-    api.unarchiveSession.mockRejectedValue({ status })
-    await expect(setSessionArchived('session-a', false)).rejects.toEqual({ status })
-    expect(state.isArchived.value).toBe(true)
-    expect(changed).not.toHaveBeenCalled()
-  })
+  for (const status of [409, 500] as const) {
+    it(`does not notify or change consumers on HTTP ${status}`, async () => {
+      const { state } = mountArchive(vue.ref('session-a'), () => timestamp)
+      const changed = createMockFn()
+      sandboxWindowHolder.current.addEventListener(SESSION_ARCHIVE_CHANGED_EVENT, changed)
+      api.unarchiveSession.mockRejectedValue({ status })
+      await assert.rejects(() => setSessionArchived('session-a', false), (err: any) => {
+        assert.deepEqual(err, { status })
+        return true
+      })
+      assert.equal(state.isArchived.value, true)
+      assert.equal(changed.calls.length, 0)
+    })
+  }
   it('does not optimistically publish while a request is pending', async () => {
     const pending = deferred<any>()
-    const changed = vi.fn()
-    window.addEventListener(SESSION_ARCHIVE_CHANGED_EVENT, changed)
+    const changed = createMockFn()
+    sandboxWindowHolder.current.addEventListener(SESSION_ARCHIVE_CHANGED_EVENT, changed)
     api.archiveSession.mockReturnValue(pending.promise)
     const request = setSessionArchived('session-a', true)
-    expect(changed).not.toHaveBeenCalled()
+    assert.equal(changed.calls.length, 0)
     pending.resolve({ success: false, message: 'busy' })
-    await expect(request).rejects.toThrow('busy')
-    expect(changed).not.toHaveBeenCalled()
+    await assert.rejects(() => request, /busy/)
+    assert.equal(changed.calls.length, 0)
   })
   it('rejects a malformed successful archive payload without unlocking consumers', async () => {
     api.unarchiveSession.mockResolvedValue({ success: true, data: {} })
-    await expect(setSessionArchived('session-a', false)).rejects.toThrow('invalid archive response')
+    await assert.rejects(() => setSessionArchived('session-a', false), /invalid archive response/)
   })
   it('recognizes status shapes used by the request wrapper', () => {
     for (const error of [{ $httpStatus: 409 }, { response: { status: 409 } }, { status: 409 }]) {
-      expect(isSessionArchiveBusy(error)).toBe(true)
+      assert.equal(isSessionArchiveBusy(error), true)
     }
-    expect(isSessionArchiveBusy({ status: 500 })).toBe(false)
+    assert.equal(isSessionArchiveBusy({ status: 500 }), false)
   })
 })
 
@@ -99,27 +188,27 @@ describe('current archived conversation protection', () => {
     const pending = deferred<any>()
     api.getSession.mockReturnValue(pending.promise)
     const { state } = mountArchive()
-    expect(state.loading.value).toBe(true)
+    assert.equal(state.loading.value, true)
     let ready = false
     const waiting = state.waitUntilReady().then(() => { ready = true })
-    await nextTick()
-    expect(ready).toBe(false)
+    await vue.nextTick()
+    assert.equal(ready, false)
     pending.resolve({ data: { archived_at: timestamp } })
     await waiting
-    expect(state.isArchived.value).toBe(true)
-    expect(state.loading.value).toBe(false)
+    assert.equal(state.isArchived.value, true)
+    assert.equal(state.loading.value, false)
   })
   it('immediately unlocks after restore without changing session id or request state', async () => {
     const lastRequestState = { agent_id: 'assistant', reasoning_effort: 'high' }
-    const { state, id } = mountArchive(ref('session-a'), () => timestamp)
+    const { state, id } = mountArchive(vue.ref('session-a'), () => timestamp)
     emitSessionArchiveChanged('unrelated-session', null)
-    expect(state.isArchived.value).toBe(true)
+    assert.equal(state.isArchived.value, true)
     api.unarchiveSession.mockResolvedValue({ success: true, data: { id: id.value, archived_at: null } })
     await setSessionArchived(id.value, false)
-    expect(state.isArchived.value).toBe(false)
-    expect(id.value).toBe('session-a')
-    expect(lastRequestState).toEqual({ agent_id: 'assistant', reasoning_effort: 'high' })
-    expect(api.getSession).not.toHaveBeenCalled()
+    assert.equal(state.isArchived.value, false)
+    assert.equal(id.value, 'session-a')
+    assert.deepEqual(lastRequestState, { agent_id: 'assistant', reasoning_effort: 'high' })
+    assert.equal(api.getSession.calls.length, 0)
   })
   it('ignores detail responses started before an archive/restore event', async () => {
     const pending = deferred<any>()
@@ -127,25 +216,25 @@ describe('current archived conversation protection', () => {
     const { state } = mountArchive()
     emitSessionArchiveChanged('session-a', timestamp)
     pending.resolve({ data: { archived_at: null } })
-    await nextTick()
-    expect(state.archivedAt.value).toBe(timestamp)
+    await vue.nextTick()
+    assert.equal(state.archivedAt.value, timestamp)
   })
   it('ignores old session detail responses after switching ids', async () => {
     const old = deferred<any>()
     api.getSession.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ data: { archived_at: null } })
     const { state, id } = mountArchive()
     id.value = 'session-b'
-    await nextTick()
-    await nextTick()
+    await vue.nextTick()
+    await vue.nextTick()
     old.resolve({ data: { archived_at: timestamp } })
-    await nextTick()
-    expect(state.isArchived.value).toBe(false)
+    await vue.nextTick()
+    assert.equal(state.isArchived.value, false)
   })
   it('cleans up archive listeners on unmount', () => {
-    const { state } = mountArchive(ref('session-a'), () => timestamp)
+    const { state } = mountArchive(vue.ref('session-a'), () => timestamp)
     dispose?.()
     dispose = undefined
     emitSessionArchiveChanged('session-a', null)
-    expect(state.isArchived.value).toBe(true)
+    assert.equal(state.isArchived.value, true)
   })
 })

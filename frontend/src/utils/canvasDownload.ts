@@ -5,7 +5,7 @@ type ImageFetchResponse = {
 }
 
 type CanvasDownloadDependencies = {
-  origin: string
+  origin?: string
   fetchImage: (url: string) => Promise<ImageFetchResponse>
   saveUrl: (url: string, filename: string) => void
   saveBlob: (blob: Blob, filename: string) => void
@@ -17,12 +17,13 @@ export async function downloadCanvasImage(
   filename: string,
   deps: CanvasDownloadDependencies,
 ): Promise<void> {
-  const target = new URL(url, deps.origin)
-  if ((target.protocol === 'blob:' && target.origin === deps.origin) || url.startsWith('data:image/')) {
+  const resolvedOrigin = deps.origin ?? (typeof globalThis.location?.origin === 'string' ? globalThis.location.origin : '')
+  const target = new URL(url, resolvedOrigin)
+  if ((target.protocol === 'blob:' && target.origin === resolvedOrigin) || url.startsWith('data:image/')) {
     deps.saveUrl(url, filename)
     return
   }
-  if (target.protocol !== 'https:' && !(target.protocol === 'http:' && target.origin === deps.origin)) {
+  if (target.protocol !== 'https:' && !(target.protocol === 'http:' && target.origin === resolvedOrigin)) {
     throw new Error('Unsupported image URL')
   }
 

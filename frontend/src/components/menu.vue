@@ -1386,7 +1386,7 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         flex: 1;
         padding: 6px;
         border: 1px solid transparent;
-        border-radius: 6px;
+        border-radius: var(--app-radius-sm);
         background: transparent;
         color: var(--td-text-color-secondary);
         cursor: pointer;

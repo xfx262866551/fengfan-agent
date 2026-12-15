@@ -777,7 +777,6 @@ async function download() {
         }))
       if (!targetUrl) throw new Error('image unavailable')
       await downloadCanvasImage(targetUrl, filename, {
-        origin: window.location.origin,
         fetchImage: (url) => fetch(url, { mode: 'cors' }),
         saveUrl,
         saveBlob,

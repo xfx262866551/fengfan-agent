@@ -3718,7 +3718,7 @@ const getImgSrc = (url: string) => ORG_ICONS[url] || '';
   margin-bottom: 10px;
   padding: 12px;
   border: 1px solid var(--td-warning-color);
-  border-radius: 8px;
+  border-radius: var(--app-radius-md);
   background: var(--td-warning-color-light);
   color: var(--td-text-color-primary);
   p { margin: 4px 0 0; font-size: 12px; }

@@ -39,6 +39,7 @@ for (const mode of ['normal', 'embedded', 'after', 'inject']) {
     }
     const context = {
       props: { isReplying: ['after', 'inject'].includes(mode), canSteer: true, embeddedMode: mode === 'embedded' },
+      isArchived: { value: false }, archiveLoading: { value: false },
       uploadedAttachments: { value: [] }, uploadedImages: { value: [] },
       allSelectedItems: { value: [] }, selectedModelId: { value: 'model' },
       composerModelId: { value: 'host-model' },
@@ -100,6 +101,7 @@ for (const embeddedMode of [false, true]) {
       let emitted
       const send = vm.runInNewContext(ts.transpile(`${sendCode}\ncreateSession`), {
         props: { embeddedMode, isReplying: true, canSteer: true },
+        isArchived: { value: false }, archiveLoading: { value: false },
         uploadedAttachments: { value: [] }, uploadedImages: { value: [] },
         allSelectedItems: { value: selected },
         emit: (...args) => { emitted = args },

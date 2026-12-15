@@ -131,8 +131,9 @@ type NL2SQLResponse struct {
 	FailureReason  string
 }
 
-// ParseNL2SQLResponse normalizes one plain SELECT, one fenced SELECT with optional
-// surrounding prose, or a structured JSON response. Prose is never sent to SQL.
+// ParseNL2SQLResponse normalizes one plain SQL statement, one fenced SQL statement with optional
+// surrounding prose, or a structured JSON response. Prose is never sent to SQL; non-SELECT
+// statements are preserved as KindSQL so SQLChecker enforces read-only policy and security auditing.
 func ParseNL2SQLResponse(raw string) NL2SQLResponse {
 	s := strings.TrimSpace(raw)
 	invalid := func(reason string) NL2SQLResponse {
@@ -182,18 +183,18 @@ func ParseNL2SQLResponse(raw string) NL2SQLResponse {
 			fenced = strings.TrimSpace(fenced[5:])
 		} else if strings.HasPrefix(strings.ToLower(fenced), "sql\n") {
 			fenced = strings.TrimSpace(fenced[4:])
-		} else if !isSelectPrefix(fenced) {
+		} else if !isSQLStatementPrefix(fenced) {
 			return invalid("unsupported_fence_language")
 		}
 		outside := strings.TrimSpace(s[:start] + rest[end+3:])
 		if outsideSQLPattern.MatchString(outside) {
 			return invalid("mixed_sql_or_refusal")
 		}
-		if !isSelectPrefix(fenced) || containsSQLComment(fenced) {
+		if !isSQLStatementPrefix(fenced) || containsSQLComment(fenced) {
 			return invalid("invalid_fenced_sql")
 		}
 		s = fenced
-	} else if !isSelectPrefix(s) {
+	} else if !isSQLStatementPrefix(s) {
 		return invalid("prose_without_single_sql_fence")
 	}
 	if strings.Contains(strings.ToUpper(s), "NOT_ANSWERABLE") || containsSQLComment(s) {
@@ -212,12 +213,20 @@ func ParseNL2SQLResponse(raw string) NL2SQLResponse {
 	return NL2SQLResponse{Kind: KindSQL, SQL: strings.TrimSpace(s)}
 }
 
-func isSelectPrefix(s string) bool {
+func isSQLStatementPrefix(s string) bool {
 	fields := strings.Fields(s)
-	return len(fields) > 0 && (strings.EqualFold(fields[0], "SELECT") || strings.EqualFold(fields[0], "WITH"))
+	if len(fields) == 0 {
+		return false
+	}
+	switch strings.ToUpper(fields[0]) {
+	case "SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "CREATE", "TRUNCATE", "REPLACE", "MERGE", "GRANT", "REVOKE", "PRAGMA", "ATTACH", "EXPLAIN":
+		return true
+	default:
+		return false
+	}
 }
 
-var outsideSQLPattern = regexp.MustCompile("(?i)\b(SELECT|WITH|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|UNION|NOT_ANSWERABLE)\b")
+var outsideSQLPattern = regexp.MustCompile(`(?i)\b(SELECT|WITH|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|UNION|NOT_ANSWERABLE)\b`)
 
 func containsSQLComment(s string) bool {
 	segs, err := lexSQL(s)

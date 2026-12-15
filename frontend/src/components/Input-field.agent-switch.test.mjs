@@ -20,6 +20,7 @@ test('composer shortcuts queue Enter, inject drafts, and promote the first queue
   ] })
   const { onKeydown } = vm.runInNewContext(ts.transpile(`${code}\n({ onKeydown })`), {
     navigator: { platform: 'MacIntel' }, computed, props, query, chatSubmitShortcut,
+    isArchived: ref(false), archiveLoading: ref(false),
     isComposing: composing, showMention: ref(false),
     showSlash: ref(false), moveSlash: () => {}, closeSlash: () => {},
     slashFiltered: ref([]), slashActiveIndex: ref(0), onSlashSelect: () => {},
@@ -46,6 +47,7 @@ test('slash panel blocks Enter even when no template matches', () => {
   const props = reactive({ isReplying: false, canSteer: true, queuedSteers: [] })
   const { onKeydown } = vm.runInNewContext(ts.transpile(`${code}\n({ onKeydown })`), {
     navigator: { platform: 'MacIntel' }, computed, props, query, chatSubmitShortcut,
+    isArchived: ref(false), archiveLoading: ref(false),
     isComposing: ref(false), showMention: ref(false),
     showSlash: ref(true), moveSlash: () => {}, closeSlash: () => {},
     slashFiltered: ref([]), slashActiveIndex: ref(0), onSlashSelect: () => {},
@@ -133,7 +135,7 @@ test('queued follow-ups sit in one block with send-now and remove', () => {
   assert.match(inputField, /emit\('remove-steer', item\.steer_id\)/)
   assert.match(inputField, /class="steer-queue-action steer-queue-remove"/)
   assert.match(inputField, /\$t\('input\.steerQueueSendNow'\)/)
-  assert.match(inputField, /:disabled="item\.promoting \|\| item\.pending"/)
+  assert.match(inputField, /:disabled="item\.promoting \|\| item\.pending(?:\s*\|\|\s*isArchived\s*\|\|\s*archiveLoading)?"/)
   assert.match(inputField, /\.steer-queue-item \+ \.steer-queue-item/)
 })
 
