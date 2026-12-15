@@ -40,6 +40,21 @@ func (s *stubAuditLogService) List(_ context.Context, tenantID uint64, q *interf
 		if e.TenantID != tenantID {
 			continue
 		}
+		if q != nil && q.Action != "" && e.Action != q.Action {
+			continue
+		}
+		if q != nil && q.ActorUserID != "" && e.ActorUserID != q.ActorUserID {
+			continue
+		}
+		if q != nil && q.ScopeType != "" && e.ScopeType != q.ScopeType {
+			continue
+		}
+		if q != nil && q.ScopeID != "" && e.ScopeID != q.ScopeID {
+			continue
+		}
+		if q != nil && q.ExcludeScopeType != "" && e.ScopeType == q.ExcludeScopeType {
+			continue
+		}
 		if q != nil && q.UnscopedOnly && e.ScopeType != "" {
 			continue
 		}
@@ -51,6 +66,66 @@ func (s *stubAuditLogService) List(_ context.Context, tenantID uint64, q *interf
 	return out, nil
 }
 
+func TestAuditTenantListAndExportsIncludeScopedMCPActivity(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	now := time.Now().UTC().Truncate(time.Second)
+	auditSvc := &stubAuditLogService{entries: []*types.AuditLog{
+		{ID: 1, TenantID: 1, ActorUserID: "u-1", Action: types.AuditActionMemberAdded, CreatedAt: now},
+		{ID: 2, TenantID: 1, ActorUserID: "u-1", Action: types.AuditActionQAAnswered, ScopeType: "session", CreatedAt: now},
+		{ID: 3, TenantID: 1, ActorUserID: "u-1", Action: types.AuditActionToolInvoked, ScopeType: "tool", CreatedAt: now},
+		{ID: 4, TenantID: 1, ActorUserID: "u-1", Action: types.AuditActionDocExported, ScopeType: "document_workflow", CreatedAt: now},
+		{ID: 5, TenantID: 1, ActorUserID: "mcp-ep-1", Action: types.AuditActionMCPEndpointToolInvoked, ScopeType: "mcp_endpoint", ScopeID: "ep-1", CreatedAt: now},
+		{ID: 6, TenantID: 2, ActorUserID: "mcp-ep-2", Action: types.AuditActionMCPEndpointToolInvoked, ScopeType: "mcp_endpoint", ScopeID: "ep-2", CreatedAt: now},
+	}}
+	h := NewAuditLogHandler(auditSvc)
+	h.SetOrgService(&stubOrgAdminGate{companyAdmins: map[string]bool{"company-admin": true}})
+	r := gin.New()
+	attachTestAuditAuth(r, "company-admin", &types.Tenant{ID: 1}, types.TenantRoleAdmin, false)
+	r.GET("/tenants/:id/audit-log", h.ListTenantAuditLog)
+	r.GET("/tenants/:id/audit-log/export", h.ExportTenantAuditLog)
+
+	wList := httptest.NewRecorder()
+	r.ServeHTTP(wList, httptest.NewRequest(http.MethodGet, "/tenants/1/audit-log", nil))
+	var listed auditLogListResponse
+	if wList.Code != http.StatusOK || json.Unmarshal(wList.Body.Bytes(), &listed) != nil || len(listed.Data) != 5 {
+		t.Fatalf("tenant list should contain five scoped/unscoped rows: status=%d body=%s", wList.Code, wList.Body.String())
+	}
+
+	for _, format := range []string{"csv", "jsonl"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tenants/1/audit-log/export?format="+format, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s export status=%d body=%s", format, w.Code, w.Body.String())
+		}
+		if format == "csv" {
+			rows, err := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(w.Body.Bytes(), []byte{0xEF, 0xBB, 0xBF}))).ReadAll()
+			if err != nil || len(rows) != 6 {
+				t.Fatalf("CSV should contain header and five tenant rows: rows=%d err=%v", len(rows), err)
+			}
+			if rows[5][4] != string(types.AuditActionMCPEndpointToolInvoked) || rows[5][5] != "mcp_endpoint" {
+				t.Fatalf("CSV omitted MCP endpoint activity: %v", rows[5])
+			}
+			continue
+		}
+		lines := strings.Split(strings.TrimSpace(w.Body.String()), "\n")
+		if len(lines) != 5 {
+			t.Fatalf("JSONL should contain five tenant rows, got %d", len(lines))
+		}
+		var mcpRow types.AuditLog
+		if err := json.Unmarshal([]byte(lines[4]), &mcpRow); err != nil || mcpRow.Action != types.AuditActionMCPEndpointToolInvoked || mcpRow.ScopeType != "mcp_endpoint" {
+			t.Fatalf("JSONL omitted MCP endpoint activity: row=%+v err=%v", mcpRow, err)
+		}
+	}
+
+	for _, query := range []string{"action=qa.answered", "actor=mcp-ep-1", "scope_type=mcp_endpoint&scope_id=ep-1"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tenants/1/audit-log/export?format=jsonl&"+query, nil))
+		lines := strings.Split(strings.TrimSpace(w.Body.String()), "\n")
+		if w.Code != http.StatusOK || len(lines) != 1 {
+			t.Fatalf("filtered export %q should return one tenant row: status=%d body=%s", query, w.Code, w.Body.String())
+		}
+	}
+}
 
 func (s *stubAuditLogService) Purge(_ context.Context, retentionDays int) (int64, error) {
 	s.purgedDays = append(s.purgedDays, retentionDays)
