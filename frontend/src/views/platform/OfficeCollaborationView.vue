@@ -1412,6 +1412,7 @@
       :editing-dept="editingDept"
       :editing-emp="editingEmp"
       :current-self-avatar="currentSelfAvatar"
+      :current-skin-mode="avatarSkin"
       :preset-dept-tenant-id="presetDeptTenantId"
       :confirm-title="confirmTitle"
       :confirm-message="confirmMessage"

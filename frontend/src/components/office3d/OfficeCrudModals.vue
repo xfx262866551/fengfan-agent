@@ -617,7 +617,7 @@
       <!-- ==================== 6. 本人自助更换 3D 员工手办 / 萌宠形象弹窗 ==================== -->
       <div
         v-else-if="mode === 'avatar-self'"
-        class="office-modal-card is-wide"
+        class="office-modal-card is-avatar-picker"
         role="dialog"
         aria-modal="true"
         :aria-label="mc.ariaAvatar"
@@ -630,55 +630,99 @@
           <p class="office-modal__hint">
             {{ mc.avatarIntroPrefix }}<strong>{{ mc.avatarIntroHumanStrong }}</strong>{{ mc.avatarIntroMid }}<strong>{{ mc.avatarIntroPetStrong }}</strong>{{ mc.avatarIntroSuffix }}
           </p>
-          <div class="office-cap-presets">
-            <button
-              type="button"
-              class="office-cap-pill"
-              :class="{ 'is-active': avatarFilter === 'all' }"
-              @click="avatarFilter = 'all'"
-            >
-              {{ mc.filterAll }}
-            </button>
-            <button
-              type="button"
-              class="office-cap-pill"
-              :class="{ 'is-active': avatarFilter === 'human' }"
-              @click="avatarFilter = 'human'"
-            >
-              {{ mc.filterHuman }}
-            </button>
-            <button
-              type="button"
-              class="office-cap-pill"
-              :class="{ 'is-active': avatarFilter === 'pet' }"
-              @click="avatarFilter = 'pet'"
-            >
-              {{ mc.filterPet }}
-            </button>
-            <button
-              type="button"
-              class="office-cap-pill"
-              :class="{ 'is-active': selfAvatarVariant === '' }"
-              @click="selfAvatarVariant = ''"
-            >
-              {{ mc.followGlobalAssign }}
-            </button>
-          </div>
-          <div class="office-avatar-grid is-tall">
-            <button
-              v-for="av in filteredAvatarOptions"
-              :key="av.id"
-              type="button"
-              class="office-avatar-card"
-              :class="{ 'is-selected': selfAvatarVariant === av.id }"
-              @click="selfAvatarVariant = av.id"
-            >
-              <span class="office-avatar-card__dot" :style="{ backgroundColor: av.accent }">{{ av.badge }}</span>
-              <div class="office-avatar-card__info">
-                <strong>{{ av.label }}</strong>
-                <span>{{ av.subtitle }}</span>
+          <div class="office-avatar-layout">
+            <div class="office-avatar-layout__catalog">
+              <div class="office-cap-presets">
+                <button
+                  type="button"
+                  class="office-cap-pill"
+                  :class="{ 'is-active': avatarFilter === 'all' }"
+                  @click="avatarFilter = 'all'"
+                >
+                  {{ mc.filterAll }}
+                </button>
+                <button
+                  type="button"
+                  class="office-cap-pill"
+                  :class="{ 'is-active': avatarFilter === 'human' }"
+                  @click="avatarFilter = 'human'"
+                >
+                  {{ mc.filterHuman }}
+                </button>
+                <button
+                  type="button"
+                  class="office-cap-pill"
+                  :class="{ 'is-active': avatarFilter === 'pet' }"
+                  @click="avatarFilter = 'pet'"
+                >
+                  {{ mc.filterPet }}
+                </button>
+                <button
+                  type="button"
+                  class="office-cap-pill"
+                  :class="{ 'is-active': selfAvatarVariant === '' }"
+                  @click="selfAvatarVariant = ''"
+                  @mouseenter="scheduleHoverPreview('')"
+                  @mouseleave="clearHoverPreview"
+                  @focus="scheduleHoverPreview('')"
+                  @blur="clearHoverPreview"
+                >
+                  {{ mc.followGlobalAssign }}
+                </button>
               </div>
-            </button>
+              <div
+                class="office-avatar-grid is-tall"
+                @mouseleave="clearHoverPreview"
+              >
+                <button
+                  v-for="av in filteredAvatarOptions"
+                  :key="av.id"
+                  type="button"
+                  class="office-avatar-card"
+                  :class="{
+                    'is-selected': selfAvatarVariant === av.id,
+                    'is-previewing': hoveredAvatarVariant === av.id,
+                  }"
+                  @click="selfAvatarVariant = av.id"
+                  @mouseenter="scheduleHoverPreview(av.id)"
+                  @focus="scheduleHoverPreview(av.id)"
+                  @blur="onAvatarCardBlur"
+                >
+                  <span
+                    v-if="!failedAvatarThumbs[av.id]"
+                    class="office-avatar-card__thumb"
+                    :style="{ '--avatar-accent': av.accent }"
+                  >
+                    <img
+                      :src="resolveOfficeAvatarThumbUrl(av)"
+                      :alt="av.label"
+                      loading="lazy"
+                      decoding="async"
+                      @error="markAvatarThumbFailed(av.id)"
+                    />
+                  </span>
+                  <span
+                    v-else
+                    class="office-avatar-card__dot"
+                    :style="{ backgroundColor: av.accent }"
+                  >
+                    {{ av.badge }}
+                  </span>
+                  <div class="office-avatar-card__info">
+                    <strong>{{ av.label }}</strong>
+                    <span>{{ av.subtitle }}</span>
+                  </div>
+                </button>
+              </div>
+            </div>
+            <div class="office-avatar-layout__stage">
+              <OfficeAvatarPreviewStage
+                :option="avatarPreviewTarget.option"
+                :is-system-default="avatarPreviewTarget.isSystemDefault"
+                :preview-source="avatarPreviewTarget.source"
+                :copy="mc.avatarPreview"
+              />
+            </div>
           </div>
         </div>
         <footer class="office-modal__foot">
@@ -698,7 +742,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { fmtOfficeWorkspace, getOfficeWorkspaceCopy } from '@/i18n/officeWorkspaceCopy'
@@ -727,11 +771,15 @@ import {
 } from '@/api/officeConfig'
 import {
   OFFICE_AVATAR_CATALOG,
+  resolveAvatarPreviewTarget,
   resolveCampusZoneStyle,
+  resolveOfficeAvatarThumbUrl,
   getOfficeAvatarCatalog,
   getCampusZoneStyleOptions,
+  type OfficeAvatarSkinMode,
 } from './officeCampusModel'
 import { aiSeatSelection, eligibleSeatEntities } from './officeConfigForm'
+import OfficeAvatarPreviewStage from './OfficeAvatarPreviewStage.vue'
 import OfficeIconButton from './OfficeIconButton.vue'
 import {
   MACARON_DEPT_COLORS,
@@ -794,6 +842,7 @@ const props = defineProps<{
   editingDept?: SimDepartmentView | null
   editingEmp?: SimEmployee | null
   currentSelfAvatar?: string
+  currentSkinMode?: OfficeAvatarSkinMode
   presetDeptTenantId?: number
   confirmTitle?: string
   confirmMessage?: string
@@ -932,11 +981,59 @@ const profileForm = reactive<{
 
 const selfAvatarVariant = ref('')
 const avatarFilter = ref<'all' | 'human' | 'pet'>('all')
+const hoveredAvatarVariant = ref<string | null>(null)
+const failedAvatarThumbs = reactive<Record<string, boolean>>({})
+const AVATAR_HOVER_DEBOUNCE_MS = 120
+let avatarHoverTimer: ReturnType<typeof setTimeout> | null = null
+
 const filteredAvatarOptions = computed(() => {
   const catalog = getOfficeAvatarCatalog(locale.value)
   return avatarFilter.value === 'all'
     ? catalog
     : catalog.filter((item) => item.kind === avatarFilter.value)
+})
+
+const avatarPreviewTarget = computed(() =>
+  resolveAvatarPreviewTarget({
+    hoveredVariant: hoveredAvatarVariant.value,
+    selectedVariant: selfAvatarVariant.value,
+    skinMode: props.currentSkinMode ?? 'human',
+    locale: locale.value,
+  }),
+)
+
+function clearAvatarHoverTimer() {
+  if (avatarHoverTimer !== null) {
+    clearTimeout(avatarHoverTimer)
+    avatarHoverTimer = null
+  }
+}
+
+function scheduleHoverPreview(variant: string) {
+  clearAvatarHoverTimer()
+  avatarHoverTimer = setTimeout(() => {
+    hoveredAvatarVariant.value = variant
+    avatarHoverTimer = null
+  }, AVATAR_HOVER_DEBOUNCE_MS)
+}
+
+function clearHoverPreview() {
+  clearAvatarHoverTimer()
+  hoveredAvatarVariant.value = null
+}
+
+function onAvatarCardBlur(e: FocusEvent) {
+  const next = e.relatedTarget as HTMLElement | null
+  if (next && next.closest('.office-avatar-grid')) return
+  clearHoverPreview()
+}
+
+function markAvatarThumbFailed(id: string) {
+  failedAvatarThumbs[id] = true
+}
+
+onBeforeUnmount(() => {
+  clearAvatarHoverTimer()
 })
 
 // 4. AI 数字员工派驻状态
@@ -1079,6 +1176,9 @@ watch(
   (m) => {
     submitting.value = false
     createdCredentials.value = null
+    if (m !== 'avatar-self') {
+      clearHoverPreview()
+    }
     if (m === 'dept-create') {
       deptForm.name = ''
       deptForm.color =
@@ -1121,6 +1221,7 @@ watch(
     } else if (m === 'avatar-self') {
       selfAvatarVariant.value = props.currentSelfAvatar || ''
       avatarFilter.value = 'all'
+      clearHoverPreview()
     } else if (m === 'ai-seats') {
       aiDeptTenantId.value = defaultBackendDeptId()
       quickAgent.name = ''
@@ -1377,6 +1478,11 @@ async function submitAISeats() {
 
 .office-modal-card.is-wide {
   max-width: 504px;
+}
+
+.office-modal-card.is-avatar-picker {
+  max-width: 780px;
+  width: min(780px, 92vw);
 }
 
 .office-modal-card.is-confirm {
@@ -1790,6 +1896,27 @@ async function submitAISeats() {
   line-height: 1.35;
 }
 
+.office-avatar-layout {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.office-avatar-layout__catalog {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.office-avatar-layout__stage {
+  flex: 0 0 256px;
+  width: 256px;
+  position: sticky;
+  top: 0;
+}
+
 .office-avatar-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1800,26 +1927,56 @@ async function submitAISeats() {
 }
 
 .office-avatar-grid.is-tall {
-  max-height: 320px;
+  max-height: 344px;
 }
 
 .office-avatar-card {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 7px 9px;
   border-radius: var(--app-radius-md);
   border: 1px solid rgba(148, 163, 184, 0.28);
   background: rgba(255, 255, 255, 0.88);
   text-align: left;
   font-family: inherit;
   cursor: pointer;
+  transition:
+    border-color var(--app-motion-fast) ease,
+    background-color var(--app-motion-fast) ease,
+    box-shadow var(--app-motion-fast) ease;
+}
+
+.office-avatar-card:hover,
+.office-avatar-card.is-previewing {
+  border-color: rgba(47, 93, 98, 0.52);
+  background: rgba(255, 253, 248, 0.98);
 }
 
 .office-avatar-card.is-selected {
   border-color: #2f5d62;
   background: rgba(232, 244, 242, 0.94);
   box-shadow: inset 0 0 0 1px #2f5d62;
+}
+
+.office-avatar-card__thumb {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--app-radius-sm);
+  border: 1px solid rgba(180, 148, 112, 0.24);
+  background: radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.95) 0%, rgba(242, 232, 218, 0.86) 100%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.office-avatar-card__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }
 
 .office-avatar-card__dot {
@@ -1846,5 +2003,21 @@ async function submitAISeats() {
 .office-avatar-card__info span {
   font-size: var(--app-text-2xs);
   color: #64748b;
+}
+
+@media (max-width: 720px) {
+  .office-avatar-layout {
+    flex-direction: column-reverse;
+  }
+
+  .office-avatar-layout__stage {
+    flex: 0 0 auto;
+    width: 100%;
+    position: static;
+  }
+
+  .office-avatar-grid.is-tall {
+    max-height: 240px;
+  }
 }
 </style>

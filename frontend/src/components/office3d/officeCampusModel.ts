@@ -53,10 +53,12 @@ export interface OfficeAvatarOption {
   badge: string
   accent: string
   modelFile: string
+  /** 透明背景 256x256 静态缩略图，相对 `/office-assets/`（例如 `thumbs/avatar-01-hoodie.webp`），与 modelFile 同名。 */
+  thumbFile: string
 }
 
 /** 任务209/A115：Blender 5.3 精雕 10 款设计师手办真人形象 + 8 款治愈萌宠目录（纯元数据，零 three 依赖）。 */
-const AVATAR_CATALOG_BASE: ReadonlyArray<Omit<OfficeAvatarOption, 'label' | 'subtitle' | 'badge'> & { id: string; kind: 'human' | 'pet'; accent: string; modelFile: string }> = [
+const AVATAR_CATALOG_BASE: ReadonlyArray<Omit<OfficeAvatarOption, 'label' | 'subtitle' | 'badge' | 'thumbFile'> & { id: string; kind: 'human' | 'pet'; accent: string; modelFile: string }> = [
   { id: 'avatar-01-hoodie', kind: 'human', accent: '#76B5A3', modelFile: 'avatar-01-hoodie.glb' },
   { id: 'avatar-02-beret', kind: 'human', accent: '#D65A5A', modelFile: 'avatar-02-beret.glb' },
   { id: 'avatar-03-blazer', kind: 'human', accent: '#2D3E56', modelFile: 'avatar-03-blazer.glb' },
@@ -84,6 +86,7 @@ function buildAvatarCatalog(locale?: string): ReadonlyArray<OfficeAvatarOption> 
     const entry = copy.avatar.avatars[base.id]
     return {
       ...base,
+      thumbFile: `thumbs/${base.modelFile.replace(/\.glb$/i, '')}.webp`,
       label: entry?.label ?? base.id,
       subtitle: entry?.subtitle ?? '',
       badge: entry?.badge ?? '',
@@ -116,6 +119,73 @@ export function resolveOfficeAvatarOption(variant?: string | null, locale?: stri
   const normalized = LEGACY_PET_ALIAS[raw] || raw
   const catalog = getOfficeAvatarCatalog(locale)
   return catalog.find((item) => item.id === normalized) ?? null
+}
+
+/**
+ * 形象静态缩略图 URL：`${base}/office-assets/${thumbFile}`。
+ * 与 OfficeAssetLoader.resolveOfficeAssetUrl 同一套规则（base 去尾部斜杠、相对路径去首部斜杠），
+ * 但不依赖 three，可在主入口与 Node 单测中直接调用。
+ */
+export function resolveOfficeAvatarThumbUrl(
+  optionOrThumbFile: Pick<OfficeAvatarOption, 'thumbFile'> | string,
+  baseUrl?: string,
+): string {
+  const thumbFile = typeof optionOrThumbFile === 'string' ? optionOrThumbFile : optionOrThumbFile.thumbFile
+  const envBase = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL
+  const base = (baseUrl ?? (envBase || '/')).replace(/\/+$/, '')
+  const clean = thumbFile.replace(/^\/+/, '')
+  return `${base}/office-assets/${clean}`
+}
+
+/** 本人未自选形象时的系统默认分配，与 OfficeIsometricStage.refreshActorHumanAndPetModels 一致。 */
+export const OFFICE_DEFAULT_SELF_HUMAN_ID = 'avatar-01-hoodie'
+export const OFFICE_DEFAULT_SELF_PET_ID = 'pet:shiba-inu'
+
+export type OfficeAvatarSkinMode = 'human' | 'pet' | 'humanoid' | 'pets'
+
+export function resolveDefaultSelfAvatarOption(
+  skinMode: OfficeAvatarSkinMode = 'human',
+  locale?: string,
+): OfficeAvatarOption {
+  const catalog = getOfficeAvatarCatalog(locale)
+  if (skinMode === 'pet' || skinMode === 'pets') {
+    return (
+      catalog.find((item) => item.id === OFFICE_DEFAULT_SELF_PET_ID) ??
+      catalog.find((item) => item.kind === 'pet') ??
+      catalog[0]!
+    )
+  }
+  return catalog.find((item) => item.id === OFFICE_DEFAULT_SELF_HUMAN_ID) ?? catalog[0]!
+}
+
+export interface OfficeAvatarPreviewTarget {
+  option: OfficeAvatarOption
+  source: 'hover' | 'selected'
+  isSystemDefault: boolean
+}
+
+/** 右侧 3D 预览台的展示目标：悬停优先，否则回到当前选中；空值代表「跟随系统分配」。 */
+export function resolveAvatarPreviewTarget(params: {
+  hoveredVariant: string | null
+  selectedVariant: string
+  skinMode?: OfficeAvatarSkinMode
+  locale?: string
+}): OfficeAvatarPreviewTarget {
+  const source: 'hover' | 'selected' = params.hoveredVariant !== null ? 'hover' : 'selected'
+  const variant = params.hoveredVariant !== null ? params.hoveredVariant : params.selectedVariant
+  if (!variant) {
+    return {
+      option: resolveDefaultSelfAvatarOption(params.skinMode, params.locale),
+      source,
+      isSystemDefault: true,
+    }
+  }
+  const found = resolveOfficeAvatarOption(variant, params.locale)
+  return {
+    option: found ?? resolveDefaultSelfAvatarOption(params.skinMode, params.locale),
+    source,
+    isSystemDefault: false,
+  }
 }
 
 /** 8 大高辨识度去 AI 味部门建筑空间模板（兼容历史 ops_carpet 枚举）。 */

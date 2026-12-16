@@ -117,6 +117,17 @@ export interface OfficeWorkspaceCopy {
     filterPet: string
     followGlobalAssign: string
     saveAvatarLabel: string
+    avatarPreview: {
+      previewing: string
+      currentSelected: string
+      defaultAssigned: string
+      dragHint: string
+      resetView: string
+      loading: string
+      fallbackHint: string
+      kindHuman: string
+      kindPet: string
+    }
     jobCategories: Record<string, string>
     capacityOverWarn: string
     capacityOverAISuffix: string
@@ -483,6 +494,17 @@ const ZH_CN: OfficeWorkspaceCopy = {
     filterPet: '治愈萌宠（9 款）',
     followGlobalAssign: '跟随全局自动分配',
     saveAvatarLabel: '保存我的 3D 形象',
+    avatarPreview: {
+      previewing: '预览中',
+      currentSelected: '当前已选',
+      defaultAssigned: '当前默认分配',
+      dragHint: '拖拽旋转 · 双击重置',
+      resetView: '重置视角',
+      loading: '形象加载中…',
+      fallbackHint: '3D 预览暂不可用，已显示静态缩略图',
+      kindHuman: '人物',
+      kindPet: '萌宠',
+    },
     jobCategories: {
       engineering: '研发工程 · 代码终端',
       product: '产品规划 · 原型画板',
@@ -870,6 +892,17 @@ const EN_US: OfficeWorkspaceCopy = {
     filterPet: 'Cozy Pets (9)',
     followGlobalAssign: 'Follow global default',
     saveAvatarLabel: 'Save My 3D Avatar',
+    avatarPreview: {
+      previewing: 'Previewing',
+      currentSelected: 'Selected',
+      defaultAssigned: 'Default assignment',
+      dragHint: 'Drag to rotate · double-click to reset',
+      resetView: 'Reset view',
+      loading: 'Loading avatar…',
+      fallbackHint: '3D preview unavailable, showing static thumbnail',
+      kindHuman: 'Human',
+      kindPet: 'Pet',
+    },
     jobCategories: {
       engineering: 'Engineering · Code Terminal',
       product: 'Product · Prototype Board',
@@ -1210,6 +1243,17 @@ const ZH_TW: OfficeWorkspaceCopy = patchWorkspace(
     ariaAvatar: '更換我的 3D 數位形象',
     titleAvatar: '更換我的 3D 角色形象（Blender 精雕公仔庫）',
     saveAvatarLabel: '儲存我的 3D 形象',
+    avatarPreview: {
+      previewing: '預覽中',
+      currentSelected: '目前已選',
+      defaultAssigned: '目前預設分配',
+      dragHint: '拖曳旋轉 · 雙擊重設',
+      resetView: '重設視角',
+      loading: '形象載入中…',
+      fallbackHint: '3D 預覽暫不可用，已顯示靜態縮圖',
+      kindHuman: '人物',
+      kindPet: '萌寵',
+    },
   },
   {
     deptSpacesLabel: '部門空間',
@@ -1298,6 +1342,17 @@ const JA_JP: OfficeWorkspaceCopy = patchWorkspace(
     filterPet: 'ペット (9)',
     followGlobalAssign: 'グローバル既定に従う',
     saveAvatarLabel: '3Dアバターを保存',
+    avatarPreview: {
+      previewing: 'プレビュー中',
+      currentSelected: '選択中',
+      defaultAssigned: 'デフォルト割り当て',
+      dragHint: 'ドラッグで回転 · ダブルクリックでリセット',
+      resetView: '視点をリセット',
+      loading: 'アバターを読み込み中…',
+      fallbackHint: '3D プレビューを利用できないため、静止サムネイルを表示しています',
+      kindHuman: '人物',
+      kindPet: 'ペット',
+    },
   },
   {
     deptSpacesLabel: '部門空間',
@@ -1383,6 +1438,17 @@ const KO_KR: OfficeWorkspaceCopy = patchWorkspace(
     filterPet: '힐링 펫 (9)',
     followGlobalAssign: '전역 기본값 따르기',
     saveAvatarLabel: '3D 아바타 저장',
+    avatarPreview: {
+      previewing: '미리보기',
+      currentSelected: '현재 선택',
+      defaultAssigned: '기본 배정',
+      dragHint: '드래그하여 회전 · 더블 클릭으로 초기화',
+      resetView: '시점 초기화',
+      loading: '아바타 불러오는 중…',
+      fallbackHint: '3D 미리보기를 사용할 수 없어 정적 썸네일을 표시합니다',
+      kindHuman: '인물',
+      kindPet: '반려동물',
+    },
   },
   {
     deptSpacesLabel: '부서 공간',
@@ -1468,6 +1534,17 @@ const RU_RU: OfficeWorkspaceCopy = patchWorkspace(
     filterPet: 'Питомцы (9)',
     followGlobalAssign: 'По умолчанию',
     saveAvatarLabel: 'Сохранить 3D-аватар',
+    avatarPreview: {
+      previewing: 'Предпросмотр',
+      currentSelected: 'Выбрано',
+      defaultAssigned: 'Назначено по умолчанию',
+      dragHint: 'Перетащите для поворота · двойной щелчок для сброса',
+      resetView: 'Сбросить вид',
+      loading: 'Загрузка аватара…',
+      fallbackHint: '3D-предпросмотр недоступен, показана статичная миниатюра',
+      kindHuman: 'Человек',
+      kindPet: 'Питомец',
+    },
   },
   {
     deptSpacesLabel: 'Отделы',
