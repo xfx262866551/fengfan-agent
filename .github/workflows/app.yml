@@ -286,8 +286,11 @@ jobs:
           python3 scripts/lint-skills.py
           # govulncheck exits 3 when it finds advisories; that stays a warning.
           # Any other non-zero code is a tool or build failure and fails the job.
+          # Use `go install` + direct binary invocation because `go run` maps any
+          # non-zero child exit code (including 3) to exit 1.
+          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
           vuln_rc=0
-          go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 -tags sqlite_fts5 ./cmd/server ./internal/... || vuln_rc=$?
+          "$(go env GOPATH)/bin/govulncheck" -tags sqlite_fts5 ./cmd/server ./internal/... || vuln_rc=$?
           if [ "$vuln_rc" -eq 3 ]; then
             echo "::warning::govulncheck reported advisories (review before release)"
           elif [ "$vuln_rc" -ne 0 ]; then
