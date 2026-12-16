@@ -87,6 +87,11 @@ export const BRAND_OVERRIDE_PATHS = [
   // 这里的产品名属于 A 类（产品在自称），必须登记在覆盖表，
   // 不能落进 WEKNORA_ALLOWED_PATHS。
   'officeCollaboration.hud.title',
+  // ---- Track B：白名单复审，以下两条实为产品自称（A 类），从 WEKNORA_ALLOWED_PATHS 移入 ----
+  // signedFlowDetail 里的 aud=weknora 是小写 JWT 契约值，模板中原样保留。
+  'integrations.api.signedFlowDetail',
+  // 上游 zh-CN / zh-TW 本句不含品牌，只覆盖 en/ja/ko/ru 四个语言。
+  'settings.sandbox.backendDescriptions.docker',
 ] as const
 
 export type BrandOverridePath = (typeof BRAND_OVERRIDE_PATHS)[number]
@@ -135,18 +140,13 @@ export const WEKNORA_ALLOWED_PATHS: ReadonlySet<string> = new Set([
   'system.openSource.description',
   'system.openSource.licenseDescription',
   // --- D：技术标识符（含**大写** WeKnora 的才是本白名单的职责） ---
-  // 只有下面两条真含大写形态：
   //   - embedPublish.webhookSecretPlaceholder → X-WeKnora-Signature（真实 HTTP 头名）
-  //   - integrations.api.signedFlowDetail → 同句既有产品自称（A 类，已改 {brand}）
-  //     又有 aud=weknora（小写，JWT 契约）。它进白名单不覆盖，因为改句会连带
-  //     把产品自称留着；留在白名单并由测试的大小写敏感正则放过 aud 部分。
   // 其余「全小写 weknora」的标识符（aud=weknora、WEKNORA_ 前缀、镜像名、
   // CLI 二进制名、存储前缀、ClawHub 包名）由大小写敏感正则天然放过，
   // 列进来会被「白名单不得失效」那条断言判为死条目。
+  // Track B：integrations.api.signedFlowDetail 与
+  // settings.sandbox.backendDescriptions.docker 是产品自称，已移入 BRAND_OVERRIDE_PATHS。
   'embedPublish.webhookSecretPlaceholder',
-  'integrations.api.signedFlowDetail',
-  // 上游未翻译/空串的 key：覆盖会凭空造出别语言没有的文案，交由上游处理。
-  'settings.sandbox.backendDescriptions.docker',
 ])
 
 /**
@@ -212,6 +212,7 @@ const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, str
     'settings.sandbox.weknoraTemplateOverview': '{brand} 负责提供标准运行环境。连接集群后会自动发现模板，缺少标准模板时自动创建。',
     'settings.sandbox.weknoraTemplateTitle': '{brand} 标准模板',
     'embedPublish.originsHint': '填写允许嵌入的宿主网站来源（A），不是 {brand} 地址（B）。每行一个完整 Origin，如 https://shop.example.com；至少一项，支持 *.example.com 子域通配',
+    'integrations.api.signedFlowDetail': 'HMAC 密钥仅保存在 {brand} 与你的可信后端，切勿放入请求或下发给浏览器。请求头里传的是用该密钥签出的 JWT 字符串（每次签发或过期后会变），不是密钥本身。JWT 须包含 sub（外部用户 ID）、tenant_id、aud=weknora、exp（有效期不超过 24 小时）。',
   },
   'zh-TW': {
     'officeCollaboration.hud.title': '{brand}數位辦公室',
@@ -267,6 +268,7 @@ const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, str
     'settings.sandbox.weknoraTemplateOverview': '{brand} 負責提供標準運行環境。連結叢集後會自動發現模板，缺少標準模板時自動建立。',
     'settings.sandbox.weknoraTemplateTitle': '{brand} 標準模板',
     'embedPublish.originsHint': '填寫允許內嵌的宿主網站來源（A），不是 {brand} 地址（B）。每行一個完整 Origin，如 https://shop.example.com；至少一項，支持 *.example.com 子域通配',
+    'integrations.api.signedFlowDetail': 'HMAC 金鑰僅儲存在 {brand} 與你的可信後端，切勿放入請求或下發給瀏覽器。請求頭裡傳的是用該金鑰籤出的 JWT 字符串（每次籤發或過期後會變），不是金鑰本身。JWT 須包含 sub（外部使用者 ID）、tenant_id、aud=weknora、exp（有效期不超過 24 小時）。',
   },
   'en-US': {
     'officeCollaboration.hud.title': '{brand} Digital Office',
@@ -324,6 +326,8 @@ const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, str
     'settings.sandbox.weknoraTemplateTitle': '{brand} standard template',
     'settings.sandbox.templateLoadHint': 'Enter the cluster connection and refresh. Missing {brand} CLI templates are built from the official Hub image. Desktop templates are larger; create them from the row below. After changing DNS or the image, rebuild from that card.',
     'embedPublish.originsHint': 'Enter the host websites allowed to embed this channel (A), not the {brand} address (B). One full origin per line, e.g. https://shop.example.com; at least one required. Supports *.example.com.',
+    'integrations.api.signedFlowDetail': 'Keep the HMAC secret only on {brand} and your trusted backend—never put it in requests or ship it to browsers. The request header carries the JWT string signed with that secret (it changes on each issuance or after expiry), not the secret itself. JWT must include sub (external user ID), tenant_id, aud=weknora, and exp (max 24h lifetime).',
+    'settings.sandbox.backendDescriptions.docker': 'Keep a long-lived container per session on this {brand} host; scripts and files stay in that container',
   },
   'ja-JP': {
     'officeCollaboration.hud.title': '{brand} デジタルオフィス',
@@ -381,6 +385,8 @@ const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, str
     'settings.sandbox.weknoraTemplateOverview': '{brand}が標準ランタイムを提供します。テンプレートは接続後に検出され、存在しない場合は標準テンプレートが作成されます。',
     'settings.sandbox.weknoraTemplateTitle': '{brand}標準テンプレート',
     'embedPublish.originsHint': '{brand} の URL（B）ではなく、埋め込みを許可するホストサイト（A）を入力します。1 行に 1 つの Origin（例: https://shop.example.com）。1 件以上必須。*.example.com に対応。',
+    'integrations.api.signedFlowDetail': 'HMACシークレットは{brand}と信頼できる自社バックエンドにのみ保存し、リクエストに含めたりブラウザに配布したりしないでください。リクエストヘッダーで送るのは、そのシークレットで署名したJWT文字列（発行ごと、または有効期限切れ後に変わります）であり、シークレット自体ではありません。JWTにはsub（外部ユーザID）、tenant_id、aud=weknora、exp（有効期間は最大24時間）を含める必要があります。',
+    'settings.sandbox.backendDescriptions.docker': 'この{brand}ホスト上でセッションごとに長時間稼働するコンテナを保持します。スクリプトとファイルはそのコンテナ内に残ります',
   },
   'ko-KR': {
     'officeCollaboration.hud.title': '{brand} 디지털 오피스',
@@ -437,6 +443,8 @@ const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, str
     'settings.sandbox.weknoraTemplateOverview': '{brand} provides the standard runtime. Templates are discovered after connecting and the standard one is created when missing.',
     'settings.sandbox.weknoraTemplateTitle': '{brand} standard template',
     'embedPublish.originsHint': '{brand} 주소(B)가 아닌 임베드를 허용할 호스트 웹사이트(A)를 입력하세요. 한 줄에 하나의 Origin(예: https://shop.example.com), 최소 1개. *.example.com 지원.',
+    'integrations.api.signedFlowDetail': 'HMAC secret은 {brand}와 신뢰할 수 있는 백엔드에만 보관하세요. 요청에 넣거나 브라우저에 배포하지 마세요. 요청 헤더에는 secret이 아니라 해당 secret으로 서명한 JWT 문자열을 넣습니다(발급마다 또는 만료 후 변경). JWT에는 sub(외부 사용자 ID), tenant_id, aud=weknora, exp(최대 24시간)가 필요합니다.',
+    'settings.sandbox.backendDescriptions.docker': '이 {brand} 호스트의 Docker에서 세션마다 장수명 컨테이너를 유지합니다. 스크립트와 파일이 같은 컨테이너에 남습니다',
   },
   'ru-RU': {
     'officeCollaboration.hud.title': 'Цифровой офис {brand}',
@@ -494,6 +502,8 @@ const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, str
     'settings.sandbox.weknoraTemplateOverview': '{brand} provides the standard runtime. Templates are discovered after connecting and the standard one is created when missing.',
     'settings.sandbox.weknoraTemplateTitle': '{brand} standard template',
     'embedPublish.originsHint': 'Укажите сайты, которым разрешено встраивание (A), а не адрес {brand} (B). Один полный Origin на строку, например https://shop.example.com; минимум один. Поддерживается *.example.com.',
+    'integrations.api.signedFlowDetail': 'HMAC secret храните только в {brand} и на доверенном backend — не передавайте в запросах и не отдавайте браузеру. В заголовке запроса передаётся JWT, подписанный этим secret (меняется при каждой выдаче или после истечения), а не сам secret. JWT должен содержать sub (ID внешнего пользователя), tenant_id, aud=weknora и exp (не более 24 ч).',
+    'settings.sandbox.backendDescriptions.docker': 'Держит долгоживущий контейнер на каждую сессию на этом хосте {brand}; скрипты и файлы остаются в том же контейнере',
   },
 }
 

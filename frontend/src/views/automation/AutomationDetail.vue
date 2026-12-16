@@ -84,7 +84,7 @@
                         <t-tag size="small" variant="light" :theme="candidate.risk === 'destructive' ? 'danger' : 'warning'">
                           {{ t(`automation.risk.${candidate.risk}`, candidate.risk) }}
                         </t-tag>
-                        <span v-if="candidate.service_name" class="automation-grant__meta">{{ candidate.service_name }}</span>
+                        <span v-if="candidate.service_name" class="automation-grant__meta">{{ grantServiceLabel(candidate.service_name) }}</span>
                         <t-link theme="primary" hover="color" class="automation-grant__action" @click="allow(candidate)">
                           {{ t('automation.grants.allow') }}
                         </t-link>
@@ -221,6 +221,10 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+
+// 后端把目录操作的 service_name 固定为协议值 'WeKnora'（internal/agent/tools/operations.go），
+// 只在展示时换成产品名，不改协议值。
+const grantServiceLabel = (name: string) => (name === 'WeKnora' ? t('app.title') : name)
 function runAssistantActions(run: AutomationRun) {
   const previous = runs.value.filter(item => item.id !== run.id && item.status === 'succeeded'
     && item.scheduled_at <= run.scheduled_at).slice(0, 2)

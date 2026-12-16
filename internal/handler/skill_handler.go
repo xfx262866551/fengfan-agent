@@ -75,7 +75,7 @@ type SkillInfoResponse struct {
 // @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "无权使用该共享智能体"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"skill.list","risk":"read"}
-// @x-agent-hint "Lists usable skills, chosen by name. Pass sandbox_config_id from agent.get; when the agent has none, pass host (WeKnora Lite runs skills locally). An empty list means there are no usable skills there; if the agent has no sandbox, tell the user to choose one in the agent editor."
+// @x-agent-hint "Lists usable skills, chosen by name. Pass sandbox_config_id from agent.get; when the agent has none, pass host (Fengfan Lite runs skills locally). An empty list means there are no usable skills there; if the agent has no sandbox, tell the user to choose one in the agent editor."
 // @Router       /skills [get]
 // @Security     Bearer
 func (h *SkillHandler) ListSkills(c *gin.Context) {

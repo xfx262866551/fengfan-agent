@@ -648,7 +648,7 @@ func (s *Service) buildIMMCPAuthNotice(ctx context.Context, services []imMCPAuth
 		if authURL != "" {
 			lines = append(lines, fmt.Sprintf(i18n.LocalizeDefault(ctx, "• %s：%s"), name, authURL))
 		} else {
-			lines = append(lines, fmt.Sprintf(i18n.LocalizeDefault(ctx, "• %s（请在 WeKnora 管理后台完成 OAuth 授权）"), name))
+			lines = append(lines, fmt.Sprintf(i18n.LocalizeDefault(ctx, "• %s（请在风帆管理后台完成 OAuth 授权）"), name))
 		}
 	}
 

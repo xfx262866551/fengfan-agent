@@ -40,7 +40,7 @@ func TestRegisterToolsSeparatesUnsetFromEmptyToolList(t *testing.T) {
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(7))
 	offered := func(allowed []string) []string {
 		chatModel := &fakeAgentChatModel{}
-		engine, err := (&agentService{}).CreateAgentEngine(
+		engine, err := (&agentService{messageService: gatingMessageService{}}).CreateAgentEngine(
 			ctx, &types.AgentConfig{AllowedTools: allowed}, chatModel, nil, nil, "sess-1", "msg-1")
 		require.NoError(t, err)
 		_, err = engine.Execute(ctx, "sess-1", "msg-1", "hello", nil)

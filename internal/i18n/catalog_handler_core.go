@@ -137,15 +137,15 @@ func init() {
 	RegisterPattern(
 		`^无法连接 Docker 守护进程 (.+?)。留空地址时跟随本机 docker CLI（DOCKER_HOST 或当前 docker context）。`+
 			`Colima 一般是 unix://\$HOME/\.colima/default/docker\.sock；`+
-			`WeKnora 跑在容器里时需要把该 socket 挂进 app。$`,
+			`风帆跑在容器里时需要把该 socket 挂进 app。$`,
 		"Cannot connect to the Docker daemon at $1. "+
 			"When the address is left empty, the local docker CLI is followed (DOCKER_HOST or current docker context). "+
 			"For Colima this is usually unix://$HOME/.colima/default/docker.sock; "+
-			"when WeKnora runs inside a container, mount that socket into the app.",
+			"when Fengfan runs inside a container, mount that socket into the app.",
 	)
 	RegisterPattern(
-		`^模板 (.+?) 的构建已完成，但没有一个构建带上 "(.+?)" 标签，创建沙箱时无法解析；请重新构建该模板（删除后由 WeKnora 重新创建即可）$`,
-		"Template $1 has been built, but no build carries the \"$2\" tag so the sandbox cannot be resolved at creation time. Please rebuild the template (delete it and let WeKnora recreate it).",
+		`^模板 (.+?) 的构建已完成，但没有一个构建带上 "(.+?)" 标签，创建沙箱时无法解析；请重新构建该模板（删除后由风帆重新创建即可）$`,
+		"Template $1 has been built, but no build carries the \"$2\" tag so the sandbox cannot be resolved at creation time. Please rebuild the template (delete it and let Fengfan recreate it).",
 	)
 	RegisterPattern(
 		`^模板 (.+?) 在列表中已就绪，但集群拒绝创建沙箱（HTTP 404）；通常是构建快照尚未生效，请稍后重试或重新构建模板$`,

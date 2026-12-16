@@ -592,6 +592,28 @@ func parseNumericString(s string) (float64, bool) {
 	return f, true
 }
 
+// HasEnabledDataSources reports whether the tenant's query scope (the company
+// root tenant, as in run) has at least one enabled datasource. registerTools
+// uses it to hide query_external_db when every call would fail with
+// ErrExternalDBNotReady. A lookup error counts as available so a transient
+// database problem does not silently remove the tool.
+func (s *ExternalDBQueryService) HasEnabledDataSources(ctx context.Context, tenantID uint64) bool {
+	if s == nil || s.dataSources == nil || tenantID == 0 {
+		return false
+	}
+	rows, err := s.dataSources.List(ctx, s.scopeTenantForQuery(ctx, tenantID))
+	if err != nil {
+		logger.Warnf(ctx, "[ExternalDB] datasource availability check failed for tenant %d: %v", tenantID, err)
+		return true
+	}
+	for _, ds := range rows {
+		if ds != nil && ds.Enabled {
+			return true
+		}
+	}
+	return false
+}
+
 // resolveDataSource 选数据源：显式 id（或精确名称）优先，否则取本租户唯一启用的那个。
 func (s *ExternalDBQueryService) resolveDataSource(
 	ctx context.Context, tenantID uint64, id string,

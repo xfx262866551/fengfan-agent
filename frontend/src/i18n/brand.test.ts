@@ -11,7 +11,9 @@
 //   ⑤ index.ts 确实把覆盖层接进 messages（防止只写文件不接线）。
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { join, relative, sep } from 'node:path'
 import { test } from 'node:test'
 
 import enUS from './locales/en-US.ts'
@@ -222,4 +224,113 @@ test('index.ts wires applyBrandOverrides into the i18n messages', () => {
   const source = readFileSync(new URL('./index.ts', import.meta.url), 'utf8')
   assert.match(source, /import \{ applyBrandOverrides \} from '\.\/brand\.ts'/)
   assert.match(source, /const messages = applyBrandOverrides\(/)
+})
+
+// ---- Track B：自定义源码（非上游语言包）的 A 类回流守卫 ----
+//
+// 上游语言包由上面几条断言守着；这里扫的是我们自己写的文案文件、组件、
+// 样例数据与两个 HTML 入口。注释不算用户可见，先剥掉；剩下的代码里，
+// 下面这些 B/C/D 类形态会被放行，其余任何独立的 `WeKnora` 一律失败。
+const FRONTEND_ROOT = fileURLToPath(new URL('../../', import.meta.url))
+const SRC_ROOT = join(FRONTEND_ROOT, 'src')
+
+const SOURCE_EXTENSIONS = /\.(ts|vue|js|mjs)$/
+// 测试文件里的 WeKnora 是被测数据（协议值、历史 key），不会进产物。
+const SKIPPED_SOURCE = /(\.test\.(ts|mjs|js)$)|(^i18n\/locales\/)|(^test-utils\/)|(^i18n\/brand\.ts$)/
+
+const ALLOWED_LEGACY_FORMS: RegExp[] = [
+  /WeKnora ?Cloud/g, // B：腾讯托管服务名
+  /Tencent\/WeKnora/g, // C：开源致谢 / 上游仓库地址
+  /X-WeKnora-[\w-]+/g, // D：HTTP 头
+  /WeKnora_/g, // D：localStorage key 前缀
+  /WeKnora:\/\//gi, // D：内部链接协议
+  /[\w$]WeKnora|WeKnora[\w$]/g, // D：TS 标识符 / 组件名 / i18n key 的一部分
+  /=== ?['"]WeKnora['"]/g, // D：与后端 operationApprovalService 配对的协议值
+  /\[WeKnora\]/g, // D：开发者控制台日志前缀
+]
+
+// 逐条登记的例外：必须写清理由，且内容必须仍在源码里（防止死条目）。
+const SOURCE_EXCEPTIONS: { file: string; snippet: string; reason: string }[] = [
+  {
+    file: 'views/settings/SystemInfo.vue',
+    snippet: '- WeKnora version:',
+    reason: 'C：预填到 Tencent/WeKnora 上游 issue 模板的环境信息，面向上游维护者',
+  },
+]
+
+function stripComments(source: string): string {
+  return source
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+}
+
+function listSourceFiles(dir: string): string[] {
+  const out: string[] = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) out.push(...listSourceFiles(full))
+    else if (SOURCE_EXTENSIONS.test(entry.name)) out.push(full)
+  }
+  return out
+}
+
+function strayLegacyNames(label: string, source: string): string[] {
+  let code = stripComments(source)
+  for (const exception of SOURCE_EXCEPTIONS) {
+    if (exception.file === label) code = code.split(exception.snippet).join('')
+  }
+  for (const allowed of ALLOWED_LEGACY_FORMS) code = code.replace(allowed, '')
+  const hits: string[] = []
+  code.split('\n').forEach((line, index) => {
+    if (LEGACY_NAME_PATTERN.test(line)) hits.push(`${label}: ${line.trim().slice(0, 160)} (stripped line ${index + 1})`)
+  })
+  return hits
+}
+
+test('custom frontend sources and HTML entries carry no A-class WeKnora text', () => {
+  const stray: string[] = []
+  for (const file of listSourceFiles(SRC_ROOT)) {
+    const label = relative(SRC_ROOT, file).split(sep).join('/')
+    if (SKIPPED_SOURCE.test(label)) continue
+    stray.push(...strayLegacyNames(label, readFileSync(file, 'utf8')))
+  }
+  for (const html of ['index.html', 'embed.html']) {
+    stray.push(...strayLegacyNames(html, readFileSync(join(FRONTEND_ROOT, html), 'utf8')))
+  }
+  assert.deepEqual(
+    stray,
+    [],
+    'user-visible WeKnora found in custom frontend source; use BRAND_NAMES / t(\'app.title\') ' +
+      'or, for upstream service / attribution / identifier, extend ALLOWED_LEGACY_FORMS:\n' +
+      stray.join('\n'),
+  )
+})
+
+test('every source exception still matches its file', () => {
+  const stale = SOURCE_EXCEPTIONS.filter(
+    ({ file, snippet }) => !readFileSync(join(SRC_ROOT, file), 'utf8').includes(snippet),
+  ).map(({ file, snippet }) => `${file}: ${snippet}`)
+  assert.deepEqual(stale, [], `stale source exceptions:\n${stale.join('\n')}`)
+})
+
+// 守卫自检：确认扫描器真的能拦下 A 类、也真的放行 B/C/D 类（防止正则写成永真/永假）。
+test('legacy-name scanner flags product self-reference and keeps B/C/D forms', () => {
+  assert.equal(strayLegacyNames('probe.ts', "const title = 'WeKnora Embed'").length, 1)
+  assert.equal(strayLegacyNames('probe.vue', '<title>WeKnora</title>').length, 1)
+  assert.equal(strayLegacyNames('probe.ts', '`# WeKnora 知识框架`').length, 1)
+  const kept = [
+    "label: 'WeKnora Cloud'",
+    "getWeKnoraCloudStatus()",
+    "href='https://github.com/Tencent/WeKnora'",
+    "headers: { 'X-WeKnora-Desktop-Token': token }",
+    "localStorage.getItem('WeKnora_settings')",
+    "parse('weknora://kb/1')",
+    "type WeKnoraDesktopWindow = Window",
+    "props.serviceName === 'WeKnora'",
+    "console.error('[WeKnora] boom')",
+    '// the WeKnora page beside the assistant',
+    '<!-- WeKnora 助手 -->',
+  ].join('\n')
+  assert.deepEqual(strayLegacyNames('probe.ts', kept), [])
 })
