@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.5] - 2026-12-16
+
+### Smoke Test Phase-2 Remediation & Enterprise Release
+
+- **P0 Security, Data & Boundary Fixes (R01, R06, R17, R20, R21, R24, R30)**:
+  - Fixed PostgreSQL 17 read-only admission probe (`has_schema_privilege` + `CREATE` / behavioral check), unified FAQ separate-mode index keys (`chunk_id` + `ContentHash` incremental skip), and enforced cross-company KB share/borrow boundaries.
+  - Unified Fengfan assistant identity across quick-answer, smart-reasoning, and wiki-researcher entries while redacting model `base_url`/`api_key` for non-admin viewers.
+  - Fixed forked-session shared artifact reclamation (first delete retains active resource & bytes; final delete reclaims physical bytes, clears bindings, and marks `deleted`), added export-time document workflow watermarks without mutating approved snapshots, and mapped complex-password policy rejections to HTTP 400.
+- **P1 Core Capabilities & Governance (R02–R05, R07–R10, R13, R15, R16, R19, R22, R23, R25–R29, R31, R32)**:
+  - Hardened NL2SQL structured parsing, non-SELECT SQL checker routing, deterministic `3→3` result mapping, and `web_search` zero-hit recording (`no_answer_records`).
+  - Fixed Swagger tenant prefixes & `GET /tenants/:id/wiki-portals`, auto-tagging parser resilience, chunk-delete vector cascade, strict `gallery.policy` JSON validation (400), and 255-char length validation (400).
+  - Clarified model pool priority-descending routing with failover/recovery coverage, fixed multi-KB Wiki write target resolution, bounded same-turn tool failure retries (allow 1 correction, stop on 2nd failure with clear reason), and bypassed CSP `connect-src` for same-origin `blob:`/`data:image/` canvas downloads.
+  - Fixed workflow cancel propagation to terminal node states, atomic CAS on concurrent directive completion (`1×200 / 3×409`), department detail `member_count` parity, transactional borrow approval notifications via outbox relay, company-root read-only cross-department KB supervision, shared-space `request-upgrade` 4xx mapping, tenant creation parent resolution, scoped tenant audit visibility, and `mcp.endpoint_tool_invoked` audit logging.
+- **P2 Features, Migrations & Embed Polish (R11, R12, R14, R18, E13) + Sub-Path Closures (A7, D13, B18)**:
+  - Added dual-DB migrations for session archive (`000198` PG / `000102` SQLite) and append-only prompt template versioning & rollback (`000199` PG / `000103` SQLite), idempotent tag delete 404, and Wiki duplicate slug 409.
+  - Completed 6-locale embed i18n (`chat.canvas.*`) and hid the hostless canvas button in embedded mode; added read-only KB delete impact preview (`A7`), duplicate offboard 409 (`D13`), and live canvas approval refresh (`B18`).
+- **Build & CI Supply-Chain (N-2, T-1)**:
+  - Switched `docker/Dockerfile.docreader` custom PyPI mirror installs to `uv export --locked` + `uv pip sync --require-hashes` (verified against TUNA mirror) and expanded `.github/workflows/app.yml` Go coverage & zero-test guards.
+
 ## [1.3.4] - 2026-12-12
 
 ### Release Fix
