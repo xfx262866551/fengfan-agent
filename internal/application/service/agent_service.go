@@ -1840,6 +1840,25 @@ func (s *agentService) registerTools(
 		allowedTools = withoutWikiWriteTools(allowedTools)
 	}
 
+	// Resolve the web search provider before any filtering: web_search is only
+	// offered when a provider actually resolves, otherwise every call fails
+	// with "no web search provider configured" and trips the tool breaker.
+	var webClient interfaces.WebClient
+	if config.WebSearchEnabled {
+		if s.webSearchService == nil {
+			logger.Warnf(ctx, "Web search enabled but no web search service is wired; web_search not registered")
+		} else {
+			client, err := s.webSearchService.Resolve(ctx, config.WebSearchProviderID)
+			if err != nil {
+				logger.Warnf(ctx, "Web search provider %q unavailable, web_search not registered: %v",
+					config.WebSearchProviderID, err)
+			} else if client != nil {
+				webClient = client
+			}
+		}
+	}
+	webSearchAvailable := webClient != nil
+
 	// Filter out knowledge base tools if no knowledge scope is configured for this turn.
 	hasKnowledge := agentHasKnowledgeScope(config)
 	if !hasKnowledge {
@@ -1864,8 +1883,9 @@ func (s *agentService) registerTools(
 			tools.ToolWikiUpdateIssue: true,
 		}
 
-		// If no knowledge and no web search, also disable todo_write (not useful for simple chat)
-		if !config.WebSearchEnabled {
+		// If no knowledge and no usable web search, also disable todo_write (not useful for simple chat).
+		// A switched-on web search without a resolvable provider counts as off.
+		if !webSearchAvailable {
 			kbTools[tools.ToolTodoWrite] = true
 		}
 
@@ -1881,20 +1901,15 @@ func (s *agentService) registerTools(
 	// Web capabilities follow the runtime switch even if a saved allowlist names them.
 	allowedTools = withoutString(allowedTools, tools.ToolWebSearch)
 	allowedTools = withoutString(allowedTools, tools.ToolWebFetch)
-	// If web search is enabled, add web_search to allowedTools
-	var webClient interfaces.WebClient
+	// web_search needs a resolved provider. web_fetch stays on with the switch:
+	// NewWebFetchTool(nil) falls back to the built-in local page reader, so it
+	// works without a search engine. The provider, when present, selects the
+	// web_search schema and the web_fetch reader for this run.
 	if config.WebSearchEnabled {
-		allowedTools = append(allowedTools, tools.ToolWebSearch)
-		allowedTools = append(allowedTools, tools.ToolWebFetch)
-		// The provider type selects the web_search schema and the web_fetch reader for this run.
-		if s.webSearchService != nil {
-			client, err := s.webSearchService.Resolve(ctx, config.WebSearchProviderID)
-			if err != nil {
-				logger.Warnf(ctx, "Web search provider %q unavailable: %v", config.WebSearchProviderID, err)
-			} else {
-				webClient = client
-			}
+		if webSearchAvailable {
+			allowedTools = append(allowedTools, tools.ToolWebSearch)
 		}
+		allowedTools = append(allowedTools, tools.ToolWebFetch)
 	}
 
 	// Long-term memory search follows the memory switches, not the tool list.
@@ -2033,6 +2048,12 @@ func (s *agentService) registerTools(
 		case tools.ToolListDocuments:
 			toolToRegister = tools.NewListDocumentsTool(s.knowledgeService, config.SearchTargets)
 		case tools.ToolQueryKnowledgeGraph:
+			// Without a graph store the tool can only repeat plain hybrid
+			// search, the degraded mode the hasGraphKB filter above removes.
+			if s.graphRepo == nil {
+				logger.Infof(ctx, "query_knowledge_graph not registered: no graph store is wired")
+				continue
+			}
 			var chunkRepo interfaces.ChunkRepository
 			if s.chunkService != nil {
 				chunkRepo = s.chunkService.GetRepository()
@@ -2041,6 +2062,11 @@ func (s *agentService) registerTools(
 				WithKnowledgeScope(s.knowledgeService).
 				WithGraph(s.graphRepo, chunkRepo)
 		case tools.ToolSearchConversations:
+			// Every call fails with "conversation history search is not
+			// available" when no message service is wired.
+			if s.messageService == nil {
+				continue
+			}
 			// The owner is captured from the caller's identity here, not read
 			// from the model's arguments, so no prompt can redirect the search
 			// at somebody else's conversations.
@@ -2071,12 +2097,28 @@ func (s *agentService) registerTools(
 			if s.agentWorkflows == nil {
 				continue
 			}
+			// With zero published workflows "run" always fails and "list" returns
+			// nothing, so the tool is hidden until one is published.
+			if !agentToolResourceAvailable(ctx, s.agentWorkflows, func(c agentWorkflowAvailabilityChecker, tenantID uint64) bool {
+				return c.HasPublishedWorkflows(ctx, tenantID)
+			}) {
+				logger.Infof(ctx, "run_agent_workflow not registered: no published workflow for this tenant")
+				continue
+			}
 			toolToRegister = tools.NewAgentWorkflowTool(s.agentWorkflows).
 				WithArtifactPersister(s.toolArtifactPersister())
 			logger.Infof(ctx, "Registered run_agent_workflow tool for session: %s", sessionID)
 		case tools.ToolQueryExternalDB:
 			// 阶段3 任务40 / 任务154返工：通过 AllowedTools 白名单控制，仅勾选且注入 runner 时注册。
+			// The container always injects the runner, so readiness is checked
+			// per tenant: with no enabled, queryable datasource every call fails.
 			if s.externalDB == nil {
+				continue
+			}
+			if !agentToolResourceAvailable(ctx, s.externalDB, func(c externalDBAvailabilityChecker, tenantID uint64) bool {
+				return c.HasEnabledDataSources(ctx, tenantID)
+			}) {
+				logger.Infof(ctx, "query_external_db not registered: no enabled external datasource for this tenant")
 				continue
 			}
 			toolToRegister = tools.NewExternalDBQueryTool(s.externalDB).
@@ -2105,11 +2147,21 @@ func (s *agentService) registerTools(
 				sessionID, config.WebSearchProviderID)
 
 		case tools.ToolDataAnalysis:
+			// DuckDB is the execution engine; without it every call fails.
+			if s.duckdb == nil {
+				logger.Infof(ctx, "data_analysis not registered: DuckDB is not available")
+				continue
+			}
 			toolToRegister = tools.NewDataAnalysisTool(s.knowledgeBaseService, s.knowledgeService, s.tenantService, s.fileService, s.duckdb, sessionID, s.storageResolver).
 				WithSearchTargets(config.SearchTargets)
 			logger.Infof(ctx, "Registered data_analysis tool for session: %s", sessionID)
 
 		case tools.ToolDataSchema:
+			// The schema is read from knowledge metadata and stored chunks.
+			if s.knowledgeService == nil || s.chunkService == nil {
+				logger.Infof(ctx, "data_schema not registered: knowledge or chunk service is not available")
+				continue
+			}
 			toolToRegister = tools.NewDataSchemaTool(s.knowledgeService, s.chunkService.GetRepository()).
 				WithSearchTargets(config.SearchTargets)
 			logger.Infof(ctx, "Registered data_schema tool")

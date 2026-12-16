@@ -28,7 +28,7 @@ func init() {
 		// ── service.go – MCP OAuth notice ─────────────────────────────
 		"⚠️ 以下 MCP 服务需要授权后才能使用，请点击链接完成授权，然后重新发送你的消息：\n": "⚠️ The following MCP services require authorization. Please click the link to authorize, then resend your message:\n",
 		"• %s：%s": "• %s: %s",
-		"• %s（请在 WeKnora 管理后台完成 OAuth 授权）": "• %s (please complete OAuth authorization in the WeKnora admin console)",
+		"• %s（请在风帆管理后台完成 OAuth 授权）": "• %s (please complete OAuth authorization in the Fengfan admin console)",
 
 		// ── cmd_clear.go ──────────────────────────────────────────────
 		"✅ 对话已清空，下次消息将开始全新会话。": "✅ Conversation cleared. Your next message will start a new session.",

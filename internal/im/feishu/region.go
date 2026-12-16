@@ -25,6 +25,8 @@ type Region struct {
 	// ImageFallbackLabel labels the plain link an image degrades to when it
 	// cannot be uploaded to the platform.
 	ImageFallbackLabel string
+	// BrandName is the product name shown as the streaming card title.
+	BrandName string
 }
 
 var (
@@ -36,6 +38,7 @@ var (
 		Label:              "Feishu",
 		ThinkingText:       "正在思考...",
 		ImageFallbackLabel: "图片",
+		BrandName:          "风帆",
 	}
 
 	// RegionLark is the international cloud (Lark), addressed in English.
@@ -45,5 +48,6 @@ var (
 		Label:              "Lark",
 		ThinkingText:       "Thinking...",
 		ImageFallbackLabel: "Image",
+		BrandName:          "Fengfan",
 	}
 )

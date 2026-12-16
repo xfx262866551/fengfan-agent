@@ -79,7 +79,9 @@ func TestRegisterToolsOffersGraphToolOnlyWithGraphEnabledKB(t *testing.T) {
 	graph.IndexingStrategy.VectorEnabled = true
 	graph.IndexingStrategy.GraphEnabled = true
 	registry = tools.NewToolRegistry()
-	require.NoError(t, newToolSurfaceService(graph).registerTools(
+	graphSvc := newToolSurfaceService(graph)
+	graphSvc.graphRepo = gatingGraphRepo{}
+	require.NoError(t, graphSvc.registerTools(
 		t.Context(), registry, toolSurfaceConfig(tools.ToolSearchKnowledge, tools.ToolQueryKnowledgeGraph),
 		nil, nil, "s",
 	))

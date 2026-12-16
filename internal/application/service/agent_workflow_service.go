@@ -961,6 +961,22 @@ func (s *AgentWorkflowService) SubscribeRunEvents(runID string) (<-chan types.Wo
 	return s.hub.Subscribe(runID)
 }
 
+// HasPublishedWorkflows reports whether tenantID has at least one published
+// workflow. registerTools uses it to hide run_agent_workflow when there is
+// nothing to run. A lookup error counts as available so a transient database
+// problem does not silently remove the tool.
+func (s *AgentWorkflowService) HasPublishedWorkflows(ctx context.Context, tenantID uint64) bool {
+	if s == nil || s.repo == nil || tenantID == 0 {
+		return false
+	}
+	defs, total, err := s.repo.ListDefinitions(ctx, tenantID, true, 1, 1)
+	if err != nil {
+		logger.Warnf(ctx, "[AgentWorkflow] published workflow check failed for tenant %d: %v", tenantID, err)
+		return true
+	}
+	return total > 0 || len(defs) > 0
+}
+
 // ListPublishedWorkflowsForTool implements tools.AgentWorkflowRunner.
 func (s *AgentWorkflowService) ListPublishedWorkflowsForTool(
 	ctx context.Context,
