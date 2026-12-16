@@ -268,7 +268,7 @@ fengfan-agent/
 
 > **关于预构建镜像**：`deploy.sh` 默认从 GHCR 拉取预构建镜像
 > （`ghcr.io/xfx262866551/fengfan-{ui,app,docreader}`），版本由 `.env` 里的
-> `FENGFAN_VERSION` 决定（默认 `latest`，生产建议锁定为 `v1.3.4` 这样的具体 tag）。
+> `FENGFAN_VERSION` 决定（默认 `latest`，生产建议锁定为 `v1.3.5` 这样的具体 tag）。
 >
 > **GHCR 包当前为公开**，可直接匿名拉取，无需登录。包的可见性以 GitHub Packages 页面为准；
 > 改为私有后，部署前需要登录：
@@ -343,7 +343,7 @@ git pull
 > **本地源码构建 / 私有化镜像仓库说明**：
 > - 想加快首次构建：`WITH_ANYDOC=0 WITH_BROWSERSKILL=0 ./scripts/deploy.sh` 可跳过 Rust 工具链（会失去进程内解析与浏览器技能）。
 > - `--build` 时可在 `.env` 中设置 `PIP_INDEX_URL` / `UV_INDEX_URL` / `PYPI_MIRROR` 用 PyPI 镜像源加速：docreader 依赖从镜像源下载，但每个文件都按 `docreader/uv.lock` 中的 SHA-256 校验，哈希不一致即构建失败。
-> - 私有化内网可将 `FENGFAN_IMAGE_REGISTRY=harbor.example.com/ai/` 指向自有镜像仓库，并用 `FENGFAN_VERSION=v1.3.4` 锁定版本。
+> - 私有化内网可将 `FENGFAN_IMAGE_REGISTRY=harbor.example.com/ai/` 指向自有镜像仓库，并用 `FENGFAN_VERSION=v1.3.5` 锁定版本。
 > - 中国大陆网络直连 GHCR 较慢时，可在 `.env` 中设置 `FENGFAN_IMAGE_REGISTRY=ghcr.nju.edu.cn/xfx262866551/`，通过 GHCR 镜像加速站拉取；加速站属于第三方服务，可用性取决于其运营方。
 
 ---
@@ -456,7 +456,7 @@ python scripts/verify-enterprise.py
 | `WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD` | 如 `ChangeMe@2026!` | 初始超管密码（留空则自动生成强密码并写入受限凭证文件） |
 | `DISABLE_REGISTRATION` | `true` | 是否关闭公网自助注册（改为 `false` 可在登录页自行注册） |
 | `FENGFAN_IMAGE_REGISTRY` | `ghcr.io/xfx262866551/` | 镜像前缀；设为空走本地镜像名，内网可改私有 Harbor 前缀 |
-| `FENGFAN_VERSION` | `latest`（建议生产锁 `v1.3.4`） | 风帆自有镜像标签，与上游 `UPSTREAM_WEKNORA_VERSION` 独立隔离 |
+| `FENGFAN_VERSION` | `latest`（建议生产锁 `v1.3.5`） | 风帆自有镜像标签，与上游 `UPSTREAM_WEKNORA_VERSION` 独立隔离 |
 | `FRONTEND_PORT` / `APP_PORT` | `80` / `8080` | Docker Compose 宿主机 Web 与 API 映射端口 |
 | `DB_PASSWORD` / `REDIS_PASSWORD` | 生产请务必替换 | PostgreSQL 与 Redis 访问口令（云 RDS 同步设 `DB_SSLMODE=require`） |
 | `GRPC_AUTH_TOKEN` | 生产叠加必填（`openssl rand -hex 16`） | App ↔ DocReader 共享 gRPC 鉴权令牌（≥16 字节，`docker-compose.prod.yml` 默认开启强校验） |
